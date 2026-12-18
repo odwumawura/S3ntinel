@@ -1,0 +1,42 @@
+{
+  "cross_below_cycle_low": {
+    "armed": false,
+    "last_fired": 1797603179.4994
+  },
+  "cross_above_breakout": {
+    "armed": true,
+    "last_fired": 0
+  },
+  "cross_below_200dma": {
+    "armed": false,
+    "last_fired": 1797603179.4994
+  },
+  "cross_above_200dma": {
+    "armed": true,
+    "last_fired": 0
+  },
+  "drawdown_deepens_40": {
+    "armed": false,
+    "last_fired": 1797603179.4994
+  },
+  "funding_crowded_long": {
+    "armed": true,
+    "last_fired": 0
+  },
+  "funding_flipped_negative": {
+    "armed": true,
+    "last_fired": 0
+  },
+  "fng_extreme_greed": {
+    "armed": true,
+    "last_fired": 0
+  },
+  "fng_extreme_fear": {
+    "armed": false,
+    "last_fired": 1797603179.4994
+  },
+  "ust10y_headwind": {
+    "armed": true,
+    "last_fired": 0
+  }
+}

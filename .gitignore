@@ -1,0 +1,24 @@
+# Environment and secrets
+.env
+.env.local
+*.env
+
+# Dependencies
+node_modules/
+venv/
+env/
+__pycache__/
+*.py[cod]
+
+# Build outputs and cache
+dist/
+build/
+.cache/
+s3ntinel/state/cache/
+engine/s3ntinel/state/cache/
+engine/outputs/journal.jsonl
+engine/outputs/trades_*.csv
+
+# OS metadata
+.DS_Store
+Thumbs.db
