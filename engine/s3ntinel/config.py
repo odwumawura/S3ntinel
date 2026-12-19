@@ -28,9 +28,10 @@ class Settings:
     initial_equity: float = float(os.getenv("INITIAL_EQUITY", "100.0"))
     risk_per_trade_pct: float = float(os.getenv("RISK_PER_TRADE_PCT", "1.0"))  # Trader-chosen risk per trade (e.g. 0.5% - 2.0%)
     max_daily_loss_pct: float = float(os.getenv("MAX_DAILY_LOSS_PCT", "3.0"))  # 3% circuit breaker
-    max_open_positions: int = int(os.getenv("MAX_OPEN_POSITIONS", "1"))
+    max_open_positions: int = int(os.getenv("MAX_OPEN_POSITIONS", "3"))  # Multi-asset basket: up to 3 concurrent positions
+    portfolio_mode: str = os.getenv("PORTFOLIO_MODE", "multi")  # "single" (1 focused asset) | "multi" (basket across all)
     min_notional_usd: float = float(os.getenv("MIN_NOTIONAL_USD", "5.0"))  # Exchange minimum (5 USDT)
-    max_system_exposure_pct: float = float(os.getenv("MAX_SYSTEM_EXPOSURE_PCT", "20.0"))  # Hard system cap: max 20% equity in open trades!
+    max_system_exposure_pct: float = float(os.getenv("MAX_SYSTEM_EXPOSURE_PCT", "20.0"))  # Hard system cap: max 20% equity across ALL open trades!
 
     # Execution Costs
     fee_pct: float = float(os.getenv("FEE_PCT", "0.10"))  # 0.10% spot fee

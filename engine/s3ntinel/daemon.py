@@ -39,14 +39,7 @@ def run_daemon_tick(auto_exec: bool = False) -> None:
         print("[daemon] Kill-switch active. Skipping strategy evaluation.")
         return
 
-    # 1. Fetch fresh candles
-    try:
-        df = get_market_candles(symbol=settings.symbol, timeframe=settings.timeframe, limit=100)
-    except Exception as e:
-        print(f"[daemon] Failed to load candles: {e}")
-        return
-
-    # 2. Ingest 18 sources and detect contradictions
+    # Ingest 18 sources and detect contradictions
     try:
         evidence = collect_all_evidence()
         sig = compute_signals(evidence)
@@ -56,14 +49,27 @@ def run_daemon_tick(auto_exec: bool = False) -> None:
         print(f"[daemon] Radar collection error: {e}")
         evidence, sig, regime, contradictions = [], {}, {"name": "unknown"}, []
 
-    cur_row = df.iloc[-1]
-    prev_row = df.iloc[-2]
-    close_p = float(cur_row["close"])
-    atr_val = float(cur_row.get("atr", close_p * 0.015))
+    # Support Multi-Asset Portfolio Basket (active_positions list)
+    active_positions: list[dict] = st.get("active_positions", [])
+    if st.get("active_position") and not any(p.get("symbol") == st["active_position"].get("symbol") for p in active_positions):
+        active_positions.append(st["active_position"])
 
-    # 3. Active Position Management (Stop Loss & Trailing Ratchet)
-    pos = st.get("active_position")
-    if pos is not None:
+    # -----------------------------------------------------------------
+    # 1. Active Position Management for ALL Open Coins in the Basket
+    # -----------------------------------------------------------------
+    surviving_positions = []
+    for pos in active_positions:
+        sym = pos.get("symbol", settings.symbol)
+        try:
+            df = get_market_candles(symbol=sym, timeframe=settings.timeframe, limit=50)
+            cur_row = df.iloc[-1]
+            close_p = float(cur_row["close"])
+            atr_val = float(cur_row.get("atr", close_p * 0.015))
+        except Exception as e:
+            print(f"[daemon] Could not update {sym}: {e}")
+            surviving_positions.append(pos)
+            continue
+
         side = 1 if pos.get("side") == "LONG" else -1
         current_stop = float(pos["current_stop"])
         entry_price = float(pos["entry_price"])
@@ -85,11 +91,8 @@ def run_daemon_tick(auto_exec: bool = False) -> None:
             pnl_r = net_pnl / float(pos.get("risk_usd", 1.0))
 
             st["wallet_balance"] = round(st.get("wallet_balance", 100.0) + net_pnl, 2)
-            st["active_position"] = None
-            save_engine_state(st)
-
             journal.log("POSITION_CLOSED", {
-                "symbol": settings.symbol,
+                "symbol": sym,
                 "side": pos.get("side"),
                 "entry_price": entry_price,
                 "exit_price": exit_p,
@@ -98,7 +101,7 @@ def run_daemon_tick(auto_exec: bool = False) -> None:
                 "exit_reason": "trailing_stop" if pnl_r > 0 else "stop_loss",
                 "time": now_str,
             })
-            print(f"[daemon] Position stopped out @ ${exit_p:,.2f}. PnL: ${net_pnl:+.2f} ({pnl_r:+.2f}R)")
+            print(f"[daemon] {sym} stopped out @ ${exit_p:,.2f}. PnL: ${net_pnl:+.2f} ({pnl_r:+.2f}R)")
         else:
             # Trailing stop update
             new_stop = risk_manager.update_trailing_stop(
@@ -110,30 +113,36 @@ def run_daemon_tick(auto_exec: bool = False) -> None:
             )
             if new_stop != current_stop:
                 pos["current_stop"] = new_stop
-                st["active_position"] = pos
-                save_engine_state(st)
                 journal.log("TRAILING_STOP_RATCHET", {
-                    "symbol": settings.symbol,
+                    "symbol": sym,
                     "old_stop": round(current_stop, 2),
                     "new_stop": round(new_stop, 2),
                     "current_price": round(close_p, 2),
                 })
-                print(f"[daemon] Trailing stop ratcheted: ${current_stop:,.2f} -> ${new_stop:,.2f}")
+                print(f"[daemon] {sym} trailing stop ratcheted: ${current_stop:,.2f} -> ${new_stop:,.2f}")
+            surviving_positions.append(pos)
 
-    # 4. Check for New Breakout Trigger across Watchlist (only if flat)
-    if st.get("active_position") is None and st.get("pending_signal") is None:
-        print(f"[daemon] Scanning watchlist {settings.watchlist} for breakout setups...")
+    st["active_positions"] = surviving_positions
+    st["active_position"] = surviving_positions[0] if surviving_positions else None
+    save_engine_state(st)
+
+    # -----------------------------------------------------------------
+    # 2. Check for New Breakout Triggers Across the Watchlist Basket
+    # -----------------------------------------------------------------
+    current_exposure = sum(float(p.get("size_usd", 0.0)) for p in surviving_positions)
+    open_symbols = {p.get("symbol") for p in surviving_positions}
+
+    if len(surviving_positions) < settings.max_open_positions and st.get("pending_signal") is None:
+        print(f"[daemon] Scanning watchlist {settings.watchlist} (Active: {len(surviving_positions)}/{settings.max_open_positions}, Exposure: ${current_exposure:.2f})...")
         snapshots = scanner.scan()
-        candidates = [s for s in snapshots if s.signal != 0]
+        candidates = [s for s in snapshots if s.signal != 0 and s.symbol not in open_symbols]
 
         if candidates:
-            # Pick prime candidate with highest setup quality
             prime = candidates[0]
             target_sym = prime.symbol
             target_sig = prime.signal
-            print(f"[daemon] Prime candidate found: {target_sym} (score={prime.setup_quality}, signal={target_sig})")
+            print(f"[daemon] Breakout candidate found in basket: {target_sym} (score={prime.setup_quality}, signal={target_sig})")
 
-            # Fetch fresh candles for candidate
             cand_df = get_market_candles(symbol=target_sym, timeframe=settings.timeframe, limit=50)
             cand_cur = cand_df.iloc[-1]
             c_price = float(cand_cur["close"])
@@ -157,11 +166,12 @@ def run_daemon_tick(auto_exec: bool = False) -> None:
             if brain_dec.decision == "APPROVE":
                 risk_dec = risk_manager.check_entry(
                     equity=st.get("wallet_balance", 100.0),
-                    open_positions=0,
+                    open_positions=len(surviving_positions),
                     price=c_price,
                     atr=c_atr,
                     signal=target_sig,
                     calendar_day=now_utc.date(),
+                    current_exposure_usd=current_exposure,
                 )
 
                 if risk_dec.approved:
@@ -183,7 +193,7 @@ def run_daemon_tick(auto_exec: bool = False) -> None:
                     }
 
                     if auto_exec:
-                        st["active_position"] = {
+                        pos_entry = {
                             "symbol": target_sym,
                             "strategy": strategy.name,
                             "entry_price": c_price,
@@ -192,9 +202,12 @@ def run_daemon_tick(auto_exec: bool = False) -> None:
                             "risk_usd": new_signal["risk_usd"],
                             "side": "LONG" if target_sig > 0 else "SHORT",
                         }
+                        surviving_positions.append(pos_entry)
+                        st["active_positions"] = surviving_positions
+                        st["active_position"] = surviving_positions[0]
                         save_engine_state(st)
-                        journal.log("POSITION_OPENED", st["active_position"])
-                        print(f"[daemon] Auto-executed {target_sym} {st['active_position']['side']} entry @ ${c_price:,.2f}")
+                        journal.log("POSITION_OPENED", pos_entry)
+                        print(f"[daemon] Auto-executed {target_sym} {pos_entry['side']} entry @ ${c_price:,.2f}")
                     else:
                         st["pending_signal"] = new_signal
                         save_engine_state(st)
@@ -210,9 +223,11 @@ def run_daemon_tick(auto_exec: bool = False) -> None:
                             )
                             dispatcher.send_telegram(tg_msg)
 
-    # 5. Evaluate threshold crossings alerts
+    # -----------------------------------------------------------------
+    # 3. Evaluate Threshold Crossings Alerts
+    # -----------------------------------------------------------------
     metrics = {
-        "price": sig.get("price", close_p),
+        "price": sig.get("price", 0.0),
         "above_200dma_pct": sig.get("above_200dma_pct"),
         "drawdown_pct": sig.get("drawdown_pct"),
     }
@@ -230,7 +245,7 @@ def run_daemon_tick(auto_exec: bool = False) -> None:
 
 
 def start_daemon(interval_seconds: int = 60, auto_exec: bool = False):
-    print(f"[daemon] Starting S3ntinel Background Daemon (poll interval: {interval_seconds}s, auto_exec={auto_exec})...")
+    print(f"[daemon] Starting S3ntinel Multi-Asset Daemon (poll interval: {interval_seconds}s, auto_exec={auto_exec})...")
     while True:
         try:
             run_daemon_tick(auto_exec=auto_exec)

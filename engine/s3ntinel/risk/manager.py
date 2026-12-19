@@ -54,6 +54,7 @@ class RiskManager:
         signal: int,
         calendar_day: date | None = None,
         custom_risk_pct: float | None = None,
+        current_exposure_usd: float = 0.0,
     ) -> RiskDecision:
         # Enforce daily circuit breaker check
         self.on_bar_tick(calendar_day, equity)
@@ -69,6 +70,13 @@ class RiskManager:
         if open_positions >= self.s.max_open_positions:
             return RiskDecision(False, 0.0, 0.0, f"max open positions reached ({open_positions}/{self.s.max_open_positions})")
 
+        # Multi-Asset Exposure Ceiling: Sum of all open trades cannot exceed max_system_exposure_pct (e.g. 20%)
+        max_system_exposure_usd = equity * (self.s.max_system_exposure_pct / 100.0)
+        remaining_exposure_usd = max(0.0, max_system_exposure_usd - current_exposure_usd)
+
+        if remaining_exposure_usd < self.s.min_notional_usd:
+            return RiskDecision(False, 0.0, 0.0, f"portfolio exposure ceiling reached (deployed: ${current_exposure_usd:.2f}, limit: ${max_system_exposure_usd:.2f})")
+
         # NaN Sanitization for ATR
         if atr is None or math.isnan(atr) or atr <= 0:
             atr = price * 0.015  # 1.5% fallback ATR proxy
@@ -82,9 +90,8 @@ class RiskManager:
         pct_distance = stop_dist / price
         qty_usd = risk_usd / pct_distance
 
-        # BUSINESS RULE / HARD CEILING: System-wide exposure cannot exceed max_system_exposure_pct (e.g. 20%)
-        max_system_exposure_usd = equity * (self.s.max_system_exposure_pct / 100.0)
-        qty_usd = min(qty_usd, max_system_exposure_usd)
+        # Clamped to remaining exposure budget across active basket
+        qty_usd = min(qty_usd, remaining_exposure_usd)
 
         # Min notional check (e.g. $5 minimum order on Binance/Bitget)
         if qty_usd < self.s.min_notional_usd:
@@ -94,7 +101,7 @@ class RiskManager:
             approved=True,
             qty_usd=float(qty_usd),
             stop_price=float(stop_price),
-            reason=f"trader risk {user_risk_pct:.1f}% (${risk_usd:.2f}), stop at ${stop_price:,.2f} ({pct_distance*100:.2f}% away), size ${qty_usd:.1f} (capped at {self.s.max_system_exposure_pct:.0f}% max exposure)"
+            reason=f"trader risk {user_risk_pct:.1f}% (${risk_usd:.2f}), stop at ${stop_price:,.2f} ({pct_distance*100:.2f}% away), size ${qty_usd:.1f} (basket budget: ${remaining_exposure_usd:.1f} remaining of ${max_system_exposure_usd:.1f})"
         )
 
     def update_trailing_stop(
