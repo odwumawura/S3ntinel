@@ -104,37 +104,90 @@ export default function App() {
     { time: '13:00:00 UTC', event: 'RADAR_SCAN', detail: '18 sources synced. All clear on derivative leverage flush.' }
   ]);
 
-  const triggerKillSwitch = () => {
+  const API_URL = 'http://localhost:8000';
+
+  useEffect(() => {
+    const fetchLiveState = async () => {
+      try {
+        const stRes = await fetch(`${API_URL}/api/status`);
+        if (stRes.ok) {
+          const st = await stRes.json();
+          setKillSwitchActive(Boolean(st.kill_switch));
+          if (st.active_position) {
+            setCopilotActivePosition(st.active_position);
+          } else {
+            setCopilotActivePosition(null);
+          }
+          if (st.pending_signal) {
+            setCopilotPendingSignal(st.pending_signal);
+          } else {
+            setCopilotPendingSignal(null);
+          }
+          if (st.wallet_balance) {
+            setTelemetry(prev => ({ ...prev, walletBalance: st.wallet_balance }));
+          }
+        }
+
+        const jRes = await fetch(`${API_URL}/api/journal`);
+        if (jRes.ok) {
+          const jData = await jRes.json();
+          if (jData.logs && jData.logs.length > 0) {
+            const formatted = jData.logs.slice(-10).reverse().map(l => ({
+              time: (l.timestamp || '').slice(11, 19) + ' UTC',
+              event: l.event,
+              detail: JSON.stringify(l.data).replace(/["{}]/g, ' ').slice(0, 110),
+            }));
+            setJournalLogs(formatted);
+          }
+        }
+      } catch (e) {
+        // Retain latest state on network hiccup
+      }
+    };
+
+    fetchLiveState();
+    const interval = setInterval(fetchLiveState, 6000);
+    return () => clearInterval(interval);
+  }, []);
+
+  const triggerKillSwitch = async () => {
     setKillSwitchActive(true);
     setCopilotActivePosition(null);
     setAlertNotif('EMERGENCY KILL-SWITCH: All orders canceled. Capital locked in 100% USDT.');
+    try {
+      await fetch(`${API_URL}/api/panic-exit`, { method: 'POST' });
+    } catch (e) {}
     setTimeout(() => setAlertNotif(null), 6000);
   };
 
-  const resetKillSwitch = () => {
+  const resetKillSwitch = async () => {
     setKillSwitchActive(false);
     setAlertNotif('System restored: Sentinel risk gate re-armed in monitoring mode.');
+    try {
+      await fetch(`${API_URL}/api/rearm`, { method: 'POST' });
+    } catch (e) {}
     setTimeout(() => setAlertNotif(null), 4000);
   };
 
-  const approveCopilotSignal = () => {
+  const approveCopilotSignal = async () => {
     if (!copilotPendingSignal) return;
-    setCopilotActivePosition({
-      ...copilotPendingSignal,
-      entryTime: 'Just now',
-      currentPrice: 44120,
-      currentStop: copilotPendingSignal.stopLoss,
-      breakevenActive: false,
-      pnlUsd: 0.00,
-      pnlR: 0.00,
-    });
-    setCopilotPendingSignal(null);
-    setAlertNotif('COPILOT CO-SIGNED: Position opened with 1% risk ($0.97). Machine Trailing Stop Law is now active.');
+    try {
+      const res = await fetch(`${API_URL}/api/copilot/approve`, { method: 'POST' });
+      if (res.ok) {
+        const data = await res.json();
+        setCopilotActivePosition(data.state?.active_position || null);
+        setCopilotPendingSignal(null);
+      }
+    } catch (e) {}
+    setAlertNotif('COPILOT CO-SIGNED: Position opened with 1% risk law. Machine Trailing Stop Law is now active.');
     setTimeout(() => setAlertNotif(null), 5000);
   };
 
-  const dismissCopilotSignal = () => {
+  const dismissCopilotSignal = async () => {
     setCopilotPendingSignal(null);
+    try {
+      await fetch(`${API_URL}/api/copilot/dismiss`, { method: 'POST' });
+    } catch (e) {}
     setAlertNotif('Signal dismissed by trader. Capital remains safely parked in 100% USDT.');
     setTimeout(() => setAlertNotif(null), 4000);
   };

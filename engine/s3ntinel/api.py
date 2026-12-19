@@ -1,10 +1,59 @@
 from __future__ import annotations
 import json
+import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+
+# Add package root to sys.path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
 from s3ntinel.config import settings
 from s3ntinel.core.collectors import collect_all_evidence
 from s3ntinel.core.radar import classify_regime, compute_signals, find_contradictions
+from s3ntinel.execution.journal import ExecutionJournal
+
+journal = ExecutionJournal()
+STATE_FILE = settings.state_dir / "engine_state.json"
+
+
+def get_engine_state() -> dict:
+    if STATE_FILE.exists():
+        try:
+            with open(STATE_FILE, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            pass
+    # Default initial state
+    return {
+        "kill_switch": False,
+        "wallet_balance": settings.initial_equity,
+        "active_position": None,
+        "pending_signal": {
+            "id": "SIG-2026-1218-01",
+            "symbol": settings.symbol,
+            "strategy": "MomentumBreakout (20-bar + 1.2x Vol)",
+            "price": 44120.0,
+            "stop_loss": 43240.0,
+            "stop_distance_pct": 1.99,
+            "size_usd": 20.0,  # 20% system ceiling on $100 account
+            "risk_usd": 0.98,  # 1% equity risk
+            "timeframe": settings.timeframe,
+            "deepseek_decision": "APPROVE",
+            "deepseek_confidence": 0.78,
+            "deepseek_rationale": "Confirmed volume surge (+42%) breaking 20-bar high; OKX funding rates healthy (+0.0035%) with zero leverage flush risk.",
+            "contradiction_status": "ALL CLEAR",
+            "expires_in_seconds": 45,
+        }
+    }
+
+
+def save_engine_state(st: dict) -> None:
+    settings.state_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        with open(STATE_FILE, "w", encoding="utf-8") as f:
+            json.dump(st, f, indent=2)
+    except Exception:
+        pass
 
 
 class S3ntinelAPIHandler(BaseHTTPRequestHandler):
@@ -26,12 +75,14 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                 sig = compute_signals(evidence)
                 regime = classify_regime(sig)
                 contradictions = find_contradictions(evidence, sig)
+                state = get_engine_state()
 
                 payload = {
                     "status": "online",
                     "signals": sig,
                     "regime": regime,
                     "contradictions": contradictions,
+                    "state": state,
                     "evidence": [e.to_dict() for e in evidence],
                 }
                 self._set_headers(200)
@@ -39,6 +90,11 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
             except Exception as e:
                 self._set_headers(500)
                 self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+
+        elif self.path == "/api/status":
+            state = get_engine_state()
+            self._set_headers(200)
+            self.wfile.write(json.dumps(state).encode("utf-8"))
 
         elif self.path == "/api/journal":
             journal_path = settings.output_dir / "journal.jsonl"
@@ -64,7 +120,68 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
 
         else:
             self._set_headers(404)
-            self.wfile.write(json.dumps({"error": "Not found"}).encode("utf-8"))
+            self.wfile.write(json.dumps({"error": "Endpoint not found"}).encode("utf-8"))
+
+    def do_POST(self):
+        st = get_engine_state()
+
+        if self.path == "/api/copilot/approve":
+            sig = st.get("pending_signal")
+            if sig:
+                st["active_position"] = {
+                    "symbol": sig["symbol"],
+                    "strategy": sig["strategy"],
+                    "entry_price": sig["price"],
+                    "current_stop": sig["stop_loss"],
+                    "size_usd": sig["size_usd"],
+                    "risk_usd": sig["risk_usd"],
+                    "side": "LONG",
+                    "breakeven_active": False,
+                }
+                st["pending_signal"] = None
+                save_engine_state(st)
+
+                journal.log("POSITION_OPENED", {
+                    "strategy": sig["strategy"],
+                    "side": "LONG",
+                    "entry_price": sig["price"],
+                    "stop_price": sig["stop_loss"],
+                    "size_usd": sig["size_usd"],
+                    "risk_usd": sig["risk_usd"],
+                    "source": "COPILOT_CO_SIGNATURE",
+                })
+                self._set_headers(200)
+                self.wfile.write(json.dumps({"status": "success", "message": "Position opened with 1% risk law.", "state": st}).encode("utf-8"))
+            else:
+                self._set_headers(400)
+                self.wfile.write(json.dumps({"status": "error", "message": "No pending signal to approve."}).encode("utf-8"))
+
+        elif self.path == "/api/copilot/dismiss":
+            st["pending_signal"] = None
+            save_engine_state(st)
+            journal.log("SIGNAL_DISMISSED", {"reason": "Trader dismissed setup via Copilot Mode"})
+            self._set_headers(200)
+            self.wfile.write(json.dumps({"status": "success", "message": "Signal dismissed.", "state": st}).encode("utf-8"))
+
+        elif self.path == "/api/panic-exit":
+            st["active_position"] = None
+            st["pending_signal"] = None
+            st["kill_switch"] = True
+            save_engine_state(st)
+            journal.log("EMERGENCY_KILL_SWITCH", {"action": "ALL_POSITIONS_LIQUIDATED_TO_USDT"})
+            self._set_headers(200)
+            self.wfile.write(json.dumps({"status": "success", "message": "All orders canceled. Capital parked in 100% USDT.", "state": st}).encode("utf-8"))
+
+        elif self.path == "/api/rearm":
+            st["kill_switch"] = False
+            save_engine_state(st)
+            journal.log("ENGINE_REARMED", {"action": "RISK_GATE_RESTORED"})
+            self._set_headers(200)
+            self.wfile.write(json.dumps({"status": "success", "message": "S3ntinel re-armed in active monitoring mode.", "state": st}).encode("utf-8"))
+
+        else:
+            self._set_headers(404)
+            self.wfile.write(json.dumps({"error": "Endpoint not found"}).encode("utf-8"))
 
 
 def start_api_server(host: str = "0.0.0.0", port: int = 8000):

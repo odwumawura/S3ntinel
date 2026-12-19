@@ -65,10 +65,14 @@ def compute_signals(evidence: list[Evidence], hist_csv: Path | None = None) -> d
         sig["cycle_low_date"] = str(tr_date.date()) if hasattr(tr_date, 'date') else str(tr_date)[:10]
         sig["above_cycle_low_pct"] = round((spot / sig["cycle_low_price"] - 1.0) * 100.0, 1)
 
-    # Base rates from comparable historical drawdown states
+    # Base rates from comparable historical drawdown states (vectorized via numpy)
     lo = -abs(sig["drawdown_pct"]) - 8.0
     hi = -abs(sig["drawdown_pct"]) + 8.0
-    matches = [i for i in range(len(df)) if lo < df["dd"].iloc[i] < hi]
+    dd_arr = df["dd"].to_numpy()
+    close_arr = df["close"].to_numpy()
+    ath_arr = df["ath"].to_numpy()
+
+    matches = np.where((dd_arr > lo) & (dd_arr < hi))[0]
     groups: list[list[int]] = []
     cur_group: list[int] = []
     for i in matches:
@@ -83,15 +87,20 @@ def compute_signals(evidence: list[Evidence], hist_csv: Path | None = None) -> d
         groups.append(cur_group)
 
     mdd, f12, ath12, n = [], [], 0, 0
+    total_len = len(df)
     for g in groups:
         i0 = g[0]
-        seg = df.iloc[i0: i0 + 366]
-        if len(seg) < 150:
+        end_idx = min(i0 + 366, total_len)
+        seg_len = end_idx - i0
+        if seg_len < 150:
             continue
         n += 1
-        mdd.append((seg["close"].min() / df["close"].iloc[i0] - 1.0) * 100.0)
-        f12.append((seg["close"].iloc[-1] / df["close"].iloc[i0] - 1.0) * 100.0)
-        ath12 += int((seg["close"] >= seg["ath"]).any())
+        seg_close = close_arr[i0:end_idx]
+        seg_ath = ath_arr[i0:end_idx]
+        base_p = close_arr[i0]
+        mdd.append((np.min(seg_close) / base_p - 1.0) * 100.0)
+        f12.append((seg_close[-1] / base_p - 1.0) * 100.0)
+        ath12 += int(np.any(seg_close >= seg_ath))
 
     if n > 0:
         sig["base_n"] = n
