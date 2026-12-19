@@ -104,6 +104,13 @@ export default function App() {
     { time: '13:00:00 UTC', event: 'RADAR_SCAN', detail: '18 sources synced. All clear on derivative leverage flush.' }
   ]);
 
+  const [watchlist, setWatchlist] = useState([
+    { symbol: 'BTCUSDT', price: 47144.0, ret_24h_pct: 3.08, relative_strength_vs_btc_pct: 0.0, volume_spike_ratio: 1.15, signal: 1, setup_quality: 75.0, regime: 'strong_uptrend' },
+    { symbol: 'ETHUSDT', price: 1560.40, ret_24h_pct: 2.93, relative_strength_vs_btc_pct: -0.15, volume_spike_ratio: 1.28, signal: 0, setup_quality: 50.0, regime: 'range' },
+    { symbol: 'SOLUSDT', price: 60.19, ret_24h_pct: 4.26, relative_strength_vs_btc_pct: 1.18, volume_spike_ratio: 1.64, signal: 1, setup_quality: 85.0, regime: 'strong_uptrend' },
+  ]);
+  const [selectedAsset, setSelectedAsset] = useState('BTCUSDT');
+
   const API_URL = 'http://localhost:8000';
 
   useEffect(() => {
@@ -125,6 +132,14 @@ export default function App() {
           }
           if (st.wallet_balance) {
             setTelemetry(prev => ({ ...prev, walletBalance: st.wallet_balance }));
+          }
+        }
+
+        const wRes = await fetch(`${API_URL}/api/watchlist`);
+        if (wRes.ok) {
+          const wData = await wRes.json();
+          if (wData.watchlist && wData.watchlist.length > 0) {
+            setWatchlist(wData.watchlist);
           }
         }
 
@@ -283,6 +298,44 @@ export default function App() {
           </button>
         </div>
       </header>
+
+      {/* TOP WATCHLIST TICKER & RELATIVE STRENGTH BAR */}
+      <section className="bg-slate-950/80 border-b border-slate-800/80 px-4 lg:px-8 py-2.5">
+        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-2 text-slate-400 font-semibold font-mono">
+            <Layers className="w-4 h-4 text-cyan-400" />
+            <span>TOP-3 ROTATION SCANNER:</span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            {watchlist.map((item) => (
+              <button
+                key={item.symbol}
+                onClick={() => setSelectedAsset(item.symbol)}
+                className={`flex items-center gap-2.5 px-3 py-1.5 rounded-xl border transition-all ${
+                  selectedAsset === item.symbol
+                    ? 'bg-slate-900 border-cyan-500 text-white shadow-lg shadow-cyan-950/40'
+                    : 'bg-slate-900/40 border-slate-800/80 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                }`}
+              >
+                <span className="font-bold text-white font-mono">{item.symbol.replace('USDT', '')}</span>
+                <span className="font-mono text-slate-300">${Number(item.price).toLocaleString()}</span>
+                <span className={`font-mono text-[11px] font-bold ${item.ret_24h_pct >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                  {item.ret_24h_pct >= 0 ? '+' : ''}{item.ret_24h_pct}%
+                </span>
+                {item.symbol !== 'BTCUSDT' && (
+                  <span className={`text-[10px] px-1.5 py-0.2 rounded font-mono ${
+                    item.relative_strength_vs_btc_pct > 0 ? 'bg-emerald-500/10 text-emerald-400' : 'bg-slate-800 text-slate-400'
+                  }`}>
+                    RS: {item.relative_strength_vs_btc_pct > 0 ? '+' : ''}{item.relative_strength_vs_btc_pct}%
+                  </span>
+                )}
+                <span className={`w-2 h-2 rounded-full ${item.signal !== 0 ? 'bg-cyan-400 animate-ping' : 'bg-slate-600'}`}></span>
+              </button>
+            ))}
+          </div>
+        </div>
+      </section>
 
       {/* MAIN CONTAINER */}
       <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8 space-y-6">

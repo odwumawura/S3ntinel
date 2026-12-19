@@ -1,6 +1,6 @@
 from __future__ import annotations
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -18,6 +18,9 @@ class Settings:
 
     # Trading Defaults
     symbol: str = os.getenv("SYMBOL", "BTCUSDT")
+    watchlist: list[str] = field(default_factory=lambda: [
+        s.strip() for s in os.getenv("WATCHLIST", "BTCUSDT,ETHUSDT,SOLUSDT").split(",") if s.strip()
+    ])
     timeframe: str = os.getenv("TIMEFRAME", "1h")
     market_type: str = os.getenv("MARKET_TYPE", "futures")  # "spot" | "futures" (USDT-M Perpetual)
     spot_only: bool = os.getenv("SPOT_ONLY", "false").lower() == "true"  # Set false to allow native futures shorting

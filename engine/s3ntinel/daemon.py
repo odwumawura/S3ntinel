@@ -15,6 +15,7 @@ from s3ntinel.config import settings
 from s3ntinel.core.collectors import collect_all_evidence
 from s3ntinel.core.market_data import get_market_candles
 from s3ntinel.core.radar import classify_regime, compute_signals, find_contradictions
+from s3ntinel.core.scanner import WatchlistScanner
 from s3ntinel.execution.journal import ExecutionJournal
 from s3ntinel.risk.manager import RiskManager
 from s3ntinel.strategies.breakout import MomentumBreakout
@@ -24,6 +25,7 @@ risk_manager = RiskManager(settings)
 dispatcher = AlertDispatcher(settings)
 provider = get_llm_provider(settings)
 analyst = AnalystAgent(provider)
+scanner = WatchlistScanner(settings)
 strategy = MomentumBreakout(lookback=20, volume_threshold=1.2, spot_only=settings.spot_only)
 
 
@@ -118,36 +120,46 @@ def run_daemon_tick(auto_exec: bool = False) -> None:
                 })
                 print(f"[daemon] Trailing stop ratcheted: ${current_stop:,.2f} -> ${new_stop:,.2f}")
 
-    # 4. Check for New Breakout Trigger (only if flat)
+    # 4. Check for New Breakout Trigger across Watchlist (only if flat)
     if st.get("active_position") is None and st.get("pending_signal") is None:
-        signals = strategy.generate_signals(df)
-        target_sig = int(signals.iloc[-1])
-        prev_sig = int(signals.iloc[-2])
+        print(f"[daemon] Scanning watchlist {settings.watchlist} for breakout setups...")
+        snapshots = scanner.scan()
+        candidates = [s for s in snapshots if s.signal != 0]
 
-        # Fresh transition trigger
-        if target_sig != 0 and target_sig != prev_sig:
-            print(f"[daemon] New breakout trigger detected: side={target_sig}. Requesting brain review...")
+        if candidates:
+            # Pick prime candidate with highest setup quality
+            prime = candidates[0]
+            target_sym = prime.symbol
+            target_sig = prime.signal
+            print(f"[daemon] Prime candidate found: {target_sym} (score={prime.setup_quality}, signal={target_sig})")
+
+            # Fetch fresh candles for candidate
+            cand_df = get_market_candles(symbol=target_sym, timeframe=settings.timeframe, limit=50)
+            cand_cur = cand_df.iloc[-1]
+            c_price = float(cand_cur["close"])
+            c_atr = float(cand_cur.get("atr", c_price * 0.015))
+
             candle_stats = {
-                "close": close_p,
-                "rsi": cur_row.get("rsi", 50.0),
-                "zscore": cur_row.get("zscore", 0.0),
-                "vol_spike": cur_row.get("vol_spike", 1.0),
+                "close": c_price,
+                "rsi": cand_cur.get("rsi", 50.0),
+                "zscore": cand_cur.get("zscore", 0.0),
+                "vol_spike": cand_cur.get("vol_spike", 1.0),
             }
             brain_dec = analyst.review(
                 strategy=strategy.name,
                 signal=target_sig,
-                regime=regime.get("name", "range"),
+                regime=prime.regime,
                 candle_stats=candle_stats,
                 contradictions=contradictions,
             )
-            journal.log("BRAIN_REVIEW", brain_dec.to_dict())
+            journal.log("BRAIN_REVIEW", {"symbol": target_sym, **brain_dec.to_dict()})
 
             if brain_dec.decision == "APPROVE":
                 risk_dec = risk_manager.check_entry(
                     equity=st.get("wallet_balance", 100.0),
                     open_positions=0,
-                    price=close_p,
-                    atr=atr_val,
+                    price=c_price,
+                    atr=c_atr,
                     signal=target_sig,
                     calendar_day=now_utc.date(),
                 )
@@ -155,11 +167,11 @@ def run_daemon_tick(auto_exec: bool = False) -> None:
                 if risk_dec.approved:
                     new_signal = {
                         "id": f"SIG-{now_utc.strftime('%Y%m%d-%H%M')}",
-                        "symbol": settings.symbol,
-                        "strategy": strategy.name,
-                        "price": close_p,
+                        "symbol": target_sym,
+                        "strategy": f"MomentumBreakout ({target_sym})",
+                        "price": c_price,
                         "stop_loss": risk_dec.stop_price,
-                        "stop_distance_pct": round(abs(close_p - risk_dec.stop_price) / close_p * 100.0, 2),
+                        "stop_distance_pct": round(abs(c_price - risk_dec.stop_price) / c_price * 100.0, 2),
                         "size_usd": risk_dec.qty_usd,
                         "risk_usd": round(st.get("wallet_balance", 100.0) * (settings.risk_per_trade_pct / 100.0), 2),
                         "timeframe": settings.timeframe,
@@ -171,11 +183,10 @@ def run_daemon_tick(auto_exec: bool = False) -> None:
                     }
 
                     if auto_exec:
-                        # Lite Mode: Auto-execute
                         st["active_position"] = {
-                            "symbol": settings.symbol,
+                            "symbol": target_sym,
                             "strategy": strategy.name,
-                            "entry_price": close_p,
+                            "entry_price": c_price,
                             "current_stop": risk_dec.stop_price,
                             "size_usd": risk_dec.qty_usd,
                             "risk_usd": new_signal["risk_usd"],
@@ -183,18 +194,16 @@ def run_daemon_tick(auto_exec: bool = False) -> None:
                         }
                         save_engine_state(st)
                         journal.log("POSITION_OPENED", st["active_position"])
-                        print(f"[daemon] Auto-executed {st['active_position']['side']} entry @ ${close_p:,.2f}")
+                        print(f"[daemon] Auto-executed {target_sym} {st['active_position']['side']} entry @ ${c_price:,.2f}")
                     else:
-                        # Copilot Mode: Dispatch 1-tap Opportunity Card
                         st["pending_signal"] = new_signal
                         save_engine_state(st)
-                        print(f"[daemon] Signal dispatched to Copilot Card & Telegram. Awaiting trader co-signature.")
+                        print(f"[daemon] Signal dispatched to Copilot Card for {target_sym}. Awaiting trader co-signature.")
 
-                        # Optional Telegram Alert Dispatch
                         if settings.telegram_bot_token and settings.telegram_chat_id:
                             tg_msg = (
                                 f"<b>S3NTINEL COPILOT SIGNAL</b>\n"
-                                f"<b>{settings.symbol} Breakout ({settings.timeframe})</b>\n"
+                                f"<b>{target_sym} Breakout ({settings.timeframe})</b>\n"
                                 f"DeepSeek: {brain_dec.decision} ({brain_dec.rationale})\n"
                                 f"Risk: ${new_signal['risk_usd']} | Size: ${new_signal['size_usd']}\n"
                                 f"Stop Loss: ${risk_dec.stop_price:,.2f}"

@@ -96,6 +96,17 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
             self._set_headers(200)
             self.wfile.write(json.dumps(state).encode("utf-8"))
 
+        elif self.path == "/api/watchlist":
+            try:
+                from s3ntinel.core.scanner import WatchlistScanner
+                scanner = WatchlistScanner()
+                snaps = scanner.scan()
+                self._set_headers(200)
+                self.wfile.write(json.dumps({"watchlist": [s.to_dict() for s in snaps]}).encode("utf-8"))
+            except Exception as e:
+                self._set_headers(500)
+                self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+
         elif self.path == "/api/journal":
             journal_path = settings.output_dir / "journal.jsonl"
             logs = []

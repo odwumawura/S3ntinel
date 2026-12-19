@@ -175,6 +175,32 @@ def get_market_candles(symbol: str = "BTCUSDT", timeframe: str = "1h", limit: in
             return compute_indicators(df)
         except Exception as e_bn:
             # Fallback to seeded synthetic data so the engine always runs
-            print(f"[market_data] Network APIs unreachable ({type(e_bg).__name__}, {type(e_bn).__name__}). Using synthetic market data.")
-            df = generate_synthetic_candles(symbol=symbol, n=limit)
+            print(f"[market_data] Network APIs unreachable for {symbol} ({type(e_bg).__name__}, {type(e_bn).__name__}). Using synthetic market data.")
+            base_p = 45000.0 if "BTC" in symbol else (3000.0 if "ETH" in symbol else 150.0)
+            df = generate_synthetic_candles(symbol=symbol, n=limit, base_price=base_p)
             return compute_indicators(df)
+
+
+def get_watchlist_candles(symbols: list[str] | None = None, timeframe: str = "1h", limit: int = 100) -> dict[str, pd.DataFrame]:
+    """Fetch candles concurrently for all symbols in the watchlist."""
+    import concurrent.futures
+    from s3ntinel.config import settings
+
+    target_symbols = symbols or settings.watchlist
+    results: dict[str, pd.DataFrame] = {}
+
+    def _fetch_one(sym: str) -> tuple[str, pd.DataFrame | None]:
+        try:
+            return sym, get_market_candles(symbol=sym, timeframe=timeframe, limit=limit)
+        except Exception as e:
+            print(f"[market_data] Failed to load {sym}: {e}")
+            return sym, None
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(target_symbols), 5)) as executor:
+        futures = [executor.submit(_fetch_one, sym) for sym in target_symbols]
+        for f in concurrent.futures.as_completed(futures):
+            sym, df = f.result()
+            if df is not None and not df.empty:
+                results[sym] = df
+
+    return results
