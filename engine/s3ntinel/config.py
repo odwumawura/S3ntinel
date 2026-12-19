@@ -21,11 +21,11 @@ class Settings:
     timeframe: str = os.getenv("TIMEFRAME", "1h")
     spot_only: bool = os.getenv("SPOT_ONLY", "true").lower() == "true"  # Spot trading (no unbacked shorting)
     initial_equity: float = float(os.getenv("INITIAL_EQUITY", "100.0"))
-    risk_per_trade_pct: float = float(os.getenv("RISK_PER_TRADE_PCT", "1.0"))  # 1% per trade
+    risk_per_trade_pct: float = float(os.getenv("RISK_PER_TRADE_PCT", "1.0"))  # Trader-chosen risk per trade (e.g. 0.5% - 2.0%)
     max_daily_loss_pct: float = float(os.getenv("MAX_DAILY_LOSS_PCT", "3.0"))  # 3% circuit breaker
     max_open_positions: int = int(os.getenv("MAX_OPEN_POSITIONS", "1"))
-    min_notional_usd: float = float(os.getenv("MIN_NOTIONAL_USD", "10.0"))
-    max_position_equity_pct: float = float(os.getenv("MAX_POSITION_EQUITY_PCT", "95.0"))
+    min_notional_usd: float = float(os.getenv("MIN_NOTIONAL_USD", "5.0"))  # Exchange minimum (5 USDT)
+    max_system_exposure_pct: float = float(os.getenv("MAX_SYSTEM_EXPOSURE_PCT", "20.0"))  # Hard system cap: max 20% equity in open trades!
 
     # Execution Costs
     fee_pct: float = float(os.getenv("FEE_PCT", "0.10"))  # 0.10% spot fee

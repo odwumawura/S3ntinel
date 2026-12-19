@@ -53,6 +53,7 @@ class RiskManager:
         atr: float,
         signal: int,
         calendar_day: date | None = None,
+        custom_risk_pct: float | None = None,
     ) -> RiskDecision:
         # Enforce daily circuit breaker check
         self.on_bar_tick(calendar_day, equity)
@@ -72,22 +73,20 @@ class RiskManager:
         if atr is None or math.isnan(atr) or atr <= 0:
             atr = price * 0.015  # 1.5% fallback ATR proxy
 
-        # Sizing by 1% equity risk:
-        # risk_usd = equity * (1% / 100)
-        # stop_dist = initial_stop_atr_mult * ATR
-        # qty_usd = risk_usd / (stop_dist / price)
-        risk_usd = equity * (self.s.risk_per_trade_pct / 100.0)
+        # Sizing by trader-chosen risk percentage (e.g. 0.5% to 2.0%)
+        user_risk_pct = custom_risk_pct if custom_risk_pct is not None else self.s.risk_per_trade_pct
+        risk_usd = equity * (user_risk_pct / 100.0)
         stop_dist = max(self.s.initial_stop_atr_mult * atr, price * 0.002)
 
         stop_price = price - stop_dist if signal > 0 else price + stop_dist
         pct_distance = stop_dist / price
         qty_usd = risk_usd / pct_distance
 
-        # Guard against deploying more than max_position_equity_pct in one position
-        max_allowed = equity * (self.s.max_position_equity_pct / 100.0)
-        qty_usd = min(qty_usd, max_allowed)
+        # BUSINESS RULE / HARD CEILING: System-wide exposure cannot exceed max_system_exposure_pct (e.g. 20%)
+        max_system_exposure_usd = equity * (self.s.max_system_exposure_pct / 100.0)
+        qty_usd = min(qty_usd, max_system_exposure_usd)
 
-        # Min notional check
+        # Min notional check (e.g. $5 minimum order on Binance/Bitget)
         if qty_usd < self.s.min_notional_usd:
             return RiskDecision(False, 0.0, 0.0, f"position too small (${qty_usd:.2f} < ${self.s.min_notional_usd}) — fee drag would dominate")
 
@@ -95,7 +94,7 @@ class RiskManager:
             approved=True,
             qty_usd=float(qty_usd),
             stop_price=float(stop_price),
-            reason=f"risk ${risk_usd:.2f} (1% rule), stop at ${stop_price:,.2f} ({pct_distance*100:.2f}% away), size ${qty_usd:.0f}"
+            reason=f"trader risk {user_risk_pct:.1f}% (${risk_usd:.2f}), stop at ${stop_price:,.2f} ({pct_distance*100:.2f}% away), size ${qty_usd:.1f} (capped at {self.s.max_system_exposure_pct:.0f}% max exposure)"
         )
 
     def update_trailing_stop(
