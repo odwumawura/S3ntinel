@@ -19,7 +19,9 @@ class Settings:
     # Trading Defaults
     symbol: str = os.getenv("SYMBOL", "BTCUSDT")
     timeframe: str = os.getenv("TIMEFRAME", "1h")
-    spot_only: bool = os.getenv("SPOT_ONLY", "true").lower() == "true"  # Spot trading (no unbacked shorting)
+    market_type: str = os.getenv("MARKET_TYPE", "futures")  # "spot" | "futures" (USDT-M Perpetual)
+    spot_only: bool = os.getenv("SPOT_ONLY", "false").lower() == "true"  # Set false to allow native futures shorting
+    leverage: float = float(os.getenv("LEVERAGE", "1.0"))  # 1.0x default (100% collateralized, zero borrowing danger)
     initial_equity: float = float(os.getenv("INITIAL_EQUITY", "100.0"))
     risk_per_trade_pct: float = float(os.getenv("RISK_PER_TRADE_PCT", "1.0"))  # Trader-chosen risk per trade (e.g. 0.5% - 2.0%)
     max_daily_loss_pct: float = float(os.getenv("MAX_DAILY_LOSS_PCT", "3.0"))  # 3% circuit breaker
