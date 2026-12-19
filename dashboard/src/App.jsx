@@ -21,14 +21,39 @@ import {
   Activity,
   Layers,
   ChevronRight,
-  ExternalLink
+  ExternalLink,
+  Compass,
+  Clock,
+  ThumbsUp,
+  ThumbsDown,
+  UserCheck
 } from 'lucide-react';
 
 export default function App() {
-  const [mode, setMode] = useState('lite'); // 'lite' | 'expert'
+  const [mode, setMode] = useState('copilot'); // 'lite' | 'copilot' | 'expert'
   const [riskPreset, setRiskPreset] = useState('balanced'); // 'conservative' | 'balanced' | 'aggressive'
   const [killSwitchActive, setKillSwitchActive] = useState(false);
   const [alertNotif, setAlertNotif] = useState(null);
+
+  // Copilot interactive state
+  const [copilotPendingSignal, setCopilotPendingSignal] = useState({
+    id: 'SIG-2026-1218-01',
+    symbol: 'BTCUSDT',
+    strategy: 'MomentumBreakout (20-bar + 1.4x Vol)',
+    price: 44120,
+    stopLoss: 43240,
+    stopDistancePct: 1.99,
+    sizeUsd: 48.74,
+    riskUsd: 0.97,
+    timeframe: '1h',
+    deepseekDecision: 'APPROVE',
+    deepseekConfidence: 0.78,
+    deepseekRationale: 'Confirmed volume surge (+42%) breaking 20-bar high; OKX funding rates healthy (+0.0035%) with zero leverage flush risk.',
+    contradictionStatus: 'ALL CLEAR',
+    expiresInSeconds: 42,
+  });
+
+  const [copilotActivePosition, setCopilotActivePosition] = useState(null);
 
   // Live telemetry state from S3ntinel
   const [telemetry, setTelemetry] = useState({
@@ -39,7 +64,6 @@ export default function App() {
     ma200d: 70658,
     ma200w: 65580,
     cycleLow: 44007,
-    activePositions: 0,
     walletBalance: 96.88,
     sourcesOnline: 18,
     sourcesTotal: 18,
@@ -82,6 +106,7 @@ export default function App() {
 
   const triggerKillSwitch = () => {
     setKillSwitchActive(true);
+    setCopilotActivePosition(null);
     setAlertNotif('EMERGENCY KILL-SWITCH: All orders canceled. Capital locked in 100% USDT.');
     setTimeout(() => setAlertNotif(null), 6000);
   };
@@ -92,12 +117,34 @@ export default function App() {
     setTimeout(() => setAlertNotif(null), 4000);
   };
 
+  const approveCopilotSignal = () => {
+    if (!copilotPendingSignal) return;
+    setCopilotActivePosition({
+      ...copilotPendingSignal,
+      entryTime: 'Just now',
+      currentPrice: 44120,
+      currentStop: copilotPendingSignal.stopLoss,
+      breakevenActive: false,
+      pnlUsd: 0.00,
+      pnlR: 0.00,
+    });
+    setCopilotPendingSignal(null);
+    setAlertNotif('COPILOT CO-SIGNED: Position opened with 1% risk ($0.97). Machine Trailing Stop Law is now active.');
+    setTimeout(() => setAlertNotif(null), 5000);
+  };
+
+  const dismissCopilotSignal = () => {
+    setCopilotPendingSignal(null);
+    setAlertNotif('Signal dismissed by trader. Capital remains safely parked in 100% USDT.');
+    setTimeout(() => setAlertNotif(null), 4000);
+  };
+
   return (
     <div className="min-h-screen bg-[#070a12] text-slate-100 flex flex-col font-sans selection:bg-purple-500 selection:text-white">
       {/* TOP NOTIFICATION TOAST */}
       {alertNotif && (
-        <div className="fixed top-4 right-4 z-50 bg-amber-500/90 backdrop-blur-md text-black font-semibold px-5 py-3 rounded-xl shadow-2xl flex items-center gap-3 border border-amber-300 animate-bounce">
-          <AlertTriangle className="w-5 h-5 text-black" />
+        <div className="fixed top-4 right-4 z-50 bg-cyan-400 text-black font-semibold px-5 py-3 rounded-xl shadow-2xl flex items-center gap-3 border border-cyan-200 animate-bounce">
+          <CheckCircle2 className="w-5 h-5 text-black" />
           <span>{alertNotif}</span>
         </div>
       )}
@@ -117,7 +164,7 @@ export default function App() {
                 S3NTINEL
               </span>
               <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-cyan-500/10 text-cyan-400 border border-cyan-500/30">
-                v1.0 ACTIVE
+                v1.0 SPOT-SAFE
               </span>
             </div>
             <p className="text-xs text-slate-400 hidden sm:block">Autonomous Multi-Source Trading Engine & Intelligence Desk</p>
@@ -143,29 +190,43 @@ export default function App() {
           </div>
         </div>
 
-        {/* Mode Selector (Lite vs Expert) */}
-        <div className="flex items-center gap-2 bg-slate-900 p-1 rounded-xl border border-slate-800">
+        {/* Tri-Mode Selector (Lite, Copilot, Expert) */}
+        <div className="flex items-center gap-1.5 bg-slate-900 p-1 rounded-xl border border-slate-800">
           <button
             onClick={() => setMode('lite')}
-            className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all ${
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
               mode === 'lite'
                 ? 'bg-gradient-to-r from-purple-600 to-indigo-600 text-white shadow-md shadow-purple-900/40'
                 : 'text-slate-400 hover:text-white'
             }`}
+            title="Full automation for busy people (Traffic light + Capital shield)"
           >
             <Shield className="w-3.5 h-3.5" />
-            LITE MODE
+            LITE
+          </button>
+          <button
+            onClick={() => setMode('copilot')}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+              mode === 'copilot'
+                ? 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-md shadow-emerald-900/40'
+                : 'text-slate-400 hover:text-white'
+            }`}
+            title="Semi-Autonomous: Human approves entries, software strictly manages exits"
+          >
+            <Compass className="w-3.5 h-3.5" />
+            COPILOT
           </button>
           <button
             onClick={() => setMode('expert')}
-            className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all ${
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
               mode === 'expert'
                 ? 'bg-gradient-to-r from-cyan-600 to-blue-600 text-white shadow-md shadow-cyan-900/40'
                 : 'text-slate-400 hover:text-white'
             }`}
+            title="Institutional telemetry & quantitative backtest lab"
           >
             <Terminal className="w-3.5 h-3.5" />
-            EXPERT COCKPIT
+            EXPERT
           </button>
         </div>
       </header>
@@ -196,11 +257,10 @@ export default function App() {
         )}
 
         {/* ========================================================================= */}
-        {/* LITE MODE VIEW                                                            */}
+        {/* MODE 1: LITE MODE (Set & Sleep)                                           */}
         {/* ========================================================================= */}
         {mode === 'lite' && (
           <div className="space-y-6">
-            {/* The Traffic Light Status Banner */}
             <div className="relative overflow-hidden rounded-3xl bg-gradient-to-b from-[#121929] to-[#0b101c] border border-slate-800 p-6 sm:p-8 shadow-2xl">
               <div className="absolute top-0 right-0 w-96 h-96 bg-purple-500/10 rounded-full blur-3xl pointer-events-none"></div>
 
@@ -220,7 +280,6 @@ export default function App() {
                   </p>
                 </div>
 
-                {/* Account Summary Card */}
                 <div className="bg-slate-900/90 border border-slate-800/90 rounded-2xl p-5 min-w-[260px] flex flex-col justify-between">
                   <div className="text-xs font-semibold text-slate-400 flex items-center justify-between">
                     <span>Simulated Bankroll</span>
@@ -236,7 +295,6 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Status Badges */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mt-8 pt-6 border-t border-slate-800/60">
                 <div className="bg-slate-900/60 border border-slate-800 rounded-xl p-4 flex items-center gap-3">
                   <div className="w-10 h-10 rounded-lg bg-emerald-500/10 flex items-center justify-center text-emerald-400">
@@ -272,7 +330,6 @@ export default function App() {
 
             {/* 1-Click Strategy Presets */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              {/* Conservative */}
               <div
                 onClick={() => setRiskPreset('conservative')}
                 className={`cursor-pointer rounded-2xl p-6 border transition-all ${
@@ -286,20 +343,17 @@ export default function App() {
                     <Shield className="w-5 h-5" />
                   </div>
                   {riskPreset === 'conservative' && (
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400">
-                      SELECTED
-                    </span>
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400">SELECTED</span>
                   )}
                 </div>
                 <h3 className="font-bold text-lg text-white">Capital Shield</h3>
-                <p className="text-xs text-slate-400 mt-1">High skepticism. Only enters when macro yields and on-chain activity are in 100% agreement.</p>
+                <p className="text-xs text-slate-400 mt-1">Maximum skepticism. Only enters when macro yields and on-chain activity are in 100% agreement.</p>
                 <div className="mt-4 pt-3 border-t border-slate-800 text-xs font-mono flex justify-between text-slate-300">
                   <span>Risk / Trade:</span>
                   <span className="font-bold text-emerald-400">0.5% ($0.50)</span>
                 </div>
               </div>
 
-              {/* Balanced */}
               <div
                 onClick={() => setRiskPreset('balanced')}
                 className={`cursor-pointer rounded-2xl p-6 border transition-all ${
@@ -313,9 +367,7 @@ export default function App() {
                     <Sliders className="w-5 h-5" />
                   </div>
                   {riskPreset === 'balanced' && (
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-400">
-                      SELECTED
-                    </span>
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-400">SELECTED</span>
                   )}
                 </div>
                 <h3 className="font-bold text-lg text-white">Standard Sentinel</h3>
@@ -326,7 +378,6 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Aggressive */}
               <div
                 onClick={() => setRiskPreset('aggressive')}
                 className={`cursor-pointer rounded-2xl p-6 border transition-all ${
@@ -340,9 +391,7 @@ export default function App() {
                     <Flame className="w-5 h-5" />
                   </div>
                   {riskPreset === 'aggressive' && (
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-400">
-                      SELECTED
-                    </span>
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-400">SELECTED</span>
                   )}
                 </div>
                 <h3 className="font-bold text-lg text-white">Momentum Hunter</h3>
@@ -354,20 +403,16 @@ export default function App() {
               </div>
             </div>
 
-            {/* Conversational AI Briefing Card */}
             <div className="rounded-2xl bg-slate-900/80 border border-slate-800 p-6">
               <div className="flex items-center gap-2 mb-3">
                 <Cpu className="w-4 h-4 text-purple-400" />
-                <span className="text-xs font-bold text-purple-400 uppercase tracking-wider">
-                  DeepSeek Analyst Daily Synthesis
-                </span>
+                <span className="text-xs font-bold text-purple-400 uppercase tracking-wider">DeepSeek Analyst Daily Synthesis</span>
               </div>
               <p className="text-slate-200 text-sm leading-relaxed">
-                "Bitcoin is currently consolidating near $44,000 following a multi-week drawdown. The 200-day moving average sits overhead at $70,658, maintaining a macro bear posture. Funding rates on OKX (+0.0035%) are calm and show zero leverage crowding. S3ntinel's advice: <b>Do not rush entries in choppy sideways ranges</b>. Capital remains protected until a high-volume breakout cleanly invalidates resistance."
+                "Bitcoin is consolidating near $44,000 following a multi-week drawdown. The 200-day moving average sits overhead at $70,658, maintaining a macro bear posture. Funding rates on OKX (+0.0035%) are calm with zero leverage crowding. S3ntinel's advice: <b>Do not rush entries in choppy sideways ranges</b>. Capital remains protected until a high-volume breakout cleanly invalidates resistance."
               </p>
             </div>
 
-            {/* Emergency Panic Button */}
             <div className="p-6 bg-red-950/20 border border-red-900/40 rounded-2xl flex flex-col sm:flex-row items-center justify-between gap-4">
               <div>
                 <h4 className="font-bold text-white text-sm">Need immediate peace of mind?</h4>
@@ -390,7 +435,171 @@ export default function App() {
         )}
 
         {/* ========================================================================= */}
-        {/* EXPERT COCKPIT VIEW                                                       */}
+        {/* MODE 2: COPILOT MODE (Semi-Autonomous Centaur)                            */}
+        {/* ========================================================================= */}
+        {mode === 'copilot' && (
+          <div className="space-y-6">
+
+            {/* Tactical Explainer Banner */}
+            <div className="bg-gradient-to-r from-emerald-950/40 via-slate-900 to-teal-950/30 border border-emerald-800/40 rounded-3xl p-6 sm:p-8 flex flex-col md:flex-row items-start md:items-center justify-between gap-6 shadow-2xl">
+              <div>
+                <div className="flex items-center gap-2 text-xs font-mono text-emerald-400 font-bold uppercase tracking-widest mb-1.5">
+                  <UserCheck className="w-4 h-4" />
+                  Tactical Centaur: Human Co-Signed Entry • Autonomous Stop Law
+                </div>
+                <h2 className="text-2xl sm:text-3xl font-extrabold text-white">Semi-Autonomous Copilot Mode</h2>
+                <p className="text-xs sm:text-sm text-slate-300 mt-2 max-w-2xl leading-relaxed">
+                  Wharton decision research shows that traders who co-sign entries experience <b>lower algorithm aversion and less emotional regret</b>. The engine discovers setups and verifies risk; <b>you pull the trigger</b>, then the machine strictly manages the trailing stop.
+                </p>
+              </div>
+
+              <div className="bg-slate-900/90 border border-slate-800 p-4 rounded-2xl min-w-[220px]">
+                <div className="text-xs text-slate-400">Active Copilot Law:</div>
+                <div className="text-emerald-400 font-bold text-sm font-mono mt-1">1% Risk Sizing ($0.97)</div>
+                <div className="text-cyan-400 font-bold text-sm font-mono">Breakeven @ +1.5R</div>
+                <div className="text-purple-400 font-bold text-sm font-mono">2.5x ATR Trailing Stop</div>
+              </div>
+            </div>
+
+            {/* ACTIVE CO-SIGNED POSITION CARD (IF ACTIVE) */}
+            {copilotActivePosition && (
+              <div className="bg-slate-900/90 border-2 border-emerald-500/60 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-4 animate-fadeIn">
+                <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-800">
+                  <div className="flex items-center gap-3">
+                    <span className="w-3 h-3 rounded-full bg-emerald-400 animate-ping"></span>
+                    <h3 className="text-lg font-bold text-white">ACTIVE MANAGED TRADE: {copilotActivePosition.symbol} LONG</h3>
+                    <span className="px-2.5 py-0.5 rounded-full text-xs font-mono font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+                      LIVE IN PAPER
+                    </span>
+                  </div>
+                  <div className="text-xs font-mono text-slate-400">Entry: ${copilotActivePosition.price.toLocaleString()}</div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 py-2">
+                  <div className="bg-slate-950/60 p-3.5 rounded-xl border border-slate-800">
+                    <div className="text-[11px] text-slate-400">Position Size</div>
+                    <div className="text-base font-bold font-mono text-white">${copilotActivePosition.sizeUsd}</div>
+                  </div>
+                  <div className="bg-slate-950/60 p-3.5 rounded-xl border border-slate-800">
+                    <div className="text-[11px] text-slate-400">Current Stop Loss</div>
+                    <div className="text-base font-bold font-mono text-amber-400">${copilotActivePosition.currentStop.toLocaleString()}</div>
+                  </div>
+                  <div className="bg-slate-950/60 p-3.5 rounded-xl border border-slate-800">
+                    <div className="text-[11px] text-slate-400">Max Risk Cap</div>
+                    <div className="text-base font-bold font-mono text-red-400">-${copilotActivePosition.riskUsd} (-1R)</div>
+                  </div>
+                  <div className="bg-slate-950/60 p-3.5 rounded-xl border border-slate-800">
+                    <div className="text-[11px] text-slate-400">Breakeven Shield</div>
+                    <div className="text-base font-bold font-mono text-emerald-400">ARMED (@ +1.5R)</div>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between pt-2">
+                  <p className="text-xs text-slate-400">
+                    <b>Autonomous Law Active:</b> S3ntinel is tracking each 1h bar. If price drops to ${copilotActivePosition.currentStop.toLocaleString()}, it exits with zero emotional hesitation.
+                  </p>
+                  <button
+                    onClick={() => setCopilotActivePosition(null)}
+                    className="px-4 py-2 bg-slate-800 hover:bg-red-900/60 text-slate-300 hover:text-red-200 text-xs font-bold rounded-xl transition"
+                  >
+                    MANUAL CLOSE
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* PENDING OPPORTUNITY CARD (AWAITING CO-SIGNATURE) */}
+            {copilotPendingSignal ? (
+              <div className="bg-gradient-to-b from-[#121a28] to-[#0c121d] border-2 border-cyan-500/50 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-cyan-500/20 flex items-center justify-center text-cyan-400">
+                      <Zap className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-lg font-extrabold text-white">{copilotPendingSignal.symbol} Bullish Breakout</span>
+                        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-cyan-500/20 text-cyan-300 border border-cyan-500/40">
+                          PENDING APPROVAL
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-400">{copilotPendingSignal.strategy}</p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 font-mono text-xs text-amber-400 bg-amber-500/10 border border-amber-500/30 px-3.5 py-1.5 rounded-full">
+                    <Clock className="w-4 h-4 animate-spin" />
+                    <span>Expires in {copilotPendingSignal.expiresInSeconds}s (Fresh Price Lock)</span>
+                  </div>
+                </div>
+
+                {/* DeepSeek Rationale Box */}
+                <div className="bg-slate-950/70 border border-slate-800 rounded-2xl p-4">
+                  <div className="flex items-center gap-2 mb-1.5">
+                    <Cpu className="w-4 h-4 text-purple-400" />
+                    <span className="text-xs font-bold text-purple-400 uppercase tracking-wider">
+                      DeepSeek Analyst Verdict: {copilotPendingSignal.deepseekDecision} ({Math.round(copilotPendingSignal.deepseekConfidence * 100)}% Confidence)
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-200 leading-relaxed font-mono">
+                    "{copilotPendingSignal.deepseekRationale}"
+                  </p>
+                </div>
+
+                {/* Mathematical Risk & Payoff Breakdown */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div className="bg-slate-900/60 border border-slate-800 p-4 rounded-xl">
+                    <div className="text-xs text-slate-400">Planned Position</div>
+                    <div className="text-lg font-bold font-mono text-white mt-1">${copilotPendingSignal.sizeUsd}</div>
+                    <div className="text-[11px] text-slate-500 mt-1">Pre-calculated from 1% rule</div>
+                  </div>
+
+                  <div className="bg-slate-900/60 border border-slate-800 p-4 rounded-xl">
+                    <div className="text-xs text-slate-400">Strict Stop Loss</div>
+                    <div className="text-lg font-bold font-mono text-red-400 mt-1">${copilotPendingSignal.stopLoss.toLocaleString()}</div>
+                    <div className="text-[11px] text-red-400/80 mt-1">Max Loss: -${copilotPendingSignal.riskUsd} (-1R)</div>
+                  </div>
+
+                  <div className="bg-slate-900/60 border border-slate-800 p-4 rounded-xl">
+                    <div className="text-xs text-slate-400">Trailing Upside</div>
+                    <div className="text-lg font-bold font-mono text-emerald-400 mt-1">2.5x ATR Ratchet</div>
+                    <div className="text-[11px] text-emerald-400/80 mt-1">Historical Avg: +3.8R (~+$3.70)</div>
+                  </div>
+                </div>
+
+                {/* Action Buttons */}
+                <div className="flex flex-col sm:flex-row items-center gap-4 pt-2">
+                  <button
+                    onClick={approveCopilotSignal}
+                    className="w-full sm:w-auto flex-1 py-3.5 px-6 rounded-2xl bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-600 hover:from-emerald-500 hover:to-cyan-500 text-white font-extrabold text-sm shadow-xl shadow-emerald-900/30 flex items-center justify-center gap-2.5 transition-all transform active:scale-95"
+                  >
+                    <ThumbsUp className="w-5 h-5" />
+                    APPROVE & CO-SIGN ENTRY (RISK $0.97)
+                  </button>
+
+                  <button
+                    onClick={dismissCopilotSignal}
+                    className="w-full sm:w-auto py-3.5 px-6 rounded-2xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-400 hover:text-white font-bold text-sm flex items-center justify-center gap-2 transition"
+                  >
+                    <ThumbsDown className="w-4 h-4" />
+                    DISMISS SIGNAL (STAND ASIDE)
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="bg-slate-900/40 border border-slate-800/80 rounded-3xl p-8 text-center space-y-3">
+                <CheckCircle2 className="w-10 h-10 text-emerald-400 mx-auto" />
+                <h3 className="text-lg font-bold text-white">Opportunity Queue Clear</h3>
+                <p className="text-xs text-slate-400 max-w-md mx-auto">
+                  S3ntinel is scanning 18 feeds. As soon as a breakout candidate is confirmed by volume and approved by the DeepSeek brain, a 1-tap co-signing card will appear here.
+                </p>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ========================================================================= */}
+        {/* MODE 3: EXPERT COCKPIT VIEW                                               */}
         {/* ========================================================================= */}
         {mode === 'expert' && (
           <div className="space-y-6">
@@ -406,51 +615,45 @@ export default function App() {
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-                {/* 1. BTC Spot */}
                 <div className="bg-slate-900/70 border border-slate-800 p-3.5 rounded-xl">
                   <div className="text-[11px] text-slate-400">BTC Spot</div>
                   <div className="text-sm font-bold text-white font-mono mt-0.5">${telemetry.btcPrice.toLocaleString()}</div>
                   <div className="text-[10px] text-red-400 font-mono mt-1">{telemetry.drawdownAth}% from ATH</div>
                 </div>
 
-                {/* 2. 200DMA */}
                 <div className="bg-slate-900/70 border border-slate-800 p-3.5 rounded-xl">
                   <div className="text-[11px] text-slate-400">200-Day MA</div>
                   <div className="text-sm font-bold text-amber-400 font-mono mt-0.5">${telemetry.ma200d.toLocaleString()}</div>
                   <div className="text-[10px] text-slate-500 font-mono mt-1">Trend Benchmark</div>
                 </div>
 
-                {/* 3. Fear & Greed */}
                 <div className="bg-slate-900/70 border border-slate-800 p-3.5 rounded-xl">
                   <div className="text-[11px] text-slate-400">Fear & Greed</div>
                   <div className="text-sm font-bold text-red-400 font-mono mt-0.5">{telemetry.fng} / 100</div>
                   <div className="text-[10px] text-red-400 font-mono mt-1">{telemetry.fngLabel}</div>
                 </div>
 
-                {/* 4. Funding Rate */}
                 <div className="bg-slate-900/70 border border-slate-800 p-3.5 rounded-xl">
                   <div className="text-[11px] text-slate-400">OKX Funding</div>
                   <div className="text-sm font-bold text-emerald-400 font-mono mt-0.5">+{telemetry.fundingRate}%</div>
                   <div className="text-[10px] text-slate-400 font-mono mt-1">Healthy Basis</div>
                 </div>
 
-                {/* 5. Hashrate */}
                 <div className="bg-slate-900/70 border border-slate-800 p-3.5 rounded-xl">
                   <div className="text-[11px] text-slate-400">Hash Rate</div>
                   <div className="text-sm font-bold text-cyan-400 font-mono mt-0.5">{telemetry.hashrate} EH/s</div>
                   <div className="text-[10px] text-emerald-400 font-mono mt-1">+18.1% in 30d</div>
                 </div>
 
-                {/* 6. US 10Y Yield */}
                 <div className="bg-slate-900/70 border border-slate-800 p-3.5 rounded-xl">
                   <div className="text-[11px] text-slate-400">US 10Y Yield</div>
                   <div className="text-sm font-bold text-purple-400 font-mono mt-0.5">{telemetry.us10y}%</div>
-                  <div className="text-[10px] text-amber-400 font-mono mt-1">Macro Threshold: 5.01%</div>
+                  <div className="text-[10px] text-amber-400 font-mono mt-1">Threshold: 5.01%</div>
                 </div>
               </div>
             </div>
 
-            {/* Contradiction Engine & Strategy Report Matrix */}
+            {/* Contradiction Matrix & Strategy Report Matrix */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
 
               {/* Contradiction Matrix */}
@@ -484,7 +687,7 @@ export default function App() {
                 <div className="flex items-center justify-between mb-4">
                   <h3 className="text-sm font-bold text-white flex items-center gap-2">
                     <Activity className="w-4 h-4 text-cyan-400" />
-                    Asymmetric Strategy Lab (Backtest Verification)
+                    Asymmetric Strategy Lab (Audited Spot Results)
                   </h3>
                   <span className="text-[10px] font-mono text-slate-400">171 Bars Tested</span>
                 </div>
@@ -502,18 +705,18 @@ export default function App() {
                     </thead>
                     <tbody className="divide-y divide-slate-800/60 text-slate-200">
                       <tr>
-                        <td className="py-2.5 font-bold text-cyan-400">MomentumBreakout</td>
-                        <td className="py-2.5">39.1%</td>
-                        <td className="py-2.5">23</td>
-                        <td className="py-2.5 text-emerald-400 font-bold">+2.37R</td>
-                        <td className="py-2.5 text-red-400">13.5%</td>
+                        <td className="py-2.5 font-bold text-cyan-400">MomentumBreakout (Spot)</td>
+                        <td className="py-2.5">33.3%</td>
+                        <td className="py-2.5">3</td>
+                        <td className="py-2.5 text-emerald-400 font-bold">+1.85R</td>
+                        <td className="py-2.5 text-emerald-400">2.43%</td>
                       </tr>
                       <tr>
-                        <td className="py-2.5 font-bold text-slate-400">TrendFollowing</td>
-                        <td className="py-2.5">28.6%</td>
-                        <td className="py-2.5">35</td>
-                        <td className="py-2.5 text-emerald-400">+0.64R</td>
-                        <td className="py-2.5 text-red-400">14.0%</td>
+                        <td className="py-2.5 font-bold text-slate-400">TrendFollowing (Spot)</td>
+                        <td className="py-2.5">33.3%</td>
+                        <td className="py-2.5">6</td>
+                        <td className="py-2.5 text-slate-400">-0.21R</td>
+                        <td className="py-2.5 text-slate-400">1.52%</td>
                       </tr>
                       <tr className="opacity-50">
                         <td className="py-2.5 line-through">MeanReversion</td>
@@ -527,7 +730,7 @@ export default function App() {
                 </div>
 
                 <div className="mt-4 p-3 bg-slate-950/40 rounded-xl border border-slate-800 text-[11px] text-slate-400">
-                  <b>Quantitative Takeaway:</b> Mean Reversion had the highest win rate (41.9%) but <b>lost money (-2.44R)</b>. Momentum Breakout wins only 39.1% but produced <b>+2.37R net expectancy</b> due to 2.5x ATR dynamic trailing stops.
+                  <b>Spot-Safe Audit Note:</b> In spot mode, short signals are rejected and capital is parked in 100% USDT during major market dumps, preventing margin blowups and churn.
                 </div>
               </div>
             </div>
@@ -569,7 +772,7 @@ export default function App() {
 
       {/* FOOTER */}
       <footer className="border-t border-slate-800/80 bg-[#090d16] py-6 px-4 text-center text-xs text-slate-500">
-        <p>S3NTINEL Engine · Non-Custodial Architecture · 1% Fixed Risk Law · Educational Terminal</p>
+        <p>S3NTINEL Engine · Non-Custodial Architecture · 1% Fixed Risk Law · Tri-Mode Terminal</p>
       </footer>
     </div>
   );
