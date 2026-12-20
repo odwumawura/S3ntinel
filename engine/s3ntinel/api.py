@@ -107,6 +107,16 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                 self._set_headers(500)
                 self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
 
+        elif self.path == "/api/sniper/hunt":
+            try:
+                from s3ntinel.modes.sniper.hunter import hunt_safe_memecoins
+                safe = hunt_safe_memecoins()
+                self._set_headers(200)
+                self.wfile.write(json.dumps({"hunted_tokens": [t.to_dict() for t in safe]}).encode("utf-8"))
+            except Exception as e:
+                self._set_headers(500)
+                self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+
         elif self.path == "/api/journal":
             journal_path = settings.output_dir / "journal.jsonl"
             logs = []

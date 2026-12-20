@@ -82,6 +82,14 @@ export default function App() {
     red_flags: []
   });
 
+  // Autonomous Meme Hunter State
+  const [huntedTokens, setHuntedTokens] = useState([
+    { address: 'DtcicPCKTKeAh7TDEzTym3hXeoHAoMiBdYJhMYxZpump', name: 'Cartoon Money', symbol: 'CBUCKS', price_usd: 0.003031, liquidity_usd: 201235, volume_24h_usd: 76205, risk_score: 10, risk_level: 'SAFE', dex_id: 'pumpswap' },
+    { address: '61ZExsqwkQdbSBDjkPYya4UFHGvCtDCTAzz34iYuf4A4', name: 'ZOGE', symbol: 'ZOGE', price_usd: 0.000856, liquidity_usd: 57220, volume_24h_usd: 40685, risk_score: 10, risk_level: 'SAFE', dex_id: 'raydium' },
+    { address: '6mfa9HkjJAKo3nBWhyffauGRXw5G1ayAVfyerL96pump', name: 'Frogboy Memes', symbol: 'FROGBOY', price_usd: 0.0001465, liquidity_usd: 26770, volume_24h_usd: 1760729, risk_score: 10, risk_level: 'SAFE', dex_id: 'pumpswap' },
+  ]);
+  const [hunting, setHunting] = useState(false);
+
   // Live telemetry state from S3ntinel
   const [telemetry, setTelemetry] = useState({
     btcPrice: 44018,
@@ -281,6 +289,26 @@ export default function App() {
       setAlertNotif('Error executing snipe.');
     } finally {
       setTimeout(() => setAlertNotif(null), 5000);
+    }
+  };
+
+  const handleHuntTokens = async () => {
+    setHunting(true);
+    setAlertNotif('Scanning DexScreener & Pump.fun for verified anti-rug meme gems...');
+    try {
+      const res = await fetch(`${API_URL}/api/sniper/hunt`);
+      if (res.ok) {
+        const data = await res.json();
+        if (data.hunted_tokens && data.hunted_tokens.length > 0) {
+          setHuntedTokens(data.hunted_tokens);
+          setAlertNotif(`Radar updated: Discovered ${data.hunted_tokens.length} verified SAFE trending tokens.`);
+        }
+      }
+    } catch (e) {
+      setAlertNotif('Hunter feed offline.');
+    } finally {
+      setHunting(false);
+      setTimeout(() => setAlertNotif(null), 4000);
     }
   };
 
@@ -1033,6 +1061,63 @@ export default function App() {
                 >
                   $POPCAT (Solana)
                 </button>
+              </div>
+            </div>
+
+            {/* AUTONOMOUS TOKEN RADAR (LIVE HUNTED GEMS) */}
+            <div className="bg-slate-900/80 border border-slate-800 rounded-3xl p-6 space-y-4 shadow-xl">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <Radio className="w-4 h-4 text-rose-400 animate-pulse" />
+                  <h3 className="text-sm font-extrabold text-white tracking-wide">
+                    AUTONOMOUS TOKEN RADAR (LIVE HUNTED GEMS)
+                  </h3>
+                  <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                    ANTI-RUG FILTERED
+                  </span>
+                </div>
+                <button
+                  onClick={handleHuntTokens}
+                  disabled={hunting}
+                  className="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-xl text-xs font-mono font-bold text-slate-200 flex items-center gap-1.5 transition active:scale-95"
+                >
+                  <RotateCcw className={`w-3.5 h-3.5 ${hunting ? 'animate-spin text-rose-400' : ''}`} />
+                  {hunting ? 'SCANNING POOLS...' : 'HUNT FRESH TOKENS'}
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
+                {huntedTokens.map((t, idx) => (
+                  <div key={idx} className="p-3.5 rounded-2xl bg-slate-950/70 border border-slate-800/90 flex flex-col justify-between space-y-3 hover:border-slate-700 transition">
+                    <div>
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-extrabold text-white font-mono text-sm">{t.name}</span>
+                          <span className="text-[11px] text-slate-400 font-mono">(${t.symbol})</span>
+                        </div>
+                        <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                          RISK: {t.risk_score}/100
+                        </span>
+                      </div>
+                      <div className="mt-2 text-xs font-mono text-slate-300 flex justify-between">
+                        <span>Price:</span>
+                        <span className="font-bold text-white">${Number(t.price_usd).toFixed(6)}</span>
+                      </div>
+                      <div className="text-xs font-mono text-slate-400 flex justify-between">
+                        <span>Liquidity:</span>
+                        <span className="text-cyan-400">${Number(t.liquidity_usd).toLocaleString()}</span>
+                      </div>
+                    </div>
+
+                    <button
+                      onClick={() => handleScanToken(t.address)}
+                      className="w-full py-2 rounded-xl bg-slate-800 hover:bg-rose-950/40 hover:border-rose-800/80 border border-slate-700/80 text-slate-200 hover:text-rose-300 text-[11px] font-bold font-mono transition flex items-center justify-center gap-1.5"
+                    >
+                      <span>INSPECT & SNIPE</span>
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
               </div>
             </div>
 
