@@ -1,5 +1,6 @@
 from __future__ import annotations
 import json
+import re
 import urllib.request
 from s3ntinel.config import Settings, settings
 
@@ -96,7 +97,10 @@ class OpenAICompatibleProvider(LLMProvider):
             data = json.loads(resp.read().decode("utf-8"))
 
         content = data["choices"][0]["message"]["content"].strip()
-        # Clean potential markdown fences
+        # Robust JSON extraction: handles markdown fences or conversational preambles
+        match = re.search(r"\{.*\}", content, re.DOTALL)
+        if match:
+            return json.loads(match.group(0))
         content = content.removeprefix("```json").removeprefix("```").removesuffix("```").strip()
         return json.loads(content)
 
