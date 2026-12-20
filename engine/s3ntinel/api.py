@@ -190,6 +190,45 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
             self._set_headers(200)
             self.wfile.write(json.dumps({"status": "success", "message": "S3ntinel re-armed in active monitoring mode.", "state": st}).encode("utf-8"))
 
+        elif self.path == "/api/sniper/scan":
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+                body = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
+                address = body.get("address", "").strip()
+                if not address:
+                    self._set_headers(400)
+                    self.wfile.write(json.dumps({"error": "Missing token address"}).encode("utf-8"))
+                    return
+                from s3ntinel.modes.sniper.scanner import scan_onchain_token
+                report = scan_onchain_token(address)
+                self._set_headers(200)
+                self.wfile.write(json.dumps({"status": "success", "report": report.to_dict()}).encode("utf-8"))
+            except Exception as e:
+                self._set_headers(500)
+                self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+
+        elif self.path == "/api/sniper/execute":
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+                body = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
+                address = body.get("address", "").strip()
+                amount_usd = float(body.get("amount_usd", 10.0))
+                from s3ntinel.modes.sniper.executor import MoonbagSniperExecutor
+                ex = MoonbagSniperExecutor(max_micro_risk_usd=10.0)
+                prep = ex.prepare_snipe(address, amount_usd)
+                if not prep.get("approved"):
+                    self._set_headers(400)
+                    self.wfile.write(json.dumps({"status": "error", "message": prep.get("reason"), "report": prep.get("report")}).encode("utf-8"))
+                    return
+                pos = ex.execute_snipe(prep)
+                st["active_moonbag"] = pos.to_dict()
+                save_engine_state(st)
+                self._set_headers(200)
+                self.wfile.write(json.dumps({"status": "success", "position": pos.to_dict()}).encode("utf-8"))
+            except Exception as e:
+                self._set_headers(500)
+                self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+
         else:
             self._set_headers(404)
             self.wfile.write(json.dumps({"error": "Endpoint not found"}).encode("utf-8"))
