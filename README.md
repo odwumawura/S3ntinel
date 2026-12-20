@@ -60,10 +60,15 @@ S3ntinel/
 │   └── vite.config.js
 │
 └── docs/                     # Specifications & Technical Blueprints
+    ├── INSTALLATION_AND_SETUP_GUIDE.md
+    ├── HOSTING_AND_DEPLOYMENT_OPTIONS.md
+    ├── S3NTINEL_SYSTEM_BIBLE.md
+    ├── DECISIONS_AND_AUDIT_LOG.md
+    ├── TRADER_PSYCHOLOGY_AND_UX_RESEARCH.md
+    ├── EXCHANGE_MECHANICS_AND_RULES_EXPLAINED.md
+    ├── COMPETITIVE_ANALYSIS_AND_LESSONS.md
     ├── MASTER_PRODUCT_BLUEPRINT.md
-    ├── S3NTINEL_WORLD_CLASS_SPEC.md
-    ├── DEVELOPER_HANDOFF.md
-    └── TRADING_BOT_PROJECT_BRIEF.md
+    └── S3NTINEL_WORLD_CLASS_SPEC.md
 ```
 
 ---
