@@ -117,6 +117,18 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                 self._set_headers(500)
                 self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
 
+        elif self.path == "/api/brain/learning":
+            try:
+                from s3ntinel.brain.learner import JournalLearner
+                learner = JournalLearner()
+                st = learner.load_insights_state()
+                st["prompt_addon"] = learner.get_learned_prompt_addon()
+                self._set_headers(200)
+                self.wfile.write(json.dumps(st).encode("utf-8"))
+            except Exception as e:
+                self._set_headers(500)
+                self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+
         elif self.path == "/api/journal":
             journal_path = settings.output_dir / "journal.jsonl"
             logs = []
@@ -235,6 +247,70 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                 save_engine_state(st)
                 self._set_headers(200)
                 self.wfile.write(json.dumps({"status": "success", "position": pos.to_dict()}).encode("utf-8"))
+            except Exception as e:
+                self._set_headers(500)
+                self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+
+        elif self.path == "/api/brain/learning/toggle":
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+                body = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
+                enabled = bool(body.get("enabled", False))
+                from s3ntinel.brain.learner import JournalLearner
+                learner = JournalLearner()
+                res = learner.toggle_learning(enabled)
+                self._set_headers(200)
+                self.wfile.write(json.dumps({"status": "success", "learning_enabled": res}).encode("utf-8"))
+            except Exception as e:
+                self._set_headers(500)
+                self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+
+        elif self.path == "/api/brain/learning/analyze":
+            try:
+                from s3ntinel.brain.learner import JournalLearner
+                learner = JournalLearner()
+                insights = learner.analyze_mistakes(min_sample=2)
+                self._set_headers(200)
+                self.wfile.write(json.dumps({"status": "success", "insights": [i.to_dict() for i in insights]}).encode("utf-8"))
+            except Exception as e:
+                self._set_headers(500)
+                self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+
+        elif self.path == "/api/brain/learning/adopt":
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+                body = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
+                iid = body.get("insight_id", "")
+                from s3ntinel.brain.learner import JournalLearner
+                learner = JournalLearner()
+                ok = learner.adopt_insight(iid)
+                self._set_headers(200)
+                self.wfile.write(json.dumps({"status": "success" if ok else "error", "adopted": ok}).encode("utf-8"))
+            except Exception as e:
+                self._set_headers(500)
+                self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+
+        elif self.path == "/api/brain/learning/reject":
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+                body = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
+                iid = body.get("insight_id", "")
+                from s3ntinel.brain.learner import JournalLearner
+                learner = JournalLearner()
+                ok = learner.reject_insight(iid)
+                self._set_headers(200)
+                self.wfile.write(json.dumps({"status": "success" if ok else "error", "rejected": ok}).encode("utf-8"))
+            except Exception as e:
+                self._set_headers(500)
+                self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+
+        elif self.path == "/api/brain/learning/reset":
+            try:
+                from s3ntinel.brain.learner import JournalLearner
+                learner = JournalLearner()
+                learner.factory_reset()
+                self._set_headers(200)
+                self.wfile.write(json.dumps({"status": "success", "message": "Pristine baseline restored."}).encode("utf-8"))
             except Exception as e:
                 self._set_headers(500)
                 self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))

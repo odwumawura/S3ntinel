@@ -90,6 +90,32 @@ export default function App() {
   ]);
   const [hunting, setHunting] = useState(false);
 
+  // Gated AI Reflection & Learning Lab State
+  const [learningState, setLearningState] = useState({
+    learning_enabled: false,
+    insights: [
+      {
+        insight_id: 'INSIGHT-VOL-01',
+        category: 'volume',
+        pattern: 'Breakouts with volume spike < 1.3x have a 75%+ failure rate in current regime.',
+        sample_size: 15,
+        loss_rate_pct: 75.0,
+        proposed_rule: 'VETO breakout signals if volume surge is below 1.35x average volume.',
+        status: 'PROPOSED',
+      },
+      {
+        insight_id: 'INSIGHT-REGIME-01',
+        category: 'regime',
+        pattern: 'Breakouts initiated during range consolidation have generated repetitive stop-outs.',
+        sample_size: 15,
+        loss_rate_pct: 80.0,
+        proposed_rule: 'Strictly enforce VETO on any breakout occurring inside range consolidation.',
+        status: 'ADOPTED',
+      }
+    ],
+    prompt_addon: '',
+  });
+
   // Live telemetry state from S3ntinel
   const [telemetry, setTelemetry] = useState({
     btcPrice: 44018,
@@ -310,6 +336,54 @@ export default function App() {
       setHunting(false);
       setTimeout(() => setAlertNotif(null), 4000);
     }
+  };
+
+  const handleToggleLearning = async () => {
+    const nextState = !learningState.learning_enabled;
+    try {
+      const res = await fetch(`${API_URL}/api/brain/learning/toggle`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: nextState }),
+      });
+      if (res.ok) {
+        setLearningState(prev => ({ ...prev, learning_enabled: nextState }));
+        setAlertNotif(`AI Reflection & Learning Engine: ${nextState ? 'ENABLED (Gated)' : 'DISABLED (Pristine Default)'}`);
+      }
+    } catch (e) {
+      setAlertNotif('Learning API offline.');
+    } finally {
+      setTimeout(() => setAlertNotif(null), 4000);
+    }
+  };
+
+  const handleAdoptInsight = async (iid) => {
+    try {
+      const res = await fetch(`${API_URL}/api/brain/learning/adopt`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ insight_id: iid }),
+      });
+      if (res.ok) {
+        setLearningState(prev => ({
+          ...prev,
+          insights: prev.insights.map(i => i.insight_id === iid ? { ...i, status: 'ADOPTED' } : i)
+        }));
+        setAlertNotif('Insight ADOPTED into DeepSeek prompt! The AI will now enforce this rule.');
+      }
+    } catch (e) {}
+    setTimeout(() => setAlertNotif(null), 5000);
+  };
+
+  const handleResetLearning = async () => {
+    try {
+      const res = await fetch(`${API_URL}/api/brain/learning/reset`, { method: 'POST' });
+      if (res.ok) {
+        setLearningState({ learning_enabled: false, insights: [], prompt_addon: '' });
+        setAlertNotif('Learning Engine Reset: Pristine default prompt restored.');
+      }
+    } catch (e) {}
+    setTimeout(() => setAlertNotif(null), 4000);
   };
 
   return (
@@ -955,6 +1029,83 @@ export default function App() {
                 <div className="mt-4 p-3 bg-slate-950/40 rounded-xl border border-slate-800 text-[11px] text-slate-400">
                   <b>Spot-Safe Audit Note:</b> In spot mode, short signals are rejected and capital is parked in 100% USDT during major market dumps, preventing margin blowups and churn.
                 </div>
+              </div>
+            </div>
+
+            {/* Gated AI Reflection & Self-Scoring Learning Lab */}
+            <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <Cpu className="w-4 h-4 text-purple-400" />
+                  <h3 className="text-sm font-bold text-white">AI Self-Scoring & Learning Lab (Optional & Gated)</h3>
+                  <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-purple-500/10 text-purple-400 border border-purple-500/20">
+                    PER-USER ISOLATED • NO CODE MUTATION
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={handleToggleLearning}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-mono font-bold transition flex items-center gap-1.5 ${
+                      learningState.learning_enabled
+                        ? 'bg-purple-600 text-white shadow-lg shadow-purple-900/40'
+                        : 'bg-slate-800 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <span>Learning Engine: {learningState.learning_enabled ? 'ENABLED (Active)' : 'DISABLED (Default)'}</span>
+                  </button>
+
+                  <button
+                    onClick={handleResetLearning}
+                    className="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-red-950/40 hover:text-red-300 border border-slate-700/80 text-slate-400 text-xs font-mono transition"
+                    title="Rollback all adopted insights to factory baseline"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <p className="text-xs text-slate-400 leading-relaxed">
+                When enabled, S3ntinel analyzes closed trades in your journal to identify statistical loss correlations (e.g. low volume spikes or overbought RSI). <b>The AI cannot rewrite code or risk rules</b>. Insights start as <code>PROPOSED</code> and only modify DeepSeek's context after you click <b>Adopt</b>.
+              </p>
+
+              {/* Insights List */}
+              <div className="space-y-2.5">
+                {learningState.insights.map((ins) => (
+                  <div key={ins.insight_id} className="p-3.5 bg-slate-950/70 border border-slate-800/80 rounded-xl flex flex-col md:flex-row md:items-center justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[10px] font-mono px-2 py-0.5 rounded font-bold bg-slate-800 text-slate-300 uppercase">
+                          {ins.category}
+                        </span>
+                        <span className="text-xs font-bold text-white font-mono">{ins.insight_id}</span>
+                        <span className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-full ${
+                          ins.status === 'ADOPTED' ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
+                        }`}>
+                          {ins.status}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-300 font-mono">{ins.pattern}</p>
+                      <p className="text-[11px] text-purple-300 font-mono">Proposed Rule: "{ins.proposed_rule}"</p>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      {ins.status === 'PROPOSED' ? (
+                        <button
+                          onClick={() => handleAdoptInsight(ins.insight_id)}
+                          className="px-3 py-1.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-bold text-xs rounded-lg transition"
+                        >
+                          ADOPT LESSON
+                        </button>
+                      ) : (
+                        <span className="text-xs font-mono text-emerald-400 font-bold flex items-center gap-1">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          IN PROMPT
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
 

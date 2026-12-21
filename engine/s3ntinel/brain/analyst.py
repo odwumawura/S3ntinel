@@ -49,8 +49,18 @@ class AnalystAgent:
             "contradictions": [c.get("conflict", "") for c in (contradictions or [])],
         }
 
+        # Check for user-adopted learned lessons (Gated: only active if explicitly enabled and adopted)
+        prompt = SYSTEM_PROMPT
         try:
-            out = self.provider.complete_json(SYSTEM_PROMPT, json.dumps(ctx))
+            from s3ntinel.brain.learner import JournalLearner
+            addon = JournalLearner().get_learned_prompt_addon()
+            if addon:
+                prompt += "\n" + addon
+        except Exception:
+            pass
+
+        try:
+            out = self.provider.complete_json(prompt, json.dumps(ctx))
             decision = str(out.get("decision", "VETO")).upper()
             if decision not in ("APPROVE", "VETO"):
                 decision = "VETO"
