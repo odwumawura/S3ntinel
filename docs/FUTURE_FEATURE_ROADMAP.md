@@ -1,105 +1,156 @@
-# S3ntinel: Future Feature Roadmap & Quantitative Research Pipeline
-**Institutional-Grade Expansions, Multi-Asset Modules & Machine Learning Integrations**
+# S3ntinel: Master Future Feature Roadmap & Research Pipeline
+**Institutional Expansions, Machine Learning Systems & Historical Blueprint Modules**
 
 ---
 
-## 1. Overview & Prioritization Matrix
+## 1. Master Feature Priority Matrix
 
-This roadmap documents the 10 advanced quantitative and structural features planned for S3ntinel as the system scales from a personal engine into a multi-user intelligence desk.
+This roadmap unifies all planned quantitative expansions, machine-learning loops, and foundational modules from previous project discovery logs into a single prioritized execution schedule.
 
 ```text
 ┌─────────────────────────────────────────────────────────────────────────────┐
 │                          FEATURE PRIORITY MATRIX                            │
-├───────────────────┬──────────────┬──────────────┬───────────────────────────┤
-│ FEATURE           │ VALUE ADD    │ COMPLEXITY   │ PREREQUISITE              │
-├───────────────────┼──────────────┼──────────────┼───────────────────────────┤
-│ 1. Strategy Lab   │ Very High    │ Medium       │ REST API Bridge (Done)    │
-│ 2. Funding Carry  │ High         │ Low-Medium   │ Perps Engine (Done)       │
-│ 3. Whale Radar    │ High         │ Medium       │ 18-Source Radar (Done)    │
-│ 4. Council Debate │ High         │ Low          │ DeepSeek Brain (Done)     │
-│ 5. Liq. Sweeps    │ Very High    │ High         │ Order-book Depth Feeds    │
-│ 6. Spot Lead-Lag  │ High         │ Medium       │ Multi-Exchange Tickers    │
-│ 7. Vol Squeeze    │ High         │ Low          │ ATR / Bollinger Math      │
-│ 8. Beta Auto-Hedge│ High         │ Medium       │ Futures Module (Done)     │
-│ 9. Anti-Tilt Lock │ High         │ Low          │ Execution Journal (Done)  │
-│ 10. Drift Monitor │ Very High    │ Medium       │ 30-Day Trade Ledger       │
-└───────────────────┴──────────────┴──────────────┴───────────────────────────┘
+├─────────────────────────┬──────────────┬──────────────┬─────────────────────┤
+│ FEATURE                 │ VALUE ADD    │ COMPLEXITY   │ PREREQUISITE        │
+├─────────────────────────┼──────────────┼──────────────┼─────────────────────┤
+│ 1. Journal Self-Scorer  │ Very High    │ Low-Medium   │ Journal.jsonl (Done)│
+│ 2. Strategy Sandbox UI  │ Very High    │ Medium       │ REST API (Done)     │
+│ 3. Funding Carry Engine │ High         │ Low-Medium   │ Perps Engine (Done) │
+│ 4. ML Candlestick Model │ Very High    │ High         │ Event Engine (Done) │
+│ 5. Cross-Exchange Arb   │ Medium-High  │ Medium       │ Multi-Exchange Feeds│
+│ 6. ETF Netflow Radar    │ High         │ Low-Medium   │ 18-Source Radar     │
+│ 7. Base-Rate Sizing     │ High         │ Low          │ Base Rates (Done)   │
+│ 8. Whale Inflow Radar   │ High         │ Medium       │ On-Chain Feeds      │
+│ 9. Multi-Agent Council  │ High         │ Low          │ DeepSeek Brain      │
+│ 10. Liquidation Sweeps  │ Very High    │ High         │ Order-book Depth    │
+│ 11. Spot Lead-Lag Delta │ High         │ Medium       │ Multi-Exchange Ticker│
+│ 12. Vol Squeeze Detector│ High         │ Low          │ ATR / Bollinger Math│
+│ 13. Beta Auto-Shield    │ High         │ Medium       │ Futures Module (Done)│
+│ 14. Anti-Tilt Lock      │ High         │ Low          │ Risk Manager (Done) │
+│ 15. Strategy Drift Mon. │ Very High    │ Medium       │ 30-Day Trade Ledger │
+│ 16. Public Vercel Page  │ Very High    │ Medium       │ Dashboard (Done)    │
+└─────────────────────────┴──────────────┴──────────────┴─────────────────────┘
 ```
 
 ---
 
-## 2. Detailed Technical Specifications
+## 2. The Machine Learning & Adaptive Learning Engine
+*(Answering the core question: "How does S3ntinel learn from charts and its own past mistakes?")*
 
-### Feature 1: Interactive Strategy Sandbox & Customizer (Web Dashboard)
-* **What it does:** Allows traders to customize and live-test strategy parameters directly inside the browser:
-  * Lookback window: 10, 20, 30, 50 bars.
-  * Volume surge multiplier: 1.2x, 1.5x, 2.0x.
-  * Dynamic Trailing ATR band: 1.8x, 2.5x, 3.2x.
-  * Breakeven shield trigger: +1.0R, +1.5R, +2.0R.
-* **Architecture:** React terminal sends `POST /api/backtest/custom` to the Python engine, which runs an event-driven backtest over 500 candles and returns real-time win rate, profit factor, max drawdown, and equity curves in <1 second.
+### Feature 1: Decision Journal Self-Scoring & Post-Mortem Reflection
+* **The Concept:** A true self-improving feedback loop based on S3ntinel's own history.
+* **How It Works:**
+  * Every 30 days (or after every 20 closed trades), S3ntinel's reflection agent reads `outputs/journal.jsonl`.
+  * It correlates DeepSeek approval decisions with actual trade outcomes:
+    * *"DeepSeek approved 12 breakout trades. 4 stopped out at -1R. What did those 4 losing trades have in common?"*
+    * *Finding: All 4 occurred when US 10-year yields were above 4.90% and RSI was above 68.*
+  * S3ntinel automatically updates the DeepSeek system prompt and contradiction rules with empirical lessons learned from real execution!
+* **Why It’s Powerful:** The bot literally learns from its own scars without modifying hard-coded risk rules.
 
 ---
 
-### Feature 2: Delta-Neutral Funding Rate Harvester (Cash & Carry)
-* **What it does:** Generates market-neutral yield by capturing funding payments paid by leveraged perpetual longs.
+### Feature 2: Candlestick Geometry Learner (Supervised Walk-Forward LightGBM)
+* **The Concept:** Machine learning on candlestick features rather than subjective human chart patterns.
+* **Input Features:**
+  * Upper wick ratio, lower wick ratio, candle body-to-range ratio.
+  * Volume surge z-score over 20 and 50 periods.
+  * Distance from 200-day and 200-week moving averages.
+  * Volatility compression ratio (current ATR vs. 30-day baseline).
+* **The Target:** Future net return over the next 4 bars after deducting 0.1% fees and 0.05% slippage.
+* **Execution:** A rolling walk-forward LightGBM model retrains monthly on newly closed candles, outputting an objective probability score before breakout entries are approved.
+
+---
+
+### Feature 3: Champion vs. Challenger Autonomous Evolution Lab
+* **The Concept:** The AI proposes improvements; quantitative backtesting validates them before live deployment.
 * **Mechanics:**
-  1. Long Spot Asset (e.g., $10 BTC).
-  2. Short 1x Perpetual Contract on same asset (e.g., $10 BTC-PERP).
-  3. Net price exposure = $0.00 (Zero directional risk).
-  4. Collects 8-hour funding payments deposited directly into the account (historically 15%–40% annualized during bull regimes).
-* **Exit Trigger:** Closes both legs when funding rate flips negative or approaches zero.
+  1. An automated research agent proposes a hypothesis (e.g., *"Tightening the breakout volume threshold from 1.2x to 1.4x should eliminate false snaps in high-volatility chop"*).
+  2. S3ntinel clones the strategy as a **Challenger** and backtests it across out-of-sample data.
+  3. If the Challenger achieves higher profit factor and lower max drawdown than the **Champion**, it enters forward paper trading.
+  4. Only after outperforming the Champion in paper trading is it proposed to the human trader for promotion.
 
 ---
 
-### Feature 3: Smart Money & Whale Wallet Radar
-* **What it does:** Expands the on-chain radar to track large-scale institutional movements:
-  * Exchange Netflow Spikes: Detects when >2,000 BTC moves from exchanges into cold storage (accumulation) or from cold storage to Binance/Bitget (dump preparation).
-  * Smart Money Clusters: Tracks top-tier wallet addresses identified from previous market cycle bottoms.
-  * Feeds into DeepSeek's context: *"Breakout proposed, and $18M of SOL was withdrawn from exchanges in the last 2 hours. Bullish confirmation."*
+## 3. Missing Historical Blueprint Modules (From Playbook & Discovery)
+
+### Feature 4: Delta-Neutral Funding Rate Harvester (Cash & Carry)
+* **Source:** `crypto-profit-playbook.md` (Part 3.4).
+* **How It Works:**
+  * In bull and neutral regimes, leveraged traders pay funding payments every 8 hours (historically 15%–40% annualized).
+  * S3ntinel executes market-neutral cash-and-carry:
+    1. Buys $10 of spot BTC.
+    2. Opens a 1x Short Perpetual contract on the same BTC.
+    3. **Net directional price risk is exactly zero** ($0.00).
+    4. Collects the funding payments deposited into the account every 8 hours.
+  * Closes both legs when the 8-hour funding rate falls below +0.001%.
 
 ---
 
-### Feature 4: Multi-Agent "Council Debate" (Bull vs. Bear vs. Risk Law)
-* **What it does:** Replaces single-agent review with an adversarial 3-agent council:
-  * **The Bull Agent:** Argues the affirmative thesis (momentum, relative strength, volume surge).
-  * **The Bear Agent:** Argues the risk thesis (macro yield headwind, overbought RSI, low organic addresses).
-  * **The Risk Officer (The Law):** Synthesizes the debate, verifies the 1% risk rule, and renders final `APPROVE` or `VETO`.
+### Feature 5: Cross-Exchange Price Spread & Arbitrage Scanner
+* **Source:** Original multi-exchange concept & Playbook (Part 3.1).
+* **How It Works:**
+  * Ingests real-time order books across Binance, Bitget, and KuCoin.
+  * Calculates executable net spreads after subtracting:
+    * Maker/taker fees on both exchanges.
+    * Estimated slippage for trade size.
+    * Network transfer costs.
+  * Surfaces genuine cross-exchange arbitrage opportunities on the dashboard or triggers alerts when executable spread exceeds 0.40%.
 
 ---
 
-### Feature 5: Liquidation Sweep & Cascade Hunter
-* **What it does:** Capitalizes on forced stop cascades.
-* **Mechanics:**
-  * When retail leverage clusters beneath obvious support, market makers trigger stop runs.
-  * S3ntinel monitors sudden open interest drops and violent liquidation spikes.
-  * Enters on the aggressive V-bottom reclamation wick, buying directly from forced liquidated traders at a massive discount.
+### Feature 6: Institutional Bitcoin ETF Netflow Ingestion
+* **Source:** `trader_companion_agent.html` (Identified as the #1 missing data feed).
+* **How It Works:**
+  * Ingests daily net inflow/outflow numbers from US Spot Bitcoin ETFs (BlackRock IBIT, Fidelity FBTC, Grayscale GBTC).
+  * Directly informs the Contradiction Engine:
+    * If BTC spot price surges but ETF flows are negative $\rightarrow$ Flagged as **fragile retail leverage pump**.
+    * If price consolidates while ETF inflows exceed $200M/day $\rightarrow$ Flagged as **institutional accumulation**.
 
 ---
 
-### Feature 6: Spot Lead-Lag Indicator (Institutional vs. Retail Delta)
-* **What it does:** Measures the price and volume lead-lag relationship between US Institutional Spot markets (Coinbase, Bitstamp, ETFs) and offshore retail derivatives (Binance, OKX, Bybit).
-* **Logic:** Institutional spot buying leads retail futures by 15–90 seconds. A breakout accompanied by spot lead is high-conviction; a breakout driven solely by retail perps is flagged as a leverage trap.
+### Feature 7: Dynamic Historical Base-Rate Risk Sizing
+* **Source:** `project_decision_record.md` (29 Historical Bitcoin Cycles).
+* **How It Works:**
+  * Uses S3ntinel's 5,500-day Bitstamp dataset to dynamically scale conviction based on historical base rates:
+    * When BTC is in a deep -60% to -75% cycle drawdown (the historical 200WMA accumulation band): Allow full 1.5% to 2.0% risk sizing.
+    * When BTC is extended >80% above its 200-day moving average: Automatically dial risk back to 0.5% (protecting against cycle top exhaustion).
 
 ---
 
-### Feature 7: Volatility Compression Squeeze Detector
-* **What it does:** Exploit Benoit Mandelbrot's volatility clustering law: quiet periods of low volatility compression are always followed by violent directional expansions.
-* **Mechanics:** Measures Bollinger Bandwidth vs. 30-day historical volatility. When volatility drops into the lowest 5th percentile, S3ntinel alerts: *"Squeeze detected: Massive expansion imminent within 24–48 hours."* Prepares breakout triggers.
+### Feature 8: Public Track-Record & Verification Page (Goal B — Vercel)
+* **Source:** `crypto-profit-playbook.md` (Goal B: The Scanner Product).
+* **How It Works:**
+  * A public, read-only dashboard on Vercel displaying S3ntinel’s live paper-trading equity curve, audited trade journal, and 18-source market posture.
+  * Every closed trade is cryptographically verified from `outputs/journal.jsonl`.
+  * Serves as the primary conversion funnel for turning viewers into paying Copilot signal subscribers ($15–$25/month).
 
 ---
 
-### Feature 8: Automatic Portfolio Beta Hedging (Crash Auto-Shield)
-* **What it does:** Protects a basket of spot holdings without triggering taxable selling events or withdrawal fees.
-* **Mechanics:** When the Macro Radar detects a critical contradiction (US 10Y yields > 5.01% or BTC breaking 200DMA), S3ntinel opens an automated 1x Short hedge on BTC-PERP. If altcoins drop -15%, the profit from the short offsets the spot drawdown.
+## 4. Advanced Microstructure & Risk Engineering
 
----
+### Feature 9: Interactive Strategy Sandbox & Customizer (Web Terminal)
+* Real-time in-browser parameter tuning: adjust lookback (10–50 bars), volume surge threshold (1.2x–2.0x), and ATR trailing multiplier (1.8x–3.2x) with instant backtest simulation on port 3000.
 
-### Feature 9: Behavioral "Anti-Tilt" Circuit Breaker
-* **What it does:** Prevents revenge trading.
-* **Rule:** If a trader takes 2 consecutive stop-outs within 3 hours, S3ntinel enforces a mandatory 2-hour cooling-off lock. No manual or automated entries are permitted until the cooldown expires.
+### Feature 10: Smart Money & Whale Wallet Radar
+* Tracks on-chain exchange netflows (>2,000 BTC movements) and top-tier smart money wallet clusters.
 
----
+### Feature 11: Multi-Agent "Council Debate" (Bull vs. Bear vs. Risk Officer)
+* Replaces single-agent review with an adversarial debate between an affirmative Bull agent and a skeptical Bear agent, arbitrated by the Risk Officer.
 
-### Feature 10: Strategy Decay & Drift Monitor
-* **What it does:** Continuously monitors live rolling 30-day expectancy against historical backtest baselines.
-* **Rule:** If market regime shifts into prolonged range chop and strategy expectancy falls below zero, S3ntinel automatically halves position sizing (e.g. from 1.0% to 0.5%) to preserve capital until clean trend conditions return.
+### Feature 12: Liquidation Sweep & Cascade Hunter
+* Detects aggressive stop runs into support/resistance and enters on high-volume V-bottom reclamation wicks.
+
+### Feature 13: Spot Lead-Lag Indicator (Institutional vs. Retail Delta)
+* Uses US institutional spot flow (Coinbase/Bitstamp) to front-run and confirm offshore retail derivatives moves.
+
+### Feature 14: Volatility Compression Squeeze Detector
+* Measures Bollinger Bandwidth vs. 30-day historical volatility to predict explosive breakouts 24–48 hours before expansion.
+
+### Feature 15: Automatic Portfolio Beta Hedging (Crash Auto-Shield)
+* Automatically opens a 1x Short hedge on BTC-PERP during severe macro headwinds to protect spot altcoin holdings without selling.
+
+### Feature 16: Behavioral "Anti-Tilt" Circuit Breaker
+* Enforces a mandatory 2-hour cooling-off lock after 2 consecutive stop-outs to prevent emotional revenge trading.
+
+### Feature 17: Strategy Decay & Drift Monitor
+* Automatically halves position sizing when rolling 30-day expectancy indicates unfavorable market chop.
