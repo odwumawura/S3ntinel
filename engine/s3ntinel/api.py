@@ -129,6 +129,14 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                 self._set_headers(500)
                 self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
 
+        elif self.path == "/api/risk/config":
+            try:
+                self._set_headers(200)
+                self.wfile.write(json.dumps(settings.get_risk_profile()).encode("utf-8"))
+            except Exception as e:
+                self._set_headers(500)
+                self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+
         elif self.path == "/api/journal":
             journal_path = settings.output_dir / "journal.jsonl"
             logs = []
@@ -311,6 +319,18 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                 learner.factory_reset()
                 self._set_headers(200)
                 self.wfile.write(json.dumps({"status": "success", "message": "Pristine baseline restored."}).encode("utf-8"))
+            except Exception as e:
+                self._set_headers(500)
+                self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+
+        elif self.path == "/api/risk/config":
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+                body = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
+                updated = settings.update_risk_profile(body)
+                journal.log("RISK_PROFILE_UPDATED", updated)
+                self._set_headers(200)
+                self.wfile.write(json.dumps({"status": "success", "profile": updated}).encode("utf-8"))
             except Exception as e:
                 self._set_headers(500)
                 self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))

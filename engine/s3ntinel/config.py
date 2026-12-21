@@ -1,6 +1,7 @@
 from __future__ import annotations
+import json
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, asdict
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -26,12 +27,14 @@ class Settings:
     spot_only: bool = os.getenv("SPOT_ONLY", "false").lower() == "true"  # Set false to allow native futures shorting
     leverage: float = float(os.getenv("LEVERAGE", "1.0"))  # 1.0x default (100% collateralized, zero borrowing danger)
     initial_equity: float = float(os.getenv("INITIAL_EQUITY", "100.0"))
-    risk_per_trade_pct: float = float(os.getenv("RISK_PER_TRADE_PCT", "1.0"))  # Trader-chosen risk per trade (e.g. 0.5% - 2.0%)
-    max_daily_loss_pct: float = float(os.getenv("MAX_DAILY_LOSS_PCT", "3.0"))  # 3% circuit breaker
-    max_open_positions: int = int(os.getenv("MAX_OPEN_POSITIONS", "3"))  # Multi-asset basket: up to 3 concurrent positions
-    portfolio_mode: str = os.getenv("PORTFOLIO_MODE", "multi")  # "single" (1 focused asset) | "multi" (basket across all)
+
+    # Configurable Risk Guardrails (with Hard Safety Ceilings)
+    risk_per_trade_pct: float = float(os.getenv("RISK_PER_TRADE_PCT", "1.0"))  # Default 1.0% (Hard ceiling: 5.0%)
+    max_daily_loss_pct: float = float(os.getenv("MAX_DAILY_LOSS_PCT", "3.0"))  # Default 3.0% (Circuit breaker: 2%-10%)
+    max_open_positions: int = int(os.getenv("MAX_OPEN_POSITIONS", "3"))  # Max concurrent slots: 1 to 5
+    max_system_exposure_pct: float = float(os.getenv("MAX_SYSTEM_EXPOSURE_PCT", "20.0"))  # Default 20% (Hard ceiling: 50%)
     min_notional_usd: float = float(os.getenv("MIN_NOTIONAL_USD", "5.0"))  # Exchange minimum (5 USDT)
-    max_system_exposure_pct: float = float(os.getenv("MAX_SYSTEM_EXPOSURE_PCT", "20.0"))  # Hard system cap: max 20% equity across ALL open trades!
+    portfolio_mode: str = os.getenv("PORTFOLIO_MODE", "multi")  # "single" | "multi"
 
     # Execution Costs
     fee_pct: float = float(os.getenv("FEE_PCT", "0.10"))  # 0.10% spot fee
@@ -53,5 +56,69 @@ class Settings:
     telegram_chat_id: str = os.getenv("TELEGRAM_CHAT_ID", "")
     min_alert_severity: str = os.getenv("MIN_ALERT_SEVERITY", "info")  # act | watch | info
 
+    def get_risk_profile(self) -> dict:
+        profile_file = self.state_dir / "risk_profile.json"
+        if profile_file.exists():
+            try:
+                with open(profile_file, "r", encoding="utf-8") as f:
+                    return json.load(f)
+            except Exception:
+                pass
+        return {
+            "risk_per_trade_pct": self.risk_per_trade_pct,
+            "max_system_exposure_pct": self.max_system_exposure_pct,
+            "max_daily_loss_pct": self.max_daily_loss_pct,
+            "max_open_positions": self.max_open_positions,
+            "hard_ceilings": {
+                "max_risk_per_trade_pct": 5.0,  # Hard ceiling: cannot exceed 5% per trade
+                "max_system_exposure_pct": 50.0,  # Hard ceiling: at least 50% must remain in cash reserves
+                "max_daily_loss_pct": 10.0,  # Circuit breaker ceiling
+                "max_open_positions": 5,  # Max slots
+            }
+        }
+
+    def update_risk_profile(self, updates: dict) -> dict:
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        profile_file = self.state_dir / "risk_profile.json"
+        cur = self.get_risk_profile()
+
+        # Enforce Hard Ceilings against reckless parameters
+        if "risk_per_trade_pct" in updates:
+            val = float(updates["risk_per_trade_pct"])
+            self.risk_per_trade_pct = max(0.25, min(5.0, val))  # Clamped to [0.25%, 5.0%]
+            cur["risk_per_trade_pct"] = self.risk_per_trade_pct
+
+        if "max_system_exposure_pct" in updates:
+            val = float(updates["max_system_exposure_pct"])
+            self.max_system_exposure_pct = max(10.0, min(50.0, val))  # Clamped to [10.0%, 50.0%]
+            cur["max_system_exposure_pct"] = self.max_system_exposure_pct
+
+        if "max_daily_loss_pct" in updates:
+            val = float(updates["max_daily_loss_pct"])
+            self.max_daily_loss_pct = max(1.5, min(10.0, val))
+            cur["max_daily_loss_pct"] = self.max_daily_loss_pct
+
+        if "max_open_positions" in updates:
+            val = int(updates["max_open_positions"])
+            self.max_open_positions = max(1, min(5, val))
+            cur["max_open_positions"] = self.max_open_positions
+
+        try:
+            with open(profile_file, "w", encoding="utf-8") as f:
+                json.dump(cur, f, indent=2)
+        except Exception:
+            pass
+
+        return cur
+
 
 settings = Settings()
+# Initialize profile state if not already set
+try:
+    _p = settings.get_risk_profile()
+    settings.risk_per_trade_pct = _p["risk_per_trade_pct"]
+    settings.max_system_exposure_pct = _p["max_system_exposure_pct"]
+    settings.max_daily_loss_pct = _p["max_daily_loss_pct"]
+    settings.max_open_positions = _p["max_open_positions"]
+except Exception:
+    pass

@@ -53,6 +53,19 @@ export default function App() {
     expiresInSeconds: 42,
   });
 
+  const [riskProfile, setRiskProfile] = useState({
+    risk_per_trade_pct: 1.0,
+    max_system_exposure_pct: 20.0,
+    max_daily_loss_pct: 3.0,
+    max_open_positions: 3,
+    hard_ceilings: {
+      max_risk_per_trade_pct: 5.0,
+      max_system_exposure_pct: 50.0,
+      max_daily_loss_pct: 10.0,
+      max_open_positions: 5,
+    }
+  });
+
   const [copilotActivePosition, setCopilotActivePosition] = useState(null);
 
   // Degen / On-Chain Sniper Mode State (Quarantined)
@@ -204,6 +217,12 @@ export default function App() {
           }
         }
 
+        const rRes = await fetch(`${API_URL}/api/risk/config`);
+        if (rRes.ok) {
+          const rData = await rRes.json();
+          setRiskProfile(rData);
+        }
+
         const jRes = await fetch(`${API_URL}/api/journal`);
         if (jRes.ok) {
           const jData = await jRes.json();
@@ -243,6 +262,24 @@ export default function App() {
       await fetch(`${API_URL}/api/rearm`, { method: 'POST' });
     } catch (e) {}
     setTimeout(() => setAlertNotif(null), 4000);
+  };
+
+  const handleUpdateRisk = async (key, val) => {
+    const updated = { ...riskProfile, [key]: Number(val) };
+    setRiskProfile(updated);
+    try {
+      const res = await fetch(`${API_URL}/api/risk/config`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updated),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setRiskProfile(data.profile);
+        setAlertNotif(`Risk rule updated: ${key.replace(/_/g, ' ')} = ${val}% (Hard Cap Respected)`);
+      }
+    } catch (e) {}
+    setTimeout(() => setAlertNotif(null), 3500);
   };
 
   const approveCopilotSignal = async () => {
@@ -696,6 +733,111 @@ export default function App() {
                 <div className="mt-4 pt-3 border-t border-slate-800 text-xs font-mono flex justify-between text-slate-300">
                   <span>Risk / Trade:</span>
                   <span className="font-bold text-cyan-400">1.5% ($1.50)</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Interactive Risk & Exposure Guardrails Control Center */}
+            <div className="rounded-3xl bg-slate-900/80 border border-slate-800 p-6 space-y-5 shadow-xl">
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-800">
+                <div className="flex items-center gap-2">
+                  <Sliders className="w-4 h-4 text-cyan-400" />
+                  <h3 className="text-sm font-extrabold text-white tracking-wide">
+                    CUSTOMIZABLE TRADER RISK & EXPOSURE GUARDRAILS
+                  </h3>
+                  <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
+                    HARD CEILINGS ENFORCED
+                  </span>
+                </div>
+                <div className="text-xs font-mono text-slate-400">
+                  <span>Max Total Exposure: </span>
+                  <span className="text-white font-bold">{riskProfile.max_system_exposure_pct}% (${(telemetry.walletBalance * riskProfile.max_system_exposure_pct / 100).toFixed(1)})</span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                {/* Slider 1: Risk Per Trade */}
+                <div className="p-4 bg-slate-950/70 border border-slate-800 rounded-2xl space-y-2">
+                  <div className="flex justify-between text-xs text-slate-400">
+                    <span>Per-Trade Risk (R):</span>
+                    <span className="font-bold text-emerald-400 font-mono">{riskProfile.risk_per_trade_pct}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min="0.25"
+                    max="5.0"
+                    step="0.25"
+                    value={riskProfile.risk_per_trade_pct}
+                    onChange={(e) => handleUpdateRisk('risk_per_trade_pct', e.target.value)}
+                    className="w-full accent-emerald-500 cursor-pointer"
+                  />
+                  <div className="text-[11px] font-mono text-slate-500 flex justify-between">
+                    <span>Loss on stop:</span>
+                    <span className="text-emerald-400 font-bold">${(telemetry.walletBalance * riskProfile.risk_per_trade_pct / 100).toFixed(2)}</span>
+                  </div>
+                </div>
+
+                {/* Slider 2: Max Capital Exposure Cap */}
+                <div className="p-4 bg-slate-950/70 border border-slate-800 rounded-2xl space-y-2">
+                  <div className="flex justify-between text-xs text-slate-400">
+                    <span>Max Account Exposure:</span>
+                    <span className="font-bold text-cyan-400 font-mono">{riskProfile.max_system_exposure_pct}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min="10.0"
+                    max="50.0"
+                    step="5.0"
+                    value={riskProfile.max_system_exposure_pct}
+                    onChange={(e) => handleUpdateRisk('max_system_exposure_pct', e.target.value)}
+                    className="w-full accent-cyan-500 cursor-pointer"
+                  />
+                  <div className="text-[11px] font-mono text-slate-500 flex justify-between">
+                    <span>Safe in USDT:</span>
+                    <span className="text-cyan-400 font-bold">{(100 - riskProfile.max_system_exposure_pct).toFixed(0)}% (${(telemetry.walletBalance * (100 - riskProfile.max_system_exposure_pct) / 100).toFixed(1)})</span>
+                  </div>
+                </div>
+
+                {/* Slider 3: Daily Circuit Breaker */}
+                <div className="p-4 bg-slate-950/70 border border-slate-800 rounded-2xl space-y-2">
+                  <div className="flex justify-between text-xs text-slate-400">
+                    <span>Daily Circuit Breaker:</span>
+                    <span className="font-bold text-amber-400 font-mono">{riskProfile.max_daily_loss_pct}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min="1.5"
+                    max="10.0"
+                    step="0.5"
+                    value={riskProfile.max_daily_loss_pct}
+                    onChange={(e) => handleUpdateRisk('max_daily_loss_pct', e.target.value)}
+                    className="w-full accent-amber-500 cursor-pointer"
+                  />
+                  <div className="text-[11px] font-mono text-slate-500 flex justify-between">
+                    <span>Daily Halt Threshold:</span>
+                    <span className="text-amber-400 font-bold">-${(telemetry.walletBalance * riskProfile.max_daily_loss_pct / 100).toFixed(2)}</span>
+                  </div>
+                </div>
+
+                {/* Slider 4: Max Open Positions */}
+                <div className="p-4 bg-slate-950/70 border border-slate-800 rounded-2xl space-y-2">
+                  <div className="flex justify-between text-xs text-slate-400">
+                    <span>Concurrent Slots:</span>
+                    <span className="font-bold text-purple-400 font-mono">{riskProfile.max_open_positions} Slots</span>
+                  </div>
+                  <input
+                    type="range"
+                    min="1"
+                    max="5"
+                    step="1"
+                    value={riskProfile.max_open_positions}
+                    onChange={(e) => handleUpdateRisk('max_open_positions', e.target.value)}
+                    className="w-full accent-purple-500 cursor-pointer"
+                  />
+                  <div className="text-[11px] font-mono text-slate-500 flex justify-between">
+                    <span>Basket Distribution:</span>
+                    <span className="text-purple-400 font-bold">BTC, ETH, SOL</span>
+                  </div>
                 </div>
               </div>
             </div>
