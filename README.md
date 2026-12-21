@@ -60,6 +60,7 @@ S3ntinel/
 │   └── vite.config.js
 │
 └── docs/                     # Specifications & Technical Blueprints
+    ├── FUTURE_FEATURE_ROADMAP.md
     ├── RASPBERRY_PI_3B_DEPLOYMENT_GUIDE.md
     ├── SERVERLESS_AND_CLOUD_DEPLOYMENT_GUIDE.md
     ├── INSTALLATION_AND_SETUP_GUIDE.md
