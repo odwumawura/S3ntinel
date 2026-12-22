@@ -2,9 +2,8 @@ name: S3ntinel 24/7 Cloud Market Runner
 
 on:
   schedule:
-    # Runs at the top of every hour (0 * * * *).
-    # Switch to '*/15 * * * *' if you want 15-minute resolution on public repo.
-    - cron: '0 * * * *'
+    # Runs every 30 minutes at off-peak minutes (:17 and :47) to avoid top-of-the-hour queue delay
+    - cron: '17,47 * * * *'
   workflow_dispatch: # Allows manual trigger via "Run workflow" button in GitHub Actions tab
 
 concurrency:
