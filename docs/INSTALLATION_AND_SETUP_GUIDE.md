@@ -100,7 +100,7 @@ Open your browser to `http://localhost:3000`.
 2. Message `@userinfobot` to get your numeric **Chat ID**.
 3. In `engine/.env`, add:
    ```env
-   TELEGRAM_BOT_TOKEN=123456789:ABCdefGhIJKlmNoPQRsTUVwxyZ
-   TELEGRAM_CHAT_ID=987654321
+   TELEGRAM_BOT_TOKEN=your_telegram_bot_token_here
+   TELEGRAM_CHAT_ID=your_numeric_chat_id_here
    ```
 4. S3ntinel will now buzz your phone whenever a breakout occurs or a macro contradiction triggers.
