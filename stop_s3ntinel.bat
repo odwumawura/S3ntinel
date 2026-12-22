@@ -1,6 +1,7 @@
 @echo off
 TITLE Stop S3ntinel
 COLOR 0C
+cd /d "%~dp0"
 
 echo ================================================================
 echo                   STOPPING S3NTINEL SERVICES

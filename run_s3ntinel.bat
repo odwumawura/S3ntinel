@@ -1,72 +1,128 @@
 @echo off
+setlocal enabledelayedexpansion
 TITLE S3ntinel Terminal Launcher
 COLOR 0B
+
+:: Ensure current working directory is always the script's exact folder
+cd /d "%~dp0"
 
 echo ================================================================
 echo           S3NTINEL: WORLD-CLASS AGENTIC TRADING TERMINAL
 echo ================================================================
 echo.
 
-:: 1. Check Python
+:: 1. Detect Python command (checks 'python', then 'py')
+set PYTHON_CMD=
 python --version >nul 2>&1
-if %errorlevel% neq 0 (
-    echo [ERROR] Python is not installed or not in your PATH.
-    echo Please install Python 3.11+ from https://www.python.org/
+if %errorlevel% equ 0 (
+    set PYTHON_CMD=python
+) else (
+    py -3 --version >nul 2>&1
+    if %errorlevel% equ 0 (
+        set PYTHON_CMD=py -3
+    )
+)
+
+if "%PYTHON_CMD%"=="" (
+    COLOR 0C
+    echo [ERROR] Python is not detected in your PATH.
+    echo.
+    echo To fix this:
+    echo 1. Download Python from https://www.python.org/downloads/
+    echo 2. During installation, BE SURE to check "Add python.exe to PATH"
+    echo.
     pause
     exit /b 1
 )
 
-:: 2. Check Node
-npm --version >nul 2>&1
-if %errorlevel% neq 0 (
-    echo [ERROR] Node.js/npm is not installed or not in your PATH.
-    echo Please install Node.js (LTS) from https://nodejs.org/
-    pause
-    exit /b 1
-)
+echo [OK] Python detected:
+%PYTHON_CMD% --version
+echo.
 
-echo [1/4] Checking Python Virtual Environment...
+:: 2. Setup Engine Virtual Environment
+echo [1/3] Setting up S3ntinel Python Engine...
 cd engine
 if not exist "venv" (
-    echo Creating virtual environment...
-    python -m venv venv
+    echo Creating virtual environment (venv)...
+    %PYTHON_CMD% -m venv venv
+    if %errorlevel% neq 0 (
+        COLOR 0C
+        echo [ERROR] Failed to create virtual environment.
+        pause
+        exit /b 1
+    )
 )
-call venv\Scripts\activate
-echo Installing/updating Python dependencies...
+
+if exist "venv\Scripts\activate.bat" (
+    call venv\Scripts\activate.bat
+) else (
+    COLOR 0C
+    echo [ERROR] venv\Scripts\activate.bat not found. Re-creating venv...
+    %PYTHON_CMD% -m venv venv
+    call venv\Scripts\activate.bat
+)
+
+echo Installing / checking Python dependencies...
+python -m pip install --upgrade pip --quiet >nul 2>&1
 pip install -r requirements.txt --quiet
+if %errorlevel% neq 0 (
+    echo [WARN] Dependency installation had warnings, continuing...
+)
 
-:: 3. Check .env template
 if not exist ".env" (
-    echo Creating initial .env from template...
-    copy .env.example .env >nul
+    if exist ".env.example" (
+        copy .env.example .env >nul
+        echo Created engine\.env from template.
+    )
 )
 
-echo [2/4] Starting S3ntinel REST API Bridge on port 8000...
-start "S3ntinel API Server" /B venv\Scripts\python s3ntinel\api.py
+:: 3. Launch Python Services (REST API Bridge on port 8000 + Daemon)
+echo.
+echo [2/3] Starting S3ntinel Background Engine...
+start "S3ntinel REST API Bridge" /MIN cmd /c "python s3ntinel\api.py"
+start "S3ntinel Market Daemon" /MIN cmd /c "python s3ntinel\daemon.py --interval 3600"
+echo   - REST API running on http://localhost:8000/api/status
+echo   - Market Daemon active (1h monitoring loop)
+echo.
 
-echo [3/4] Starting S3ntinel Background Daemon (Hourly Loop)...
-start "S3ntinel Daemon" /B venv\Scripts\python s3ntinel\daemon.py --interval 3600
-
+:: 4. Detect Node.js / npm for Web Dashboard
 cd ..\dashboard
-echo [4/4] Starting S3ntinel Web Terminal on port 3000...
-if not exist "node_modules" (
-    echo Installing dashboard dependencies...
-    call npm install --quiet
+set HAS_NPM=0
+npm --version >nul 2>&1
+if %errorlevel% equ 0 (
+    set HAS_NPM=1
 )
-start "S3ntinel Dashboard" /B npm run dev
+
+echo [3/3] Setting up Web Dashboard...
+if %HAS_NPM% equ 1 (
+    if not exist "node_modules" (
+        echo Installing web dependencies (one-time setup)...
+        call npm install --quiet
+    )
+    echo Starting Web Terminal on port 3000...
+    start "S3ntinel Web Dashboard" /MIN cmd /c "npm run dev"
+    echo   - Dashboard running on http://localhost:3000
+    echo.
+    echo Launching S3ntinel in your browser...
+    timeout /t 3 >nul 2>&1
+    start http://localhost:3000
+) else (
+    echo [NOTICE] Node.js/npm is not installed on this PC.
+    echo The Python engine is RUNNING in the background.
+    echo.
+    echo You can:
+    echo 1. View the dashboard on Vercel from your phone/browser.
+    echo 2. Or install Node.js from https://nodejs.org to run the dashboard locally.
+)
 
 echo.
 echo ================================================================
-echo           S3NTINEL IS RUNNING LOCALLY!
+echo               S3NTINEL IS ACTIVE & PROTECTED!
 echo ================================================================
-echo  Dashboard:   http://localhost:3000
-echo  REST API:    http://localhost:8000/api/status
+echo  - To view status:   http://localhost:8000/api/status
+echo  - To view journal:  engine\outputs\journal.jsonl
+echo  - To STOP all:      Double-click 'stop_s3ntinel.bat'
 echo.
-echo Opening browser in 3 seconds...
-timeout /t 3 /nobreak >nul
-start http://localhost:3000
-
-echo.
-echo Leave this window open while trading.
-echo To stop S3ntinel, double-click 'stop_s3ntinel.bat' or close the terminal.
-pause
+echo Press any key to exit this launcher window (services stay running in background).
+pause >nul
+exit /b 0
