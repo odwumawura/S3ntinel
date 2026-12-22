@@ -113,6 +113,7 @@ def compute_indicators(df: pd.DataFrame) -> pd.DataFrame:
     d["sma_fast"] = d["close"].rolling(10).mean()
     d["sma_slow"] = d["close"].rolling(30).mean()
     d["ema_20"] = d["close"].ewm(span=20, adjust=False).mean()
+    d["ema_200"] = d["close"].ewm(span=200, adjust=False).mean()  # Higher timeframe (4h/daily) macro trend filter
 
     # RSI (14)
     delta = d["close"].diff()

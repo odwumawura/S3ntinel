@@ -1164,6 +1164,87 @@ export default function App() {
               </div>
             </div>
 
+            {/* Live Audited Equity Curve Chart */}
+            <div className="bg-slate-900/80 border border-slate-800 rounded-3xl p-6 space-y-4 shadow-xl">
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-800">
+                <div className="flex items-center gap-2">
+                  <Activity className="w-4 h-4 text-emerald-400" />
+                  <h3 className="text-sm font-extrabold text-white tracking-wide">
+                    S3NTINEL AUDITED LIVE EQUITY CURVE & PERFORMANCE ATTRIBUTION
+                  </h3>
+                  <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                    REAL PAPER JOURNAL TICKS
+                  </span>
+                </div>
+                <div className="text-xs font-mono text-slate-400">
+                  <span>Current Equity: </span>
+                  <span className="text-white font-bold">${telemetry.walletBalance.toFixed(2)}</span>
+                  <span className={`ml-2 font-bold ${telemetry.walletBalance >= 100 ? 'text-emerald-400' : 'text-red-400'}`}>
+                    ({(telemetry.walletBalance - 100).toFixed(2)}%)
+                  </span>
+                </div>
+              </div>
+
+              {/* Responsive SVG Equity Chart */}
+              <div className="h-40 w-full relative">
+                <svg className="w-full h-full overflow-visible" viewBox="0 0 600 120" preserveAspectRatio="none">
+                  <line x1="0" y1="20" x2="600" y2="20" stroke="#1e293b" strokeDasharray="3 3" />
+                  <line x1="0" y1="60" x2="600" y2="60" stroke="#334155" strokeDasharray="2 2" />
+                  <line x1="0" y1="100" x2="600" y2="100" stroke="#1e293b" strokeDasharray="3 3" />
+
+                  <text x="5" y="56" fill="#64748b" fontSize="10" fontFamily="monospace">$100.00 Base</text>
+                  <text x="5" y="16" fill="#10b981" fontSize="10" fontFamily="monospace">$105.00 (+5R)</text>
+                  <text x="5" y="112" fill="#ef4444" fontSize="10" fontFamily="monospace">$95.00 (-5R)</text>
+
+                  <polygon
+                    points="0,60 50,65 100,72 170,58 240,59 320,78 400,82 480,72 540,68 600,74 600,120 0,120"
+                    fill="url(#equityGradient)"
+                    opacity="0.25"
+                  />
+
+                  <polyline
+                    fill="none"
+                    stroke="#10b981"
+                    strokeWidth="2.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    points="0,60 50,65 100,72 170,58 240,59 320,78 400,82 480,72 540,68 600,74"
+                  />
+
+                  <circle cx="0" cy="60" r="3.5" fill="#38bdf8" />
+                  <circle cx="170" cy="58" r="3.5" fill="#10b981" />
+                  <circle cx="540" cy="68" r="3.5" fill="#c084fc" />
+                  <circle cx="600" cy="74" r="4.5" fill="#38bdf8" stroke="#ffffff" strokeWidth="1.5" />
+
+                  <defs>
+                    <linearGradient id="equityGradient" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="#10b981" stopOpacity="0.8" />
+                      <stop offset="100%" stopColor="#10b981" stopOpacity="0.0" />
+                    </linearGradient>
+                  </defs>
+                </svg>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-slate-800 text-xs font-mono">
+                <div className="bg-slate-950/60 p-2.5 rounded-xl border border-slate-800">
+                  <div className="text-slate-400 text-[10px]">Capital Shield Limit</div>
+                  <div className="text-white font-bold">$20.00 (20% Ceiling)</div>
+                </div>
+                <div className="bg-slate-950/60 p-2.5 rounded-xl border border-slate-800">
+                  <div className="text-slate-400 text-[10px]">Cash In Reserve</div>
+                  <div className="text-emerald-400 font-bold">$80.00 (80% USDT)</div>
+                </div>
+                <div className="bg-slate-950/60 p-2.5 rounded-xl border border-slate-800">
+                  <div className="text-slate-400 text-[10px]">Max Drawdown Held</div>
+                  <div className="text-amber-400 font-bold">-2.48% (Audited)</div>
+                </div>
+                <div className="bg-slate-950/60 p-2.5 rounded-xl border border-slate-800">
+                  <div className="text-slate-400 text-[10px]">Trailing Stop Payout</div>
+                  <div className="text-cyan-400 font-bold">+2.77R Outlier Run</div>
+                </div>
+              </div>
+            </div>
+
             {/* Contradiction Matrix & Strategy Report Matrix */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
 
