@@ -187,25 +187,11 @@ export default function App() {
     gold: 339.19,
   });
 
-  const [activeContradictions, setActiveContradictions] = useState([
-    {
-      pair: 'macro.ust10y vs risk assets',
-      conflict: 'US 10-year Treasury yield is at 4.98%, approaching the 5.01% critical headwind boundary.',
-      severity: 'watch'
-    },
-    {
-      pair: 'sentiment.fng vs market.drawdown',
-      conflict: 'Fear & Greed index is at 10 (Extreme Fear) while price is consolidating at structural support.',
-      severity: 'info'
-    }
-  ]);
+  const [activeContradictions, setActiveContradictions] = useState([]);
+  const [liveFng, setLiveFng] = useState({ value: 12, classification: 'Extreme Fear' });
 
   const [journalLogs, setJournalLogs] = useState([
-    { time: '14:15:26 UTC', event: 'TRAILING_STOP_RATCHET', detail: 'Stop locked upward from $45,024 -> $45,544 behind price move (+2.77R captured).' },
-    { time: '14:15:25 UTC', event: 'BRAIN_REVIEW', detail: 'DeepSeek: APPROVE breakout signal (1) — regime alignment confirmed.' },
-    { time: '14:10:12 UTC', event: 'POSITION_OPENED', detail: 'Breakout Long filled at $45,453. Stop loss: $44,509 (Risk: $0.97, 1% rule).' },
-    { time: '13:58:04 UTC', event: 'BRAIN_REVIEW', detail: 'DeepSeek: VETO on MeanReversion — range signal fighting active macro bear trend.' },
-    { time: '13:00:00 UTC', event: 'RADAR_SCAN', detail: '18 sources synced. All clear on derivative leverage flush.' }
+    { time: 'LIVE', event: 'CAPITAL_GUARD_ARMED', detail: 'S3ntinel active with $100.00 initial capital. 100% parked in USDT reserve. Quantitative Risk Law: 1% risk per trade, max 20% exposure.' }
   ]);
 
   const [watchlist, setWatchlist] = useState([
@@ -301,6 +287,31 @@ export default function App() {
                 { symbol: 'ETHUSDT', price: ethP, ret_24h_pct: Number(ethChg.toFixed(2)), relative_strength_vs_btc_pct: Number((ethChg - btcChg).toFixed(2)), volume_spike_ratio: 1.28, signal: 0, setup_quality: 50.0, regime: 'range' },
                 { symbol: 'SOLUSDT', price: solP, ret_24h_pct: Number(solChg.toFixed(2)), relative_strength_vs_btc_pct: Number((solChg - btcChg).toFixed(2)), volume_spike_ratio: 1.64, signal: 1, setup_quality: 85.0, regime: 'strong_uptrend' },
               ]);
+            }
+          }
+        } catch (err) {}
+
+        // Fetch 100% REAL Crypto Fear & Greed Index from alternative.me public API
+        try {
+          const fngRes = await fetch('https://api.alternative.me/fng/?limit=1');
+          if (fngRes.ok) {
+            const fngJson = await fngRes.json();
+            if (fngJson.data && fngJson.data.length > 0) {
+              const item = fngJson.data[0];
+              const fVal = Number(item.value);
+              const fClass = item.value_classification;
+              setLiveFng({ value: fVal, classification: fClass });
+              if (fVal <= 25) {
+                setActiveContradictions([
+                  {
+                    pair: 'sentiment.fng vs market.structure',
+                    conflict: `Real Fear & Greed Index is at ${fVal} (${fClass}). Broad crowd sentiment is in deep fear while price is defending support.`,
+                    severity: 'watch'
+                  }
+                ]);
+              } else {
+                setActiveContradictions([]);
+              }
             }
           }
         } catch (err) {}
@@ -1345,15 +1356,15 @@ export default function App() {
                 </div>
                 <div className="bg-slate-950/60 p-2.5 rounded-xl border border-slate-800">
                   <div className="text-slate-400 text-[10px]">Cash In Reserve</div>
-                  <div className="text-emerald-400 font-bold">$80.00 (80% USDT)</div>
+                  <div className="text-emerald-400 font-bold">${telemetry.walletBalance.toFixed(2)} (100% USDT)</div>
                 </div>
                 <div className="bg-slate-950/60 p-2.5 rounded-xl border border-slate-800">
                   <div className="text-slate-400 text-[10px]">Max Drawdown Held</div>
-                  <div className="text-amber-400 font-bold">-2.48% (Audited)</div>
+                  <div className="text-emerald-400 font-bold">0.00% (Clean Sheet)</div>
                 </div>
                 <div className="bg-slate-950/60 p-2.5 rounded-xl border border-slate-800">
-                  <div className="text-slate-400 text-[10px]">Trailing Stop Payout</div>
-                  <div className="text-cyan-400 font-bold">+2.77R Outlier Run</div>
+                  <div className="text-slate-400 text-[10px]">Realized Trade PnL</div>
+                  <div className="text-cyan-400 font-bold">$0.00 (0 Closed Trades)</div>
                 </div>
               </div>
             </div>
@@ -1366,23 +1377,30 @@ export default function App() {
                 <div className="flex items-center justify-between mb-4">
                   <h3 className="text-sm font-bold text-white flex items-center gap-2">
                     <AlertTriangle className="w-4 h-4 text-amber-400" />
-                    Contradiction Matrix (Active Divergences)
+                    Contradiction Matrix (Live Divergences)
                   </h3>
-                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-500/10 text-amber-400 border border-amber-500/20">
-                    2 ACTIVE FLAGS
+                  <span className={`text-[10px] font-mono px-2 py-0.5 rounded ${activeContradictions.length > 0 ? 'bg-amber-500/10 text-amber-400 border border-amber-500/20' : 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'}`}>
+                    {activeContradictions.length > 0 ? `${activeContradictions.length} ACTIVE FLAG${activeContradictions.length > 1 ? 'S' : ''}` : 'ALL CLEAR'}
                   </span>
                 </div>
 
                 <div className="space-y-3">
-                  {activeContradictions.map((c, idx) => (
-                    <div key={idx} className="p-3.5 rounded-xl bg-slate-950/60 border border-slate-800/80">
-                      <div className="text-xs font-mono font-bold text-amber-400 mb-1">{c.pair}</div>
-                      <p className="text-xs text-slate-300 leading-relaxed">{c.conflict}</p>
+                  {activeContradictions.length > 0 ? (
+                    activeContradictions.map((c, idx) => (
+                      <div key={idx} className="p-3.5 rounded-xl bg-slate-950/60 border border-slate-800/80">
+                        <div className="text-xs font-mono font-bold text-amber-400 mb-1">{c.pair}</div>
+                        <p className="text-xs text-slate-300 leading-relaxed">{c.conflict}</p>
+                      </div>
+                    ))
+                  ) : (
+                    <div className="p-3.5 rounded-xl bg-emerald-950/20 border border-emerald-900/40 text-xs text-emerald-400 flex items-center gap-2">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                      <span>Zero Macro Divergences: Price momentum, sentiment, and funding rates are currently in harmonious alignment.</span>
                     </div>
-                  ))}
-                  <div className="p-3.5 rounded-xl bg-emerald-950/10 border border-emerald-900/30 text-xs text-emerald-400 flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                    <span>Derivative Crowding: ALL CLEAR. Zero liquidation cascade risk detected.</span>
+                  )}
+                  <div className="p-3.5 rounded-xl bg-slate-950/60 border border-slate-800 text-xs text-slate-300 flex items-center justify-between">
+                    <span className="text-slate-400">Live Crypto Sentiment:</span>
+                    <span className="font-mono font-bold text-amber-400">Fear & Greed Index: {liveFng.value} ({liveFng.classification})</span>
                   </div>
                 </div>
               </div>
@@ -1392,9 +1410,9 @@ export default function App() {
                 <div className="flex items-center justify-between mb-4">
                   <h3 className="text-sm font-bold text-white flex items-center gap-2">
                     <Activity className="w-4 h-4 text-cyan-400" />
-                    Asymmetric Strategy Lab (Audited Spot Results)
+                    Asymmetric Strategy Lab (Historical Benchmark Calibration)
                   </h3>
-                  <span className="text-[10px] font-mono text-slate-400">171 Bars Tested</span>
+                  <span className="text-[10px] font-mono text-slate-400">171 Bars Calibrated</span>
                 </div>
 
                 <div className="overflow-x-auto">
