@@ -137,6 +137,17 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                 self._set_headers(500)
                 self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
 
+        elif self.path == "/api/whales":
+            try:
+                from s3ntinel.core.whale_radar import WhaleNetflowRadar
+                radar = WhaleNetflowRadar()
+                alerts = radar.scan_whale_activity()
+                self._set_headers(200)
+                self.wfile.write(json.dumps({"whale_alerts": [a.to_dict() for a in alerts]}).encode("utf-8"))
+            except Exception as e:
+                self._set_headers(500)
+                self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+
         elif self.path == "/api/journal":
             journal_path = settings.output_dir / "journal.jsonl"
             logs = []
@@ -331,6 +342,66 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                 journal.log("RISK_PROFILE_UPDATED", updated)
                 self._set_headers(200)
                 self.wfile.write(json.dumps({"status": "success", "profile": updated}).encode("utf-8"))
+            except Exception as e:
+                self._set_headers(500)
+                self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+
+        elif self.path == "/api/backtest/custom":
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+                body = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
+
+                symbol = body.get("symbol", settings.symbol)
+                timeframe = body.get("timeframe", settings.timeframe)
+                lookback = int(body.get("lookback", 20))
+                volume_threshold = float(body.get("volume_threshold", 1.2))
+                trailing_atr_mult = float(body.get("trailing_atr_mult", settings.trailing_atr_mult))
+                breakeven_r_mult = float(body.get("breakeven_r_mult", settings.breakeven_r_mult))
+                stop_atr_mult = float(body.get("stop_atr_mult", settings.initial_stop_atr_mult))
+                risk_pct = float(body.get("risk_pct", settings.risk_per_trade_pct))
+                limit = int(body.get("limit", 200))
+
+                from s3ntinel.core.market_data import get_market_candles
+                from s3ntinel.execution.backtester import EventBacktester
+                from s3ntinel.risk.manager import RiskManager
+                from s3ntinel.strategies.breakout import MomentumBreakout
+                from s3ntinel.config import Settings
+
+                custom_s = Settings(
+                    symbol=symbol,
+                    timeframe=timeframe,
+                    risk_per_trade_pct=risk_pct,
+                    initial_stop_atr_mult=stop_atr_mult,
+                    breakeven_r_mult=breakeven_r_mult,
+                    trailing_atr_mult=trailing_atr_mult,
+                    spot_only=settings.spot_only,
+                    market_type=settings.market_type,
+                    fee_pct=settings.fee_pct,
+                    slippage_pct=settings.slippage_pct,
+                )
+
+                df = get_market_candles(symbol=symbol, timeframe=timeframe, limit=limit)
+                strat = MomentumBreakout(lookback=lookback, volume_threshold=volume_threshold, spot_only=custom_s.spot_only)
+                bt = EventBacktester(custom_s, RiskManager(custom_s))
+                res = bt.run(df, strat)
+
+                self._set_headers(200)
+                self.wfile.write(json.dumps({"status": "success", "result": res.to_dict()}).encode("utf-8"))
+            except Exception as e:
+                self._set_headers(500)
+                self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+
+        elif self.path == "/api/funding-carry/simulate":
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+                body = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
+                from s3ntinel.strategies.funding_carry import FundingRateCarryHarvester
+                harvester = FundingRateCarryHarvester()
+                funding_8h = float(body.get("funding_rate_8h_pct", 0.015))
+                spot_price = float(body.get("spot_price", 44000.0))
+                eval_res = harvester.evaluate_opportunity(funding_8h, spot_price, settings.initial_equity)
+                self._set_headers(200)
+                self.wfile.write(json.dumps({"status": "success", "evaluation": eval_res}).encode("utf-8"))
             except Exception as e:
                 self._set_headers(500)
                 self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))

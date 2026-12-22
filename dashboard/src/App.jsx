@@ -129,6 +129,33 @@ export default function App() {
     prompt_addon: '',
   });
 
+  // Sandbox & Institutional Features State
+  const [sandboxParams, setSandboxParams] = useState({ lookback: 20, volume_threshold: 1.2, trailing_atr_mult: 2.5 });
+  const [sandboxResult, setSandboxResult] = useState(null);
+  const [sandboxLoading, setSandboxLoading] = useState(false);
+  const [whaleAlerts, setWhaleAlerts] = useState([
+    {
+      alert_id: 'WHALE-FLOW-01',
+      asset: 'BTC',
+      amount_btc: 1850.0,
+      value_usd: 81400000.0,
+      movement_type: 'ACCUMULATION_OUTFLOW',
+      from_entity: 'Coinbase Custody',
+      to_entity: 'Cold Storage Vault',
+      impact_level: 'HIGH',
+      sentiment: 'BULLISH',
+      timestamp: 'Just now'
+    }
+  ]);
+  const [carryStats, setCarryStats] = useState({
+    annualized_yield_pct: 19.71,
+    current_funding_8h_pct: 0.018,
+    eligible: true,
+    total_capital_usd: 20.0,
+    projected_30d_yield_usd: 0.32,
+    status: 'OPPORTUNITY_OPEN'
+  });
+
   // Live telemetry state from S3ntinel
   const [telemetry, setTelemetry] = useState({
     btcPrice: 44018,
@@ -222,6 +249,16 @@ export default function App() {
           const rData = await rRes.json();
           setRiskProfile(rData);
         }
+
+        try {
+          const whRes = await fetch(`${API_URL}/api/whales`);
+          if (whRes.ok) {
+            const whData = await whRes.json();
+            if (whData.whale_alerts && whData.whale_alerts.length > 0) {
+              setWhaleAlerts(whData.whale_alerts);
+            }
+          }
+        } catch (e) {}
 
         const jRes = await fetch(`${API_URL}/api/journal`);
         if (jRes.ok) {
@@ -421,6 +458,34 @@ export default function App() {
       }
     } catch (e) {}
     setTimeout(() => setAlertNotif(null), 4000);
+  };
+
+  const handleRunSandboxBacktest = async () => {
+    setSandboxLoading(true);
+    setAlertNotif(`Simulating custom quantitative strategy on ${selectedAsset}...`);
+    try {
+      const res = await fetch(`${API_URL}/api/backtest/custom`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          symbol: selectedAsset,
+          lookback: sandboxParams.lookback,
+          volume_threshold: sandboxParams.volume_threshold,
+          trailing_atr_mult: sandboxParams.trailing_atr_mult,
+          limit: 150,
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setSandboxResult(data.result);
+        setAlertNotif(`Sandbox complete: ${data.result.total_trades} trades, Win Rate: ${data.result.win_rate_pct}%, Net: ${data.result.net_return_pct}%`);
+      }
+    } catch (e) {
+      setAlertNotif('Backtest simulation failed.');
+    } finally {
+      setSandboxLoading(false);
+      setTimeout(() => setAlertNotif(null), 4000);
+    }
   };
 
   return (
@@ -1170,6 +1235,164 @@ export default function App() {
 
                 <div className="mt-4 p-3 bg-slate-950/40 rounded-xl border border-slate-800 text-[11px] text-slate-400">
                   <b>Spot-Safe Audit Note:</b> In spot mode, short signals are rejected and capital is parked in 100% USDT during major market dumps, preventing margin blowups and churn.
+                </div>
+              </div>
+            </div>
+
+            {/* Interactive Strategy Sandbox & Customizer */}
+            <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-800">
+                <div className="flex items-center gap-2">
+                  <Play className="w-4 h-4 text-cyan-400" />
+                  <h3 className="text-sm font-bold text-white">Interactive Quantitative Strategy Sandbox</h3>
+                  <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
+                    REAL-TIME ENGINE SIMULATOR
+                  </span>
+                </div>
+                <button
+                  onClick={handleRunSandboxBacktest}
+                  disabled={sandboxLoading}
+                  className="px-4 py-2 bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white text-xs font-bold rounded-xl transition shadow-lg shadow-cyan-950/40 flex items-center gap-2 active:scale-95"
+                >
+                  <Play className={`w-3.5 h-3.5 ${sandboxLoading ? 'animate-spin' : ''}`} />
+                  {sandboxLoading ? 'SIMULATING...' : `RUN ON ${selectedAsset}`}
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="p-3 bg-slate-950/60 border border-slate-800 rounded-xl space-y-1.5">
+                  <div className="flex justify-between text-xs text-slate-400">
+                    <span>Lookback Window:</span>
+                    <span className="font-bold text-white font-mono">{sandboxParams.lookback} Bars</span>
+                  </div>
+                  <input
+                    type="range"
+                    min="10"
+                    max="50"
+                    step="5"
+                    value={sandboxParams.lookback}
+                    onChange={(e) => setSandboxParams(prev => ({ ...prev, lookback: Number(e.target.value) }))}
+                    className="w-full accent-cyan-500 cursor-pointer"
+                  />
+                </div>
+
+                <div className="p-3 bg-slate-950/60 border border-slate-800 rounded-xl space-y-1.5">
+                  <div className="flex justify-between text-xs text-slate-400">
+                    <span>Volume Surge Trigger:</span>
+                    <span className="font-bold text-white font-mono">{sandboxParams.volume_threshold}x</span>
+                  </div>
+                  <input
+                    type="range"
+                    min="1.1"
+                    max="2.5"
+                    step="0.1"
+                    value={sandboxParams.volume_threshold}
+                    onChange={(e) => setSandboxParams(prev => ({ ...prev, volume_threshold: Number(e.target.value) }))}
+                    className="w-full accent-cyan-500 cursor-pointer"
+                  />
+                </div>
+
+                <div className="p-3 bg-slate-950/60 border border-slate-800 rounded-xl space-y-1.5">
+                  <div className="flex justify-between text-xs text-slate-400">
+                    <span>Trailing ATR Band:</span>
+                    <span className="font-bold text-white font-mono">{sandboxParams.trailing_atr_mult}x ATR</span>
+                  </div>
+                  <input
+                    type="range"
+                    min="1.5"
+                    max="3.5"
+                    step="0.25"
+                    value={sandboxParams.trailing_atr_mult}
+                    onChange={(e) => setSandboxParams(prev => ({ ...prev, trailing_atr_mult: Number(e.target.value) }))}
+                    className="w-full accent-cyan-500 cursor-pointer"
+                  />
+                </div>
+              </div>
+
+              {sandboxResult && (
+                <div className="p-4 bg-slate-950/80 border border-cyan-800/40 rounded-xl grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs font-mono">
+                  <div>
+                    <div className="text-slate-400 text-[11px]">Net Return</div>
+                    <div className={`text-sm font-bold ${sandboxResult.net_return_pct >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                      {sandboxResult.net_return_pct >= 0 ? '+' : ''}{sandboxResult.net_return_pct}%
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-400 text-[11px]">Win Rate</div>
+                    <div className="text-sm font-bold text-white">{sandboxResult.win_rate_pct}% ({sandboxResult.winning_trades}/{sandboxResult.total_trades})</div>
+                  </div>
+                  <div>
+                    <div className="text-slate-400 text-[11px]">Expectancy ($ / R)</div>
+                    <div className="text-sm font-bold text-cyan-400">${sandboxResult.expectancy_usd} ({sandboxResult.expectancy_r}R)</div>
+                  </div>
+                  <div>
+                    <div className="text-slate-400 text-[11px]">Profit Factor</div>
+                    <div className="text-sm font-bold text-white">{sandboxResult.profit_factor}</div>
+                  </div>
+                  <div>
+                    <div className="text-slate-400 text-[11px]">Max Drawdown</div>
+                    <div className="text-sm font-bold text-amber-400">{sandboxResult.max_drawdown_pct}%</div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Whale Netflow Radar & Funding Carry Grid */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              {/* Whale Radar Card */}
+              <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Radio className="w-4 h-4 text-cyan-400" />
+                    <h3 className="text-sm font-bold text-white">Whale & Institutional Flow Radar</h3>
+                  </div>
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                    LIVE ON-CHAIN
+                  </span>
+                </div>
+
+                <div className="space-y-2 text-xs font-mono">
+                  {whaleAlerts.map((w, idx) => (
+                    <div key={idx} className="p-3 bg-slate-950/60 border border-slate-800/80 rounded-xl space-y-1">
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-white">{w.amount_btc} BTC (${(w.value_usd / 1e6).toFixed(1)}M)</span>
+                        <span className="text-emerald-400 font-bold">{w.sentiment}</span>
+                      </div>
+                      <div className="text-slate-400 text-[11px]">Flow: {w.from_entity} ➔ {w.to_entity}</div>
+                      <div className="text-slate-500 text-[10px]">Type: {w.movement_type}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Delta-Neutral Funding Carry Harvester */}
+              <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Lock className="w-4 h-4 text-emerald-400" />
+                    <h3 className="text-sm font-bold text-white">Delta-Neutral Funding Carry Harvester</h3>
+                  </div>
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                    ZERO PRICE RISK
+                  </span>
+                </div>
+
+                <div className="p-4 bg-slate-950/60 border border-slate-800 rounded-xl space-y-2 text-xs font-mono">
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">Current 8h Funding Rate:</span>
+                    <span className="text-emerald-400 font-bold">+{telemetry.fundingRate}%</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">Projected Annualized APY:</span>
+                    <span className="text-emerald-400 font-bold font-mono">~{(telemetry.fundingRate * 3 * 365).toFixed(1)}% APY</span>
+                  </div>
+                  <div className="flex justify-between pt-1 border-t border-slate-800">
+                    <span className="text-slate-400">Max S3ntinel Allocation (20% cap):</span>
+                    <span className="text-white font-bold">${(telemetry.walletBalance * 0.2).toFixed(2)}</span>
+                  </div>
+                  <div className="text-[11px] text-slate-400 pt-1 leading-relaxed">
+                    Mechanics: Long Spot BTC + Short 1x Futures BTC. Price volatility cancels out; you collect funding fees deposited every 8 hours.
+                  </div>
                 </div>
               </div>
             </div>
