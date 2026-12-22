@@ -214,10 +214,10 @@ class AlertDispatcher:
                 "parse_mode": "HTML",
             }
             if reply_markup is not None:
-                payload["reply_markup"] = json.dumps(reply_markup)
+                payload["reply_markup"] = reply_markup
 
-            params = urllib.parse.urlencode(payload).encode("utf-8")
-            req = urllib.request.Request(url, data=params, headers={"User-Agent": "s3ntinel/1.0"})
+            data = json.dumps(payload).encode("utf-8")
+            req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json", "User-Agent": "s3ntinel/1.0"})
             with urllib.request.urlopen(req, timeout=10) as resp:
                 res = json.loads(resp.read().decode("utf-8"))
             return bool(res.get("ok", False))

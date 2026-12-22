@@ -83,13 +83,18 @@ def verify_telegram() -> bool:
                 ]
             ]
         }
-        params = urllib.parse.urlencode({
+        payload = {
             "chat_id": chat_id,
             "text": message,
             "parse_mode": "HTML",
-            "reply_markup": json.dumps(keyboard),
-        }).encode("utf-8")
-        req = urllib.request.Request(url, data=params, headers={"User-Agent": "s3ntinel/1.0"})
+            "reply_markup": keyboard,
+        }
+        data = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(
+            url,
+            data=data,
+            headers={"Content-Type": "application/json", "User-Agent": "s3ntinel/1.0"}
+        )
         with urllib.request.urlopen(req, timeout=10) as resp:
             res = json.loads(resp.read().decode("utf-8"))
         
