@@ -27,16 +27,48 @@ import {
   ThumbsUp,
   ThumbsDown,
   UserCheck,
-  BookOpen
+  BookOpen,
+  Copy,
+  Check,
+  HelpCircle
 } from 'lucide-react';
 import Handbook from './Handbook';
 
 export default function App() {
   const [showHandbook, setShowHandbook] = useState(() => typeof window !== 'undefined' && window.location.search.includes('handbook'));
-  const [mode, setMode] = useState('copilot'); // 'lite' | 'copilot' | 'expert'
+  
+  // Persist active tab across browser reloads
+  const [mode, setMode] = useState(() => {
+    try {
+      if (typeof window !== 'undefined') {
+        const params = new URLSearchParams(window.location.search);
+        const urlMode = params.get('mode') || params.get('tab');
+        if (urlMode && ['lite', 'copilot', 'expert', 'sniper'].includes(urlMode.toLowerCase())) {
+          return urlMode.toLowerCase();
+        }
+        const saved = localStorage.getItem('s3ntinel_active_tab');
+        if (saved && ['lite', 'copilot', 'expert', 'sniper'].includes(saved)) {
+          return saved;
+        }
+      }
+    } catch (e) {}
+    return 'copilot';
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('s3ntinel_active_tab', mode);
+      const url = new URL(window.location);
+      url.searchParams.set('tab', mode);
+      window.history.replaceState({}, '', url);
+    } catch (e) {}
+  }, [mode]);
+
   const [riskPreset, setRiskPreset] = useState('balanced'); // 'conservative' | 'balanced' | 'aggressive'
   const [killSwitchActive, setKillSwitchActive] = useState(false);
   const [alertNotif, setAlertNotif] = useState(null);
+  const [showSniperFaq, setShowSniperFaq] = useState(false);
+  const [addressCopied, setAddressCopied] = useState(false);
 
   // Copilot interactive state
   const [copilotPendingSignal, setCopilotPendingSignal] = useState({
@@ -664,11 +696,12 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#070a12] text-slate-100 flex flex-col font-sans selection:bg-purple-500 selection:text-white">
-      {/* TOP NOTIFICATION TOAST */}
+      {/* FLOATING SMART SNACKBAR (Non-intrusive bottom toast) */}
       {alertNotif && (
-        <div className="fixed top-4 right-4 z-50 bg-cyan-400 text-black font-semibold px-5 py-3 rounded-xl shadow-2xl flex items-center gap-3 border border-cyan-200 animate-bounce">
-          <CheckCircle2 className="w-5 h-5 text-black" />
-          <span>{alertNotif}</span>
+        <div className="fixed bottom-6 inset-x-0 mx-auto z-50 w-fit max-w-md px-5 py-3 rounded-2xl bg-[#0e1424]/95 border border-cyan-500/40 text-white font-medium text-xs sm:text-sm shadow-2xl shadow-black/80 flex items-center gap-3 backdrop-blur-md animate-fadeIn">
+          <div className="w-2 h-2 rounded-full bg-cyan-400 animate-ping shrink-0" />
+          <span className="flex-1">{alertNotif}</span>
+          <button onClick={() => setAlertNotif(null)} className="text-slate-400 hover:text-white text-xs ml-2 cursor-pointer">✕</button>
         </div>
       )}
 
@@ -1745,12 +1778,12 @@ export default function App() {
               </div>
             </div>
 
-            {/* Cryptographic Execution Journal Blotter */}
+            {/* Activity & Execution Journal */}
             <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5">
               <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                 <div className="flex items-center gap-2">
                   <Terminal className="w-4 h-4 text-cyan-400" />
-                  <h3 className="text-sm font-bold text-white">Live Audit Blotter (outputs/journal.jsonl)</h3>
+                  <h3 className="text-sm font-bold text-white">Activity & Execution Journal</h3>
                 </div>
                 <div className="flex items-center gap-1 bg-slate-950 p-1 rounded-lg border border-slate-800 text-[10px] font-mono font-bold">
                   {['ALL', 'LITE', 'COPILOT', 'EXPERT', 'SNIPER'].map((f) => (
@@ -1807,43 +1840,55 @@ export default function App() {
         {mode === 'sniper' && (
           <div className="space-y-6">
 
-            {/* Quarantined Explainer Banner */}
-            <div className="bg-gradient-to-r from-rose-950/40 via-slate-900 to-amber-950/30 border border-rose-800/40 rounded-3xl p-6 sm:p-8 flex flex-col md:flex-row items-start md:items-center justify-between gap-6 shadow-2xl">
+            {/* Clean Header Banner */}
+            <div className="bg-gradient-to-r from-rose-950/30 via-slate-900 to-indigo-950/30 border border-slate-800 rounded-3xl p-6 sm:p-7 flex flex-col md:flex-row items-start md:items-center justify-between gap-5 shadow-xl">
               <div>
-                <div className="flex items-center gap-2 text-xs font-mono text-rose-400 font-bold uppercase tracking-widest mb-1.5">
+                <div className="flex items-center gap-2 text-xs font-mono text-rose-400 font-bold uppercase tracking-wider mb-1">
                   <Flame className="w-4 h-4 text-rose-400" />
-                  On-Chain Degen Sniper: Quarantined Micro-Allocation • Moonbag Exit Law
+                  Meme Radar & Token Sniper
                 </div>
-                <h2 className="text-2xl sm:text-3xl font-extrabold text-white">DEX Token Guard & Sniper</h2>
-                <p className="text-xs sm:text-sm text-slate-300 mt-2 max-w-2xl leading-relaxed">
-                  Paste any Solana (Pump.fun / Raydium) or EVM token address. S3ntinel runs a <b>pre-flight Anti-Rug Audit</b> (checking mint authority, freeze honeypots, and LP locks) before executing micro-bets with an automated 2x capital recovery law.
+                <h2 className="text-xl sm:text-2xl font-extrabold text-white">Instant Anti-Rug Audit & Safe Sniping</h2>
+                <p className="text-xs sm:text-sm text-slate-400 mt-1 max-w-xl">
+                  Paste any token address to check for honeypots and verify liquidity in seconds.
                 </p>
               </div>
 
-              <div className="bg-slate-900/90 border border-slate-800 p-4 rounded-2xl min-w-[230px]">
-                <div className="text-xs text-slate-400">Sniper Safety Shield:</div>
-                <div className="text-rose-400 font-bold text-sm font-mono mt-1">Quarantined Cap: $10 Max</div>
-                <div className="text-emerald-400 font-bold text-sm font-mono">Auto-Sell 50% at 2x (+100%)</div>
-                <div className="text-amber-400 font-bold text-sm font-mono">20% Dynamic Moonbag Stop</div>
+              <div className="flex items-center gap-3">
+                <button
+                  onClick={() => setShowSniperFaq(true)}
+                  className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700/80 text-slate-200 text-xs font-bold transition flex items-center gap-1.5 shadow-md cursor-pointer"
+                >
+                  <HelpCircle className="w-4 h-4 text-cyan-400" />
+                  <span>How It Works (FAQ)</span>
+                </button>
               </div>
             </div>
 
-            {/* Address Input Bar & Quick Demos */}
-            <div className="bg-slate-900/80 border border-slate-800 rounded-3xl p-6 space-y-4 shadow-xl">
-              <div className="flex flex-col sm:flex-row items-center gap-3">
+            {/* Fast Address Search & Scan Bar */}
+            <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 space-y-3 shadow-lg">
+              <div className="flex flex-col sm:flex-row items-center gap-2.5">
                 <div className="relative flex-1 w-full">
                   <input
                     type="text"
                     value={sniperAddress}
                     onChange={(e) => setSniperAddress(e.target.value)}
-                    placeholder="Paste Solana token mint (e.g. DezX... / Pump.fun) or EVM 0x..."
-                    className="w-full bg-slate-950 border border-slate-700/80 rounded-2xl px-4 py-3.5 text-xs sm:text-sm font-mono text-white placeholder:text-slate-500 focus:outline-none focus:border-rose-500 transition"
+                    placeholder="Paste Solana token address (e.g. 9HPj... / Pump.fun) or 0x..."
+                    className="w-full bg-slate-950 border border-slate-700/80 rounded-xl px-4 py-3 pr-10 text-xs sm:text-sm font-mono text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-500 transition"
                   />
+                  {sniperAddress && (
+                    <button
+                      onClick={() => setSniperAddress('')}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-white text-xs cursor-pointer p-1"
+                      title="Clear address"
+                    >
+                      ✕
+                    </button>
+                  )}
                 </div>
                 <button
                   onClick={() => handleScanToken(sniperAddress)}
-                  disabled={sniperScanning}
-                  className="w-full sm:w-auto px-6 py-3.5 bg-gradient-to-r from-rose-600 via-pink-600 to-amber-600 hover:from-rose-500 hover:to-amber-500 text-white font-extrabold text-xs sm:text-sm rounded-2xl shadow-lg shadow-rose-950/40 flex items-center justify-center gap-2 transition active:scale-95"
+                  disabled={sniperScanning || !sniperAddress}
+                  className="w-full sm:w-auto px-6 py-3 bg-gradient-to-r from-cyan-500 via-blue-500 to-indigo-600 hover:from-cyan-400 hover:to-blue-400 disabled:opacity-50 text-white font-extrabold text-xs sm:text-sm rounded-xl shadow-lg shadow-cyan-950/40 flex items-center justify-center gap-2 transition active:scale-95 cursor-pointer"
                 >
                   <Eye className="w-4 h-4" />
                   {sniperScanning ? 'AUDITING...' : 'SCAN & AUDIT'}
@@ -1852,25 +1897,23 @@ export default function App() {
 
               {/* Quick Preset Buttons */}
               <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
-                <span className="text-slate-500 font-mono text-[11px]">Quick Samples:</span>
-                <button
-                  onClick={() => handleScanToken('DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263')}
-                  className="px-2.5 py-1 bg-slate-800/80 hover:bg-slate-700 border border-slate-700 rounded-lg text-slate-300 font-mono text-[11px]"
-                >
-                  $BONK (Solana)
-                </button>
-                <button
-                  onClick={() => handleScanToken('EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm')}
-                  className="px-2.5 py-1 bg-slate-800/80 hover:bg-slate-700 border border-slate-700 rounded-lg text-slate-300 font-mono text-[11px]"
-                >
-                  $WIF (Solana)
-                </button>
-                <button
-                  onClick={() => handleScanToken('7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr')}
-                  className="px-2.5 py-1 bg-slate-800/80 hover:bg-slate-700 border border-slate-700 rounded-lg text-slate-300 font-mono text-[11px]"
-                >
-                  $POPCAT (Solana)
-                </button>
+                <span className="text-slate-500 text-[11px]">Popular Coins:</span>
+                {[
+                  { name: '$BONK', addr: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263' },
+                  { name: '$WIF', addr: 'EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm' },
+                  { name: '$POPCAT', addr: '7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr' }
+                ].map((chip) => (
+                  <button
+                    key={chip.name}
+                    onClick={() => {
+                      setSniperAddress(chip.addr);
+                      handleScanToken(chip.addr);
+                    }}
+                    className="px-2.5 py-1 bg-slate-950 hover:bg-slate-800 border border-slate-800 hover:border-slate-700 rounded-lg text-slate-300 font-mono text-[11px] transition cursor-pointer"
+                  >
+                    {chip.name}
+                  </button>
+                ))}
               </div>
             </div>
 
@@ -1968,141 +2011,206 @@ export default function App() {
               </div>
             )}
 
-            {/* TOKEN AUDIT & SNIPING BOX (WHEN SCANNED) */}
+            {/* CLEAN TOKEN AUDIT RESULT */}
             {sniperReport && (
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-
-                {/* Left: Token Health & Risk Audit */}
-                <div className="lg:col-span-2 bg-slate-900/90 border border-slate-800 rounded-3xl p-6 space-y-6">
-                  <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-800">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-xl font-black text-white">{sniperReport.name}</span>
-                        <span className="px-2 py-0.5 bg-slate-800 rounded text-xs font-mono font-bold text-slate-300">${sniperReport.symbol}</span>
-                        <span className="px-2 py-0.5 bg-purple-500/10 border border-purple-500/30 rounded text-[10px] font-mono uppercase text-purple-400">{sniperReport.chain}</span>
-                      </div>
-                      <p className="text-xs text-slate-500 font-mono mt-1 break-all">{sniperReport.address}</p>
+              <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-5 sm:p-6 space-y-5 shadow-xl">
+                {/* Header Row */}
+                <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-800">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-xl font-black text-white">{sniperReport.name}</span>
+                      <span className="px-2 py-0.5 bg-slate-800 rounded text-xs font-mono font-bold text-slate-300">${sniperReport.symbol}</span>
+                      <span className="px-2 py-0.5 bg-purple-500/10 border border-purple-500/30 rounded text-[10px] font-mono uppercase text-purple-400">{sniperReport.chain}</span>
+                      {sniperReport.dex_id && (
+                        <span className="px-2 py-0.5 bg-cyan-500/10 border border-cyan-500/30 rounded text-[10px] font-mono uppercase text-cyan-400">{sniperReport.dex_id}</span>
+                      )}
                     </div>
-
-                    <div className="text-right">
-                      <div className="text-lg font-bold font-mono text-white">${Number(sniperReport.price_usd).toFixed(8)}</div>
-                      <div className="text-xs text-slate-400 font-mono">Liquidity: ${Number(sniperReport.liquidity_usd).toLocaleString()}</div>
-                    </div>
-                  </div>
-
-                  {/* Risk Score Meter */}
-                  <div className="p-4 rounded-2xl bg-slate-950/70 border border-slate-800 flex items-center justify-between gap-4">
-                    <div className="flex items-center gap-3">
-                      <div className={`w-12 h-12 rounded-2xl flex items-center justify-center font-black font-mono text-lg ${
-                        sniperReport.risk_score <= 25 ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' :
-                        sniperReport.risk_score <= 50 ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30' :
-                        'bg-rose-500/20 text-rose-400 border border-rose-500/30'
-                      }`}>
-                        {sniperReport.risk_score}
-                      </div>
-                      <div>
-                        <div className="text-xs font-bold uppercase tracking-wider text-slate-400">Pre-Flight Anti-Rug Score</div>
-                        <div className={`text-sm font-extrabold font-mono ${
-                          sniperReport.risk_score <= 25 ? 'text-emerald-400' :
-                          sniperReport.risk_score <= 50 ? 'text-amber-400' : 'text-rose-400'
-                        }`}>
-                          {sniperReport.risk_level} VERDICT
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="text-right text-xs font-mono text-slate-400">
-                      <div>Honeypot: <b className={sniperReport.is_honeypot ? 'text-rose-400' : 'text-emerald-400'}>{sniperReport.is_honeypot ? 'YES (CANNOT SELL)' : 'NO (SELLABLE)'}</b></div>
-                      <div>DEX: <b className="text-cyan-400 uppercase">{sniperReport.dex_id}</b></div>
+                    <div className="flex items-center gap-2 mt-1.5 text-xs text-slate-500 font-mono">
+                      <span className="truncate max-w-xs">{sniperReport.address}</span>
+                      <button
+                        onClick={() => {
+                          navigator.clipboard?.writeText(sniperReport.address);
+                          setAddressCopied(true);
+                          setTimeout(() => setAddressCopied(false), 2000);
+                        }}
+                        className="text-slate-400 hover:text-white transition flex items-center gap-1 cursor-pointer"
+                        title="Copy contract address"
+                      >
+                        {addressCopied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                        <span className="text-[10px]">{addressCopied ? 'Copied' : 'Copy'}</span>
+                      </button>
+                      <span>•</span>
+                      <a
+                        href={`https://dexscreener.com/${sniperReport.chain}/${sniperReport.address}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-cyan-400 hover:text-cyan-300 flex items-center gap-1 text-[11px]"
+                      >
+                        <span>DexScreener</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
                     </div>
                   </div>
 
-                  {/* Flags Grid */}
-                  <div className="space-y-2">
-                    <div className="text-xs font-bold text-slate-400 uppercase tracking-wider">On-Chain Audit Checklist:</div>
-                    <div className="space-y-1.5 text-xs font-mono">
-                      {sniperReport.green_flags.map((gf, idx) => (
-                        <div key={idx} className="p-2.5 rounded-xl bg-emerald-950/20 border border-emerald-900/40 text-emerald-300 flex items-center gap-2">
-                          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                          <span>{gf}</span>
-                        </div>
-                      ))}
-                      {sniperReport.red_flags.map((rf, idx) => (
-                        <div key={idx} className="p-2.5 rounded-xl bg-rose-950/20 border border-rose-900/40 text-rose-300 flex items-center gap-2">
-                          <XCircle className="w-4 h-4 text-rose-400 shrink-0" />
-                          <span>{rf}</span>
-                        </div>
-                      ))}
-                    </div>
+                  <div className="text-left sm:text-right">
+                    <div className="text-xl font-bold font-mono text-white">${Number(sniperReport.price_usd).toFixed(8)}</div>
+                    <div className="text-xs text-slate-400 font-mono">24h Vol: ${Number(sniperReport.volume_24h_usd || 0).toLocaleString()}</div>
                   </div>
                 </div>
 
-                {/* Right: Sniping Execution Box */}
-                <div className="bg-slate-900/90 border border-slate-800 rounded-3xl p-6 flex flex-col justify-between space-y-6">
-                  <div>
-                    <h3 className="text-base font-extrabold text-white flex items-center gap-2 mb-1">
-                      <Zap className="w-4 h-4 text-rose-400" />
-                      Quarantined Sniper Execution
-                    </h3>
-                    <p className="text-xs text-slate-400">Micro-risk budget capped at $10. Completely insulated from your main portfolio.</p>
-
-                    <div className="mt-6 space-y-4">
-                      <div>
-                        <div className="flex justify-between text-xs text-slate-400 mb-1.5">
-                          <span>Snipe Allocation (USD):</span>
-                          <span className="font-bold text-white font-mono">${snipeAmountUsd}.00</span>
-                        </div>
-                        <input
-                          type="range"
-                          min="2"
-                          max="10"
-                          step="1"
-                          value={snipeAmountUsd}
-                          onChange={(e) => setSnipeAmountUsd(Number(e.target.value))}
-                          className="w-full accent-rose-500 cursor-pointer"
-                        />
-                      </div>
-
-                      <div className="p-3.5 bg-slate-950/60 rounded-xl border border-slate-800 text-xs font-mono space-y-1.5 text-slate-300">
-                        <div className="flex justify-between text-slate-400">
-                          <span>Slippage Tolerance:</span>
-                          <span className="text-amber-400 font-bold">2.5%</span>
-                        </div>
-                        <div className="flex justify-between text-slate-400">
-                          <span>Priority Fee:</span>
-                          <span className="text-cyan-400 font-bold">Turbo (0.001 SOL)</span>
-                        </div>
-                        <div className="flex justify-between pt-1 border-t border-slate-800">
-                          <span>Auto-Sell 50% at:</span>
-                          <span className="text-emerald-400 font-bold">+100% (2x)</span>
-                        </div>
-                        <div className="flex justify-between">
-                          <span>Moonbag Trailing:</span>
-                          <span className="text-purple-400 font-bold">20% from ATH</span>
-                        </div>
-                      </div>
+                {/* Safety Traffic Light Card */}
+                <div className={`p-4 rounded-xl border flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 ${
+                  sniperReport.is_honeypot
+                    ? 'bg-rose-950/20 border-rose-900/50 text-rose-300'
+                    : sniperReport.risk_score <= 35
+                    ? 'bg-emerald-950/20 border-emerald-900/50 text-emerald-300'
+                    : 'bg-amber-950/20 border-amber-900/50 text-amber-300'
+                }`}>
+                  <div className="flex items-center gap-3">
+                    <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                      sniperReport.is_honeypot ? 'bg-rose-500/20 text-rose-400' : sniperReport.risk_score <= 35 ? 'bg-emerald-500/20 text-emerald-400' : 'bg-amber-500/20 text-amber-400'
+                    }`}>
+                      {sniperReport.is_honeypot ? <XCircle className="w-5 h-5" /> : <Shield className="w-5 h-5" />}
                     </div>
+                    <div>
+                      <div className="text-sm font-bold">
+                        {sniperReport.is_honeypot
+                          ? 'DANGEROUS: HONEYPOT DETECTED'
+                          : sniperReport.risk_score <= 35
+                          ? 'SAFE CONTRACT VERIFIED'
+                          : 'CAUTION: VOLATILE / RECENT POOL'}
+                      </div>
+                      <p className="text-xs opacity-90 mt-0.5">
+                        {sniperReport.is_honeypot
+                          ? 'Freeze authority is active. Buyers cannot sell their tokens. Sniping is permanently blocked.'
+                          : sniperReport.risk_score <= 35
+                          ? 'No honeypot code found. Tokens are sellable, and liquidity pool is verified.'
+                          : 'Thin liquidity or unverified creator authority. High slippage possible.'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <span className={`px-2.5 py-1 rounded-lg text-xs font-mono font-bold shrink-0 ${
+                    sniperReport.is_honeypot ? 'bg-rose-500/20 text-rose-400' : sniperReport.risk_score <= 35 ? 'bg-emerald-500/20 text-emerald-400' : 'bg-amber-500/20 text-amber-400'
+                  }`}>
+                    Risk: {sniperReport.risk_score}/100
+                  </span>
+                </div>
+
+                {/* 3 Key Stats Grid */}
+                <div className="grid grid-cols-3 gap-3 text-xs font-mono">
+                  <div className="p-3 bg-slate-950/70 border border-slate-800 rounded-xl">
+                    <div className="text-slate-500 text-[10px]">Pool Liquidity</div>
+                    <div className="text-sm font-bold text-white mt-0.5">${Number(sniperReport.liquidity_usd || 0).toLocaleString()}</div>
+                  </div>
+                  <div className="p-3 bg-slate-950/70 border border-slate-800 rounded-xl">
+                    <div className="text-slate-500 text-[10px]">24h Volume</div>
+                    <div className="text-sm font-bold text-white mt-0.5">${Number(sniperReport.volume_24h_usd || 0).toLocaleString()}</div>
+                  </div>
+                  <div className="p-3 bg-slate-950/70 border border-slate-800 rounded-xl">
+                    <div className="text-slate-500 text-[10px]">Market Cap / FDV</div>
+                    <div className="text-sm font-bold text-white mt-0.5">${Number(sniperReport.fdv_usd || 0).toLocaleString()}</div>
+                  </div>
+                </div>
+
+                {/* Clean Snipe Action Bar */}
+                <div className="pt-2 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs text-slate-400 font-mono">Amount:</span>
+                    {[5, 10].map((amt) => (
+                      <button
+                        key={amt}
+                        onClick={() => setSnipeAmountUsd(amt)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition cursor-pointer ${
+                          snipeAmountUsd === amt
+                            ? 'bg-rose-500/20 text-rose-400 border border-rose-500/40'
+                            : 'bg-slate-950 text-slate-400 border border-slate-800 hover:text-white'
+                        }`}
+                      >
+                        ${amt}.00 {amt === 10 && '(Max)'}
+                      </button>
+                    ))}
+                    <span className="text-[11px] text-slate-500 hidden md:inline ml-2">• Auto-sells 50% at 2x (+100%), trails the rest</span>
                   </div>
 
                   <button
                     onClick={handleExecuteSnipe}
                     disabled={sniperReport.is_honeypot}
-                    className={`w-full py-4 rounded-2xl font-black text-sm uppercase tracking-wider flex items-center justify-center gap-2 transition-all shadow-xl ${
+                    className={`py-3.5 px-6 rounded-xl font-extrabold text-xs sm:text-sm uppercase tracking-wider flex items-center justify-center gap-2 transition-all shadow-xl cursor-pointer ${
                       sniperReport.is_honeypot
                         ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
                         : 'bg-gradient-to-r from-rose-600 via-pink-600 to-amber-600 hover:from-rose-500 hover:to-amber-500 text-white shadow-rose-950/50 active:scale-95'
                     }`}
                   >
-                    <Flame className="w-5 h-5" />
-                    {sniperReport.is_honeypot ? 'HONEYPOT DETECTED (BLOCKED)' : `SNIPE $${snipeAmountUsd} INTO ${sniperReport.symbol}`}
+                    <Flame className="w-4 h-4" />
+                    {sniperReport.is_honeypot ? 'HONEYPOT BLOCKED' : `SNIPE $${snipeAmountUsd} INTO ${sniperReport.symbol}`}
                   </button>
                 </div>
-
               </div>
             )}
 
           </div>
         )}
+
+      {/* SNIPER FAQ MODAL */}
+      {showSniperFaq && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[#0b101b] border border-cyan-500/40 rounded-3xl max-w-lg w-full p-6 shadow-2xl relative">
+            <button
+              onClick={() => setShowSniperFaq(false)}
+              className="absolute top-5 right-5 text-slate-400 hover:text-white text-lg font-bold p-1 cursor-pointer"
+            >
+              ✕
+            </button>
+            <div className="flex items-center gap-2.5 mb-4">
+              <div className="w-9 h-9 rounded-xl bg-cyan-500/20 border border-cyan-500/40 flex items-center justify-center">
+                <HelpCircle className="w-5 h-5 text-cyan-400" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-white">How Token Sniping Works</h3>
+                <span className="text-xs text-slate-400">Simple protection rules designed for your safety</span>
+              </div>
+            </div>
+
+            <div className="space-y-3.5 text-xs text-slate-300 leading-relaxed">
+              <div className="p-3 bg-slate-950/70 border border-slate-800 rounded-xl">
+                <div className="font-bold text-cyan-400 mb-1">1. How does the Anti-Rug check protect me?</div>
+                <p className="text-slate-400">
+                  Many meme coins are "honeypots" where creators activate "freeze authority" to prevent buyers from ever selling. S3ntinel checks the smart contract code before you buy and blocks the button if a honeypot is detected.
+                </p>
+              </div>
+
+              <div className="p-3 bg-slate-950/70 border border-slate-800 rounded-xl">
+                <div className="font-bold text-emerald-400 mb-1">2. What is the 2x Profit Recovery Rule?</div>
+                <p className="text-slate-400">
+                  When a token hits 2x (+100%), S3ntinel automatically sells 50% to return your full $10 back into cash (USDT). The remaining 50% "moonbag" runs risk-free with a 20% trailing stop to capture bigger runs.
+                </p>
+              </div>
+
+              <div className="p-3 bg-slate-950/70 border border-slate-800 rounded-xl">
+                <div className="font-bold text-amber-400 mb-1">3. Why is each trade capped at $10?</div>
+                <p className="text-slate-400">
+                  Meme coins are unpredictable. Capping trades at $10 ensures you never risk more than 10% of your total budget on a single speculative token.
+                </p>
+              </div>
+
+              <div className="p-3 bg-slate-950/70 border border-slate-800 rounded-xl">
+                <div className="font-bold text-purple-400 mb-1">4. Is this real money or simulation?</div>
+                <p className="text-slate-400">
+                  Currently running in paper-trading simulation so you can verify token scanning, honeypot detection, and the 2x profit exit before connecting real wallet funds.
+                </p>
+              </div>
+            </div>
+
+            <button
+              onClick={() => setShowSniperFaq(false)}
+              className="mt-5 w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs transition cursor-pointer"
+            >
+              Got It
+            </button>
+          </div>
+        </div>
+      )}
 
       </main>
 
