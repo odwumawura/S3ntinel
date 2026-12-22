@@ -72,10 +72,22 @@ def verify_telegram() -> bool:
             "• Market Radar: 18 Feeds Synced\n"
             "• Copilot Cards: Ready for 1-Tap Co-Signing"
         )
+        keyboard = {
+            "inline_keyboard": [
+                [
+                    {"text": "🚀 Open S3ntinel Terminal", "url": "https://s3ntinel.vercel.app"}
+                ],
+                [
+                    {"text": "🛡️ Review & Co-Sign", "url": "https://s3ntinel.vercel.app/?action=cosign"},
+                    {"text": "🛑 Panic: Exit USDT", "url": "https://s3ntinel.vercel.app/?action=panic"}
+                ]
+            ]
+        }
         params = urllib.parse.urlencode({
             "chat_id": chat_id,
             "text": message,
             "parse_mode": "HTML",
+            "reply_markup": json.dumps(keyboard),
         }).encode("utf-8")
         req = urllib.request.Request(url, data=params, headers={"User-Agent": "s3ntinel/1.0"})
         with urllib.request.urlopen(req, timeout=10) as resp:
