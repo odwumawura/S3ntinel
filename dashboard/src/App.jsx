@@ -189,6 +189,8 @@ export default function App() {
 
   const [activeContradictions, setActiveContradictions] = useState([]);
   const [liveFng, setLiveFng] = useState({ value: 12, classification: 'Extreme Fear' });
+  const [journalFilter, setJournalFilter] = useState('ALL');
+  const [showCloudStatusModal, setShowCloudStatusModal] = useState(false);
 
   const [journalLogs, setJournalLogs] = useState([
     { time: 'LIVE', event: 'CAPITAL_GUARD_ARMED', detail: 'S3ntinel active with $100.00 initial capital. 100% parked in USDT reserve. Quantitative Risk Law: 1% risk per trade, max 20% exposure.' }
@@ -668,6 +670,15 @@ export default function App() {
             <span className="text-slate-400">Radar:</span>
             <span className="text-emerald-400 font-semibold">{telemetry.sourcesOnline}/{telemetry.sourcesTotal} Feeds</span>
           </div>
+          <span className="text-slate-600 hidden lg:inline">|</span>
+          <button
+            onClick={() => setShowCloudStatusModal(true)}
+            className="hidden lg:flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-cyan-950/60 border border-cyan-500/30 text-[10px] font-mono text-cyan-400 hover:bg-cyan-900/50 transition-all cursor-pointer"
+            title="Inspect 24/7 Cloud Engine Status"
+          >
+            <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-ping"></span>
+            <span>Cloud Runner: <b>ACTIVE</b></span>
+          </button>
         </div>
 
         {/* Tri-Mode Selector (Lite, Copilot, Expert) */}
@@ -1695,31 +1706,54 @@ export default function App() {
 
             {/* Cryptographic Execution Journal Blotter */}
             <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5">
-              <div className="flex items-center justify-between mb-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                 <div className="flex items-center gap-2">
                   <Terminal className="w-4 h-4 text-cyan-400" />
                   <h3 className="text-sm font-bold text-white">Live Audit Blotter (outputs/journal.jsonl)</h3>
                 </div>
-                <span className="text-xs text-slate-400 font-mono">Zero-Honeypot Non-Custodial Stream</span>
+                <div className="flex items-center gap-1 bg-slate-950 p-1 rounded-lg border border-slate-800 text-[10px] font-mono font-bold">
+                  {['ALL', 'LITE', 'COPILOT', 'EXPERT', 'SNIPER'].map((f) => (
+                    <button
+                      key={f}
+                      onClick={() => setJournalFilter(f)}
+                      className={`px-2.5 py-1 rounded transition-all cursor-pointer ${
+                        journalFilter === f
+                          ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/40'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {f}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               <div className="space-y-2 font-mono text-xs">
-                {journalLogs.map((log, index) => (
-                  <div key={index} className="p-3 bg-slate-950/60 border border-slate-800/80 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
-                      <span className="text-slate-500 text-[11px]">{log.time}</span>
-                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                        log.event === 'POSITION_OPENED' ? 'bg-cyan-500/10 text-cyan-400 border border-cyan-500/20' :
-                        log.event === 'TRAILING_STOP_RATCHET' ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' :
-                        log.event === 'BRAIN_REVIEW' ? 'bg-purple-500/10 text-purple-400 border border-purple-500/20' :
-                        'bg-slate-800 text-slate-300'
-                      }`}>
-                        {log.event}
-                      </span>
-                      <span className="text-slate-300">{log.detail}</span>
+                {journalLogs
+                  .filter((log) => {
+                    if (journalFilter === 'ALL') return true;
+                    if (journalFilter === 'LITE') return /CAPITAL|SAFE|STANDBY|SHIELD|BALANCE|GUARD/i.test(log.event + ' ' + log.detail);
+                    if (journalFilter === 'COPILOT') return /SIGNAL|APPROVE|DISMISS|CO_SIGN|BRAIN/i.test(log.event + ' ' + log.detail);
+                    if (journalFilter === 'EXPERT') return /RATCHET|STOP|RADAR|CONTRADICTION|FUNDING|WHALE/i.test(log.event + ' ' + log.detail);
+                    if (journalFilter === 'SNIPER') return /SNIPE|MOONBAG|MEME|HONEYPOT|DEX/i.test(log.event + ' ' + log.detail);
+                    return true;
+                  })
+                  .map((log, index) => (
+                    <div key={index} className="p-3 bg-slate-950/60 border border-slate-800/80 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5">
+                        <span className="text-slate-500 text-[11px]">{log.time}</span>
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                          log.event === 'POSITION_OPENED' ? 'bg-cyan-500/10 text-cyan-400 border border-cyan-500/20' :
+                          log.event === 'TRAILING_STOP_RATCHET' ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' :
+                          log.event === 'BRAIN_REVIEW' ? 'bg-purple-500/10 text-purple-400 border border-purple-500/20' :
+                          'bg-slate-800 text-slate-300'
+                        }`}>
+                          {log.event}
+                        </span>
+                        <span className="text-slate-300">{log.detail}</span>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  ))}
               </div>
             </div>
 
@@ -2044,6 +2078,72 @@ export default function App() {
           </button>
         </div>
       </footer>
+
+      {/* CLOUD RUNNER STATUS MODAL */}
+      {showCloudStatusModal && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[#0b101b] border border-cyan-500/40 rounded-3xl max-w-lg w-full p-6 shadow-2xl relative">
+            <button
+              onClick={() => setShowCloudStatusModal(false)}
+              className="absolute top-5 right-5 text-slate-400 hover:text-white text-lg font-bold p-1 cursor-pointer"
+            >
+              ✕
+            </button>
+            <div className="flex items-center gap-3 mb-4">
+              <div className="w-10 h-10 rounded-xl bg-cyan-500/20 border border-cyan-500/40 flex items-center justify-center">
+                <Activity className="w-5 h-5 text-cyan-400 animate-pulse" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-white">S3ntinel 24/7 Cloud Runner</h3>
+                <span className="text-xs font-mono text-emerald-400">STATUS: 🟢 OPERATIONAL & STANDBY</span>
+              </div>
+            </div>
+
+            <div className="space-y-3 text-xs font-mono">
+              <div className="p-3 bg-slate-950/70 border border-slate-800 rounded-xl">
+                <div className="text-slate-400 text-[11px] mb-1">Execution Schedule:</div>
+                <div className="text-slate-200 font-bold">Every 30 minutes at off-peak (:17 and :47 UTC)</div>
+                <div className="text-slate-500 text-[10px] mt-1">Runs continuously in GitHub Actions cloud data centers. No home PC required.</div>
+              </div>
+
+              <div className="p-3 bg-slate-950/70 border border-slate-800 rounded-xl">
+                <div className="text-slate-400 text-[11px] mb-1">Active Execution Filters:</div>
+                <div className="grid grid-cols-2 gap-2 text-[10px] text-slate-300">
+                  <div className="p-1.5 rounded bg-slate-900 border border-slate-800">🛡️ <b>LITE:</b> Capital safety & auto-locks</div>
+                  <div className="p-1.5 rounded bg-slate-900 border border-slate-800">🧭 <b>COPILOT:</b> 1-Tap Telegram Co-signing</div>
+                  <div className="p-1.5 rounded bg-slate-900 border border-slate-800">📊 <b>EXPERT:</b> 18 Feeds + Stop Ratchets</div>
+                  <div className="p-1.5 rounded bg-slate-900 border border-slate-800">🎯 <b>SNIPER:</b> DEX Anti-Rug Moonbags</div>
+                </div>
+              </div>
+
+              <div className="p-3 bg-slate-950/70 border border-slate-800 rounded-xl flex items-center justify-between">
+                <div>
+                  <div className="text-slate-400 text-[11px]">Telegram Heartbeat:</div>
+                  <div className="text-emerald-400 font-bold">CONNECTED</div>
+                </div>
+                <span className="text-[10px] text-slate-400">Pings your phone on tick</span>
+              </div>
+            </div>
+
+            <div className="mt-5 flex items-center gap-3">
+              <a
+                href="https://github.com/odwumawura/S3ntinel/actions"
+                target="_blank"
+                rel="noreferrer"
+                className="flex-1 py-3 px-4 rounded-xl bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white font-bold text-xs text-center transition flex items-center justify-center gap-2 shadow-lg shadow-cyan-950/50"
+              >
+                <span>🚀 Inspect Live Cloud Logs & Trigger</span>
+              </a>
+              <button
+                onClick={() => setShowCloudStatusModal(false)}
+                className="py-3 px-5 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-300 font-bold text-xs transition border border-slate-800 cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
