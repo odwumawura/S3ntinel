@@ -215,13 +215,27 @@ def run_daemon_tick(auto_exec: bool = False) -> None:
 
                         if settings.telegram_bot_token and settings.telegram_chat_id:
                             tg_msg = (
-                                f"<b>S3NTINEL COPILOT SIGNAL</b>\n"
-                                f"<b>{target_sym} Breakout ({settings.timeframe})</b>\n"
-                                f"DeepSeek: {brain_dec.decision} ({brain_dec.rationale})\n"
-                                f"Risk: ${new_signal['risk_usd']} | Size: ${new_signal['size_usd']}\n"
-                                f"Stop Loss: ${risk_dec.stop_price:,.2f}"
+                                f"🛡️ <b>S3NTINEL COPILOT SIGNAL</b>\n\n"
+                                f"<b>Asset:</b> {target_sym} Breakout ({settings.timeframe})\n"
+                                f"<b>DeepSeek Verdict:</b> {brain_dec.decision}\n"
+                                f"<b>Rationale:</b> \"{brain_dec.rationale}\"\n\n"
+                                f"<b>Planned Size:</b> ${new_signal['size_usd']}\n"
+                                f"<b>Max Downside:</b> -${new_signal['risk_usd']} (1% Law)\n"
+                                f"<b>Stop Loss:</b> ${risk_dec.stop_price:,.2f}\n"
+                                f"<b>Trailing Upside:</b> 2.5x ATR Ratchet\n"
                             )
-                            dispatcher.send_telegram(tg_msg)
+                            keyboard = {
+                                "inline_keyboard": [
+                                    [
+                                        {"text": "🚀 Open S3ntinel Terminal", "url": "https://s3ntinel.vercel.app"}
+                                    ],
+                                    [
+                                        {"text": "🛡️ Review & Co-Sign", "url": "https://s3ntinel.vercel.app/?action=cosign"},
+                                        {"text": "🛑 Panic: Exit USDT", "url": "https://s3ntinel.vercel.app/?action=panic"}
+                                    ]
+                                ]
+                            }
+                            dispatcher.send_telegram(tg_msg, reply_markup=keyboard)
 
     # -----------------------------------------------------------------
     # 3. Evaluate Threshold Crossings Alerts

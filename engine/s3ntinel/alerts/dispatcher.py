@@ -203,16 +203,20 @@ class AlertDispatcher:
         self.save_state(st)
         return fired_alerts
 
-    def send_telegram(self, text: str) -> bool:
+    def send_telegram(self, text: str, reply_markup: dict | None = None) -> bool:
         if not self.s.telegram_bot_token or not self.s.telegram_chat_id:
             return False
         try:
             url = f"https://api.telegram.org/bot{self.s.telegram_bot_token}/sendMessage"
-            params = urllib.parse.urlencode({
+            payload = {
                 "chat_id": self.s.telegram_chat_id,
                 "text": text,
                 "parse_mode": "HTML",
-            }).encode("utf-8")
+            }
+            if reply_markup is not None:
+                payload["reply_markup"] = json.dumps(reply_markup)
+
+            params = urllib.parse.urlencode(payload).encode("utf-8")
             req = urllib.request.Request(url, data=params, headers={"User-Agent": "s3ntinel/1.0"})
             with urllib.request.urlopen(req, timeout=10) as resp:
                 res = json.loads(resp.read().decode("utf-8"))
