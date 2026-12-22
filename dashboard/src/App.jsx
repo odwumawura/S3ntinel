@@ -26,10 +26,13 @@ import {
   Clock,
   ThumbsUp,
   ThumbsDown,
-  UserCheck
+  UserCheck,
+  BookOpen
 } from 'lucide-react';
+import Handbook from './Handbook';
 
 export default function App() {
+  const [showHandbook, setShowHandbook] = useState(() => typeof window !== 'undefined' && window.location.search.includes('handbook'));
   const [mode, setMode] = useState('copilot'); // 'lite' | 'copilot' | 'expert'
   const [riskPreset, setRiskPreset] = useState('balanced'); // 'conservative' | 'balanced' | 'aggressive'
   const [killSwitchActive, setKillSwitchActive] = useState(false);
@@ -487,6 +490,10 @@ export default function App() {
       setTimeout(() => setAlertNotif(null), 4000);
     }
   };
+
+  if (showHandbook) {
+    return <Handbook onBack={() => setShowHandbook(false)} />;
+  }
 
   return (
     <div className="min-h-screen bg-[#070a12] text-slate-100 flex flex-col font-sans selection:bg-purple-500 selection:text-white">
@@ -1813,8 +1820,17 @@ export default function App() {
       </main>
 
       {/* FOOTER */}
-      <footer className="border-t border-slate-800/80 bg-[#090d16] py-6 px-4 text-center text-xs text-slate-500">
-        <p>S3NTINEL Engine · Non-Custodial Architecture · 1% Fixed Risk Law · Tri-Mode Terminal</p>
+      <footer className="border-t border-slate-800/80 bg-[#090d16] py-6 px-4 text-xs text-slate-500">
+        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left">
+          <p>S3NTINEL Engine · Non-Custodial Architecture · 1% Fixed Risk Law · Tri-Mode Terminal</p>
+          <button
+            onClick={() => setShowHandbook(true)}
+            className="text-cyan-400 hover:text-cyan-300 font-mono text-xs flex items-center gap-1.5 transition cursor-pointer"
+          >
+            <BookOpen className="w-3.5 h-3.5" />
+            <span>📖 Operator's Handbook & PDF Manual</span>
+          </button>
+        </div>
       </footer>
     </div>
   );

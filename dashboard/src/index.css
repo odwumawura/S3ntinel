@@ -36,3 +36,35 @@
 ::-webkit-scrollbar-thumb:hover {
   background: #475569;
 }
+
+/* Print Styles for Crisp PDF Export */
+@media print {
+  body {
+    background: white !important;
+    color: #0f172a !important;
+    font-size: 12pt !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-only {
+    display: block !important;
+  }
+  header, footer, nav, button {
+    display: none !important;
+  }
+  .handbook-page {
+    background: white !important;
+    color: #0f172a !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+  h1, h2, h3, h4, p, span, td, th, li {
+    color: #0f172a !important;
+  }
+  code, pre {
+    background: #f1f5f9 !important;
+    color: #0f172a !important;
+    border: 1px solid #cbd5e1 !important;
+  }
+}

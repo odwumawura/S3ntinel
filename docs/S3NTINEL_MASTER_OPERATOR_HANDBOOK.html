@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>S3NTINEL — Master Operator's Handbook & Complete Deployment Manual</title>
+  <style>
+    :root {
+      --bg: #090d16;
+      --card: #0f172a;
+      --border: #1e293b;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --cyan: #38bdf8;
+      --emerald: #10b981;
+      --amber: #f59e0b;
+      --rose: #f43f5e;
+      --purple: #c084fc;
+    }
+    * { box-sizing: border-box; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      line-height: 1.65;
+      margin: 0;
+      padding: 40px 20px;
+    }
+    .container {
+      max-width: 960px;
+      margin: 0 auto;
+    }
+    header {
+      border-bottom: 2px solid var(--border);
+      padding-bottom: 25px;
+      margin-bottom: 35px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 15px;
+    }
+    h1 {
+      font-size: 32px;
+      margin: 0;
+      background: linear-gradient(to right, #38bdf8, #818cf8, #c084fc);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .badge {
+      display: inline-block;
+      padding: 4px 12px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: bold;
+      background: rgba(56, 189, 248, 0.1);
+      color: var(--cyan);
+      border: 1px solid rgba(56, 189, 248, 0.3);
+      text-transform: uppercase;
+      letter-spacing: 1px;
+    }
+    .print-btn {
+      background: linear-gradient(to right, #2563eb, #7c3aed);
+      color: white;
+      border: none;
+      padding: 10px 20px;
+      font-weight: bold;
+      font-size: 13px;
+      border-radius: 10px;
+      cursor: pointer;
+      transition: transform 0.1s;
+    }
+    .print-btn:hover {
+      transform: scale(1.02);
+    }
+    h2 {
+      font-size: 22px;
+      color: #ffffff;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 8px;
+      margin-top: 40px;
+    }
+    h3 {
+      font-size: 16px;
+      color: var(--cyan);
+      margin-top: 25px;
+    }
+    p, li {
+      color: #cbd5e1;
+      font-size: 14.5px;
+    }
+    code {
+      background: #020617;
+      border: 1px solid var(--border);
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 13px;
+      color: #38bdf8;
+    }
+    pre {
+      background: #020617;
+      border: 1px solid var(--border);
+      padding: 16px;
+      border-radius: 12px;
+      overflow-x: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 13px;
+      line-height: 1.5;
+      color: #e2e8f0;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 20px 0;
+      font-size: 13.5px;
+    }
+    th, td {
+      border: 1px solid var(--border);
+      padding: 10px 14px;
+      text-align: left;
+    }
+    th {
+      background: #1e293b;
+      color: white;
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+    tr:nth-child(even) {
+      background: rgba(15, 23, 42, 0.6);
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+      margin: 20px 0;
+    }
+    .toc {
+      background: #0d1527;
+      border: 1px solid #1e3a5f;
+      border-radius: 12px;
+      padding: 20px 25px;
+      margin-bottom: 35px;
+    }
+    .toc ul {
+      margin: 0;
+      padding-left: 20px;
+    }
+    .toc li {
+      margin: 6px 0;
+    }
+    .toc a {
+      color: var(--cyan);
+      text-decoration: none;
+    }
+    .toc a:hover {
+      text-decoration: underline;
+    }
+
+    /* Print styles for PDF output */
+    @media print {
+      body {
+        background: white !important;
+        color: black !important;
+        padding: 0 !important;
+      }
+      .print-btn, .badge { display: none !important; }
+      h1 { color: black !important; -webkit-text-fill-color: initial !important; }
+      h2, h3 { color: #0f172a !important; }
+      p, li, td { color: #1e293b !important; }
+      code, pre {
+        background: #f8fafc !important;
+        color: #0f172a !important;
+        border-color: #cbd5e1 !important;
+      }
+      .card, .toc {
+        background: white !important;
+        border-color: #cbd5e1 !important;
+      }
+      a { color: #2563eb !important; }
+      th { background: #f1f5f9 !important; color: black !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <span class="badge">S3ntinel Official Documentation</span>
+        <h1>Master Operator's Handbook</h1>
+        <p style="margin: 5px 0 0; color: var(--muted); font-size: 13px;">Complete Operational & Multi-Platform Deployment Manual</p>
+      </div>
+      <button class="print-btn" onclick="window.print()">🖨️ PRINT / SAVE AS PDF</button>
+    </header>
+
+    <div class="toc">
+      <h3 style="margin-top: 0; color: white;">Table of Contents</h3>
+      <ul>
+        <li><a href="#section-1">1. Core Philosophy & Asymmetric Risk Law</a></li>
+        <li><a href="#section-2">2. Operating S3ntinel from Your Phone (Mobile PWA & Telegram)</a></li>
+        <li><a href="#section-3">3. Raspberry Pi 3B / 3B+ Deployment (Home Hardware)</a></li>
+        <li><a href="#section-4">4. Windows 1-Click Local Deployment</a></li>
+        <li><a href="#section-5">5. GitHub Actions 24/7 Cloud Runner ($0 Hosting)</a></li>
+        <li><a href="#section-6">6. Dedicated Linux VPS Deployment (Hetzner / DigitalOcean)</a></li>
+        <li><a href="#section-7">7. Serverless Mechanics: AWS Lambda vs. Vercel Crons</a></li>
+        <li><a href="#section-8">8. Credential Testing & Diagnostics (DeepSeek & Telegram)</a></li>
+        <li><a href="#section-9">9. Zero-Honeypot Security & Threat Defenses</a></li>
+        <li><a href="#section-10">10. The 4 Operating Modes (Lite, Copilot, Expert, Sniper)</a></li>
+      </ul>
+    </div>
+
+    <!-- SECTION 1 -->
+    <h2 id="section-1">1. Core Philosophy & Asymmetric Risk Law</h2>
+    <p>S3ntinel is built on <b>asymmetric quantitative trend-following</b>:</p>
+    <ul>
+      <li><b>Target Win Rate:</b> 30% to 40%.</li>
+      <li><b>Payout Ratio:</b> 3:1 to 5:1 (Average winner is +3.5R to +8.0R; losses are small mechanical cuts capped at -1R).</li>
+      <li><b>The 1% Risk Law:</b> Every trade risks exactly 1% of equity ($1.00 on a $100 account) calculated dynamically from a 2.0x ATR stop distance.</li>
+      <li><b>The 20% Exposure Ceiling:</b> Total capital deployed across all open trades can <b>never exceed 20% of equity</b> ($20 max on $100), leaving at least 80% safe in cash reserves.</li>
+      <li><b>The Breakeven Shield:</b> Once a trade reaches +1.5R in profit, the stop-loss automatically ratchets to <code>Entry Price + Fees</code> (turning it into a <b>Free Trade: Max Loss = $0.00</b>).</li>
+      <li><b>The Dynamic Trailing Ratchet:</b> Profits are never capped with arbitrary targets; they trail behind a 2.5x ATR volatility channel and only exit when the trend bends.</li>
+    </ul>
+
+    <!-- SECTION 2 -->
+    <h2 id="section-2">2. Operating S3ntinel from Your Phone</h2>
+    <h3>A. Add Web Dashboard to Your Home Screen (PWA)</h3>
+    <ol>
+      <li>Deploy your dashboard to Vercel to get your public HTTPS URL (e.g. <code>https://s3ntinel.vercel.app</code>).</li>
+      <li>Open the link in <b>Safari (iOS)</b> or <b>Chrome (Android)</b>.</li>
+      <li><b>iOS:</b> Tap the <b>Share</b> button ➔ Tap <b>Add to Home Screen</b>.</li>
+      <li><b>Android:</b> Tap the <b>Three Dots</b> menu ➔ Tap <b>Install App</b> or <b>Add to Home Screen</b>.</li>
+      <li>S3ntinel launches as a clean, full-screen native mobile application with zero browser address bars.</li>
+    </ol>
+    <h3>B. Mobile Copilot 1-Tap Co-Signing</h3>
+    <p>In <b>Copilot Mode</b>, S3ntinel never trades while you sleep. When an approved breakout occurs, an Opportunity Card arrives on Telegram with DeepSeek's rationale, risk math, and a 1-tap co-sign confirmation.</p>
+
+    <!-- SECTION 3 -->
+    <h2 id="section-3">3. Raspberry Pi 3B / 3B+ Deployment (Home Hardware)</h2>
+    <p>A Raspberry Pi 3B or 3B+ plugged into your home router is an ideal 24/7 host: it consumes ~4W of power ($1/year in electricity), keeps API keys inside your home, and runs Linux natively.</p>
+    <div class="card">
+      <h3 style="margin-top:0;">The 1 GB RAM Rule:</h3>
+      <p>S3ntinel's Python engine consumes only ~85 MB to 120 MB of RAM. However, you <b>must not run desktop GUIs or heavy Node.js dev servers on the Pi itself</b>. Run the Python engine on the Pi, and view the web terminal on Vercel or your PC.</p>
+    </div>
+    <pre><code># 1. Flash Raspberry Pi OS Lite (64-bit) with SSH enabled via Raspberry Pi Imager
+# 2. SSH into your Pi:
+ssh trader@s3ntinel.local
+
+# 3. Enable ZRAM (Compressed RAM Swap) to protect against OOM crashes:
+sudo apt update && sudo apt install -y git python3 python3-pip python3-venv systemd-timesyncd zram-tools
+echo -e "ALGO=lz4\nPERCENT=50" | sudo tee /etc/default/zramswap
+sudo systemctl restart zramswap
+
+# 4. Enable NTP clock sync (Critical for exchange API signatures):
+sudo timedatectl set-ntp true
+
+# 5. Clone S3ntinel and setup venv:
+git clone https://github.com/odwumawura/S3ntinel.git
+cd S3ntinel/engine
+python3 -m venv venv && source venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env && nano .env
+
+# 6. Create permanent systemd autostart service:
+sudo nano /etc/systemd/system/s3ntinel.service
+# (Paste systemd unit configuration from docs/RASPBERRY_PI_3B_DEPLOYMENT_GUIDE.md)
+sudo systemctl daemon-reload && sudo systemctl enable --now s3ntinel.service</code></pre>
+
+    <!-- SECTION 4 -->
+    <h2 id="section-4">4. Windows 1-Click Local Deployment</h2>
+    <ol>
+      <li>Clone repository: <code>git clone https://github.com/odwumawura/S3ntinel.git</code></li>
+      <li>Double-click <b><code>run_s3ntinel.bat</code></b>. It sets up Python, starts API server (8000), launches daemon, starts React dashboard (3000), and opens your browser.</li>
+      <li>To shut down: double-click <b><code>stop_s3ntinel.bat</code></b>.</li>
+    </ol>
+
+    <!-- SECTION 5 -->
+    <h2 id="section-5">5. GitHub Actions 24/7 Cloud Runner ($0 Hosting)</h2>
+    <ol>
+      <li><b>Set Repository to Public:</b> Public repos get <b>unlimited 100% free Actions minutes</b>. Go to Settings ➔ Danger Zone ➔ Change visibility to Public. (Safe: all keys live in encrypted secrets; <code>.env</code> is gitignored).</li>
+      <li><b>Add Secrets:</b> Settings ➔ Secrets and variables ➔ Actions ➔ Add <code>TELEGRAM_BOT_TOKEN</code>, <code>TELEGRAM_CHAT_ID</code>, <code>LLM_API_KEY</code>.</li>
+      <li><b>Enable Write Permissions:</b> Settings ➔ Actions ➔ General ➔ Workflow permissions ➔ Read and write permissions.</li>
+      <li><b>Trigger:</b> Actions tab ➔ S3ntinel 24/7 Cloud Market Runner ➔ Run workflow. Runs automatically every hour (<code>0 * * * *</code>).</li>
+    </ol>
+
+    <!-- SECTION 6 -->
+    <h2 id="section-6">6. Dedicated Linux VPS Deployment (Hetzner / DigitalOcean)</h2>
+    <p>Rent a $4–$10/mo cloud VM in Germany or US, configure UFW firewall (<code>sudo ufw allow OpenSSH && sudo ufw enable</code>), install Python 3.11+, clone S3ntinel, and run via <code>systemd</code>.</p>
+
+    <!-- SECTION 7 -->
+    <h2 id="section-7">7. Serverless Mechanics: AWS Lambda vs. Vercel Crons</h2>
+    <table>
+      <tr><th>Feature</th><th>AWS Lambda + EventBridge</th><th>Vercel Cron Jobs</th></tr>
+      <tr><td>Monthly Cost</td><td>$0.00 (1M free calls/mo)</td><td>$0 on Hobby, $20/mo on Pro</td></tr>
+      <tr><td>Cron Frequency</td><td>Every 1 minute or hourly</td><td><b>Once per day on Hobby</b> (Per-minute on Pro)</td></tr>
+      <tr><td>State Persistence</td><td>Requires DynamoDB or S3</td><td>Requires Upstash Redis / Supabase</td></tr>
+      <tr><td>Best S3ntinel Role</td><td>24/7 Scheduled Cloud Worker</td><td><b>Hosting the Web Terminal Dashboard</b></td></tr>
+    </table>
+
+    <!-- SECTION 8 -->
+    <h2 id="section-8">8. Credential Testing & Diagnostics</h2>
+    <p>Run the diagnostic suite before deploying real capital:</p>
+    <pre><code>cd S3ntinel/engine
+python verify_all.py</code></pre>
+    <p>Tests DeepSeek API reasoning and sends a live test notification directly to your Telegram chat.</p>
+
+    <!-- SECTION 9 -->
+    <h2 id="section-9">9. Zero-Honeypot Security & Threat Defenses</h2>
+    <ul>
+      <li><b>Home Router NAT:</b> Engines on your PC/Pi cannot be pinged from the public internet.</li>
+      <li><b>API Key Authentication:</b> All REST routes require an admin secret key.</li>
+      <li><b>Non-Custodial:</b> S3ntinel never holds funds. Your capital stays inside your exchange under your 2FA password.</li>
+      <li><b>Hardware Withdrawal Lock:</b> API keys must have <b>Withdrawals Disabled</b> and <b>IP Whitelisted</b>. Even if a key is stolen, it cannot move money or be used outside your IP.</li>
+    </ul>
+
+    <!-- SECTION 10 -->
+    <h2 id="section-10">10. The 4 Operating Modes</h2>
+    <ol>
+      <li><b>Lite Mode ("Set & Sleep"):</b> Single traffic light (Green/Amber/Red), 1-click risk dials, and 1-click panic button.</li>
+      <li><b>Copilot Mode ("Tactical Centaur"):</b> Machine scans and sizes trades; human co-signs entries with 1 tap, then software strictly manages trailing exits.</li>
+      <li><b>Expert Cockpit ("Quantitative Terminal"):</b> 18-source telemetry grid, contradiction matrix, and interactive strategy sandbox.</li>
+      <li><b>Degen Sniper Mode ("On-Chain Token Guard"):</b> Paste any Solana/EVM mint to run an instant Anti-Rug audit (Honeypot, Mint, Freeze, LP Lock) and execute micro-bets under the <b>2x Moonbag Exit Law</b>.</li>
+    </ol>
+
+    <footer style="margin-top: 50px; padding-top: 20px; border-top: 1px solid var(--border); text-align: center; color: var(--muted); font-size: 12px;">
+      S3NTINEL Master Operator's Handbook · Non-Custodial Asymmetric Trading Engine · Single Source of Truth
+    </footer>
+  </div>
+</body>
+</html>
