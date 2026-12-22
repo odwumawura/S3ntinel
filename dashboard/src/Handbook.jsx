@@ -100,7 +100,7 @@ export default function Handbook({ onBack }) {
             </ol>
             <p><b>B. Copilot 1-Tap Co-Signing on Telegram:</b></p>
             <p className="text-xs text-slate-400">
-              In Copilot mode, S3ntinel sends real-time Opportunity Cards to your Telegram with DeepSeek's rationale, risk math, and entry levels. You tap approve, and the machine enforces the trailing stop.
+              In Copilot mode, S3ntinel sends real-time Opportunity Cards to your Telegram with the AI Reasoning Core's rationale, risk math, and entry levels. You tap approve, and the machine enforces the trailing stop.
             </p>
           </div>
         </section>

@@ -645,7 +645,7 @@ export default function App() {
           ...prev,
           insights: prev.insights.map(i => i.insight_id === iid ? { ...i, status: 'ADOPTED' } : i)
         }));
-        setAlertNotif('Insight ADOPTED into DeepSeek prompt! The AI will now enforce this rule.');
+        setAlertNotif('Insight ADOPTED into AI Reasoning prompt! The AI will now enforce this rule.');
       }
     } catch (e) {}
     setTimeout(() => setAlertNotif(null), 5000);
@@ -926,8 +926,8 @@ export default function App() {
                     <Zap className="w-5 h-5" />
                   </div>
                   <div>
-                    <div className="text-xs text-slate-400">AI Brain Gate</div>
-                    <div className="text-sm font-bold text-white">DeepSeek VETO Protocol</div>
+                    <div className="text-xs text-slate-400">AI Safety Gate</div>
+                    <div className="text-sm font-bold text-white">Autonomous VETO Engine</div>
                   </div>
                 </div>
 
@@ -1126,7 +1126,7 @@ export default function App() {
             <div className="rounded-2xl bg-slate-900/80 border border-slate-800 p-6">
               <div className="flex items-center gap-2 mb-3">
                 <Cpu className="w-4 h-4 text-purple-400" />
-                <span className="text-xs font-bold text-purple-400 uppercase tracking-wider">DeepSeek Analyst Daily Synthesis</span>
+                <span className="text-xs font-bold text-purple-400 uppercase tracking-wider">AI Quantitative Daily Synthesis</span>
               </div>
               <p className="text-slate-200 text-sm leading-relaxed">
                 "Bitcoin is consolidating near $44,000 following a multi-week drawdown. The 200-day moving average sits overhead at $70,658, maintaining a macro bear posture. Funding rates on OKX (+0.0035%) are calm with zero leverage crowding. S3ntinel's advice: <b>Do not rush entries in choppy sideways ranges</b>. Capital remains protected until a high-volume breakout cleanly invalidates resistance."
@@ -1253,12 +1253,12 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* DeepSeek Rationale Box */}
+                {/* AI Rationale Box */}
                 <div className="bg-slate-950/70 border border-slate-800 rounded-2xl p-4">
                   <div className="flex items-center gap-2 mb-1.5">
                     <Cpu className="w-4 h-4 text-purple-400" />
                     <span className="text-xs font-bold text-purple-400 uppercase tracking-wider">
-                      DeepSeek Analyst Verdict: {copilotPendingSignal.deepseekDecision} ({Math.round(copilotPendingSignal.deepseekConfidence * 100)}% Confidence)
+                      AI Reasoning Engine Verdict: {copilotPendingSignal.deepseekDecision} ({Math.round(copilotPendingSignal.deepseekConfidence * 100)}% Confidence)
                     </span>
                   </div>
                   <p className="text-xs text-slate-200 leading-relaxed font-mono">
@@ -1311,7 +1311,7 @@ export default function App() {
                 <CheckCircle2 className="w-10 h-10 text-emerald-400 mx-auto" />
                 <h3 className="text-lg font-bold text-white">Opportunity Queue Clear</h3>
                 <p className="text-xs text-slate-400 max-w-md mx-auto">
-                  S3ntinel is scanning 18 feeds. As soon as a breakout candidate is confirmed by volume and approved by the DeepSeek brain, a 1-tap co-signing card will appear here.
+                  S3ntinel is scanning 18 feeds. As soon as a breakout candidate is confirmed by volume and approved by the AI Reasoning Engine, a 1-tap co-signing card will appear here.
                 </p>
               </div>
             )}
@@ -1735,7 +1735,7 @@ export default function App() {
               </div>
 
               <p className="text-xs text-slate-400 leading-relaxed">
-                When enabled, S3ntinel analyzes closed trades in your journal to identify statistical loss correlations (e.g. low volume spikes or overbought RSI). <b>The AI cannot rewrite code or risk rules</b>. Insights start as <code>PROPOSED</code> and only modify DeepSeek's context after you click <b>Adopt</b>.
+                When enabled, S3ntinel analyzes closed trades in your journal to identify statistical loss correlations (e.g. low volume spikes or overbought RSI). <b>The AI cannot rewrite code or risk rules</b>. Insights start as <code>PROPOSED</code> and only modify the AI Reasoning context after you click <b>Adopt</b>.
               </p>
 
               {/* Insights List */}

@@ -15,14 +15,13 @@ from s3ntinel.brain.analyst import AnalystAgent
 
 
 def verify_deepseek() -> bool:
-    print("\n[1/2] TESTING DEEPSEEK AI BRAIN...")
+    print("\n[1/2] TESTING QUANTITATIVE AI REASONING CORE...")
     print(f"  Provider: {settings.llm_provider}")
-    print(f"  Model:    {settings.llm_model}")
     print(f"  Base URL: {settings.llm_base_url}")
     
     if not settings.llm_api_key or settings.llm_provider == "mock":
         print("  [STATUS] No LLM_API_KEY detected in .env. Running on local MockProvider.")
-        print("  -> To connect real DeepSeek, add this to engine/.env:")
+        print("  -> To connect production LLM, add this to engine/.env:")
         print("     LLM_PROVIDER=deepseek")
         print("     LLM_API_KEY=sk-your-real-key-here")
         return False
@@ -32,7 +31,7 @@ def verify_deepseek() -> bool:
         analyst = AnalystAgent(provider)
         sample_stats = {"close": 45000.0, "rsi": 60.5, "zscore": 1.2, "vol_spike": 1.4}
         
-        print("  Sending live test prompt to DeepSeek...")
+        print("  Sending live validation prompt to AI Reasoning Core...")
         decision = analyst.review(
             strategy="momentum_breakout",
             signal=1,
@@ -40,11 +39,11 @@ def verify_deepseek() -> bool:
             candle_stats=sample_stats,
             contradictions=[]
         )
-        print(f"  ✓ DEEPSEEK CONNECTED! Verdict: {decision.decision} ({decision.confidence*100:.0f}% conf)")
+        print(f"  ✓ AI REASONING CORE CONNECTED! Verdict: {decision.decision} ({decision.confidence*100:.0f}% conf)")
         print(f"  Rationale: \"{decision.rationale}\"")
         return True
     except Exception as e:
-        print(f"  ✗ DeepSeek connection failed: {e}")
+        print(f"  ✗ AI connection failed: {e}")
         return False
 
 
@@ -119,8 +118,8 @@ def main():
 
     print("\n" + "=" * 65)
     print("SUMMARY:")
-    print(f"  DeepSeek AI:   {'[ONLINE]' if ds_ok else '[STANDBY / MOCK]'}")
-    print(f"  Telegram Bot:  {'[ONLINE]' if tg_ok else '[STANDBY / NOT CONFIGURED]'}")
+    print(f"  AI Reasoning Core: {'[ONLINE]' if ds_ok else '[STANDBY / MOCK]'}")
+    print(f"  Telegram Bot:      {'[ONLINE]' if tg_ok else '[STANDBY / NOT CONFIGURED]'}")
     print("=" * 65)
 
 

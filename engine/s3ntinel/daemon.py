@@ -217,7 +217,7 @@ def run_daemon_tick(auto_exec: bool = False) -> None:
                             tg_msg = (
                                 f"🛡️ <b>S3NTINEL COPILOT SIGNAL</b>\n\n"
                                 f"<b>Asset:</b> {target_sym} Breakout ({settings.timeframe})\n"
-                                f"<b>DeepSeek Verdict:</b> {brain_dec.decision}\n"
+                                f"<b>AI Review:</b> {brain_dec.decision}\n"
                                 f"<b>Rationale:</b> \"{brain_dec.rationale}\"\n\n"
                                 f"<b>Planned Size:</b> ${new_signal['size_usd']}\n"
                                 f"<b>Max Downside:</b> -${new_signal['risk_usd']} (1% Law)\n"
