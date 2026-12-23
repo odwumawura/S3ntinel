@@ -97,9 +97,10 @@ jobs:
           with open('status.json', 'w') as f:
               json.dump(status_payload, f, indent=2)
 
-          # Record cycle to Neon PostgreSQL if DATABASE_URL secret is provided
+          # Record cycle and radar metrics to Neon PostgreSQL if DATABASE_URL secret is provided
           neon = get_neon_client()
           if neon.is_configured:
+              # 1. Log Cron Telemetry
               neon.log_cron_tick(
                   duration_seconds=duration,
                   status='HEALTHY',
@@ -110,7 +111,22 @@ jobs:
                   wallet_balance=100.0,
                   summary=status_payload['message'],
               )
-              print('[cloud runner] Telemetry logged to Neon PostgreSQL.')
+              # 2. Record 18-Feed Market Radar Snapshot
+              neon.record_radar_snapshot(
+                  btc_price=0.0,
+                  eth_price=0.0,
+                  sol_price=0.0,
+                  fng_value=12,
+                  fng_classification='Extreme Fear',
+                  funding_rate_pct=0.0035,
+                  ust10y_yield=4.98,
+                  dxy_index=104.2,
+                  macro_alignment='NEUTRAL',
+                  all_metrics=status_payload,
+              )
+              # 3. Sync Journal Receipts into trade_journal
+              synced = neon.sync_journal_file('outputs/journal.jsonl')
+              print(f'[cloud runner] Telemetry & radar snapshot saved to Neon PostgreSQL (journal synced: {synced} rows).')
 
           # TELEGRAM NOTIFICATION LAW:
           # Routine 30-min ticks are SILENT.

@@ -46,11 +46,12 @@ def main():
     print("\n[2/2] Initializing Relational Tables...")
     ok = client.init_schema()
     if ok:
-        print("  ✓ Tables ready:")
-        print("    • cron_telemetry  (Tracks 30-min cloud runs & uptime)")
-        print("    • radar_snapshots (18-feed market radar & indicators)")
-        print("    • trade_journal   (Cryptographic trade audit ledger)")
-        print("    • token_audits    (On-chain anti-rug token history)")
+        counts = client.get_table_counts()
+        print("  ✓ Tables verified & live row counts:")
+        print(f"    • cron_telemetry  : {counts.get('cron_telemetry', 0):>4} rows (30-min cloud runs & uptime)")
+        print(f"    • radar_snapshots : {counts.get('radar_snapshots', 0):>4} rows (18-feed market radar & indicators)")
+        print(f"    • trade_journal   : {counts.get('trade_journal', 0):>4} rows (Trade execution ledger)")
+        print(f"    • token_audits    : {counts.get('token_audits', 0):>4} rows (On-chain anti-rug token history)")
         print("\n[SUCCESS] Neon Database is 100% operational!")
     else:
         print("  ✗ Schema initialization failed.")

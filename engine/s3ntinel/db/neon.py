@@ -195,6 +195,146 @@ class NeonClient:
             print(f"[neon error] Could not save radar snapshot: {e}")
             return False
 
+    def record_token_audit(
+        self,
+        address: str,
+        symbol: str,
+        name: str,
+        chain: str,
+        dex_id: str,
+        price_usd: float,
+        liquidity_usd: float,
+        volume_24h_usd: float,
+        risk_score: int,
+        risk_level: str,
+        is_honeypot: bool,
+        audit_details: dict[str, Any],
+    ) -> bool:
+        """Stores an on-chain token audit record in Neon."""
+        if not self.is_configured:
+            return False
+        try:
+            if not self._schema_initialized:
+                self.init_schema()
+
+            query = """
+            INSERT INTO token_audits (
+                timestamp_utc, address, symbol, name, chain, dex_id,
+                price_usd, liquidity_usd, volume_24h_usd, risk_score,
+                risk_level, is_honeypot, audit_json
+            ) VALUES (NOW(), %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
+            """
+            with self.get_connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        query,
+                        (
+                            address, symbol, name, chain, dex_id,
+                            price_usd, liquidity_usd, volume_24h_usd,
+                            risk_score, risk_level, is_honeypot,
+                            json.dumps(audit_details)
+                        )
+                    )
+                conn.commit()
+            return True
+        except Exception as e:
+            print(f"[neon error] Could not save token audit: {e}")
+            return False
+
+    def record_journal_entry(
+        self,
+        event_type: str,
+        symbol: str | None = None,
+        size_usd: float | None = None,
+        entry_price: float | None = None,
+        exit_price: float | None = None,
+        pnl_usd: float | None = None,
+        r_multiple: float | None = None,
+        details: dict[str, Any] | None = None,
+    ) -> bool:
+        """Stores an immutable trade execution receipt in Neon."""
+        if not self.is_configured:
+            return False
+        try:
+            if not self._schema_initialized:
+                self.init_schema()
+
+            query = """
+            INSERT INTO trade_journal (
+                timestamp_utc, event_type, symbol, size_usd,
+                entry_price, exit_price, pnl_usd, r_multiple, details
+            ) VALUES (NOW(), %s, %s, %s, %s, %s, %s, %s, %s);
+            """
+            with self.get_connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        query,
+                        (event_type, symbol, size_usd, entry_price, exit_price, pnl_usd, r_multiple, json.dumps(details or {}))
+                    )
+                conn.commit()
+            return True
+        except Exception as e:
+            print(f"[neon error] Could not record journal entry: {e}")
+            return False
+
+    def sync_journal_file(self, journal_path: str) -> int:
+        """Syncs local outputs/journal.jsonl entries into Neon PostgreSQL."""
+        if not self.is_configured or not os.path.exists(journal_path):
+            return 0
+        try:
+            if not self._schema_initialized:
+                self.init_schema()
+
+            with open(journal_path, "r", encoding="utf-8") as f:
+                lines = [json.loads(l) for l in f if l.strip()]
+
+            if not lines:
+                return 0
+
+            with self.get_connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT COUNT(*) FROM trade_journal;")
+                    existing_count = cur.fetchone()[0]
+
+                    if existing_count >= len(lines):
+                        return 0
+
+                    new_items = lines[existing_count:]
+                    query = """
+                    INSERT INTO trade_journal (timestamp_utc, event_type, symbol, details)
+                    VALUES (NOW(), %s, %s, %s);
+                    """
+                    for item in new_items:
+                        ev = item.get("event", "UNKNOWN")
+                        data = item.get("data", {})
+                        sym = data.get("symbol") or data.get("token") or "BTCUSDT"
+                        cur.execute(query, (ev, sym, json.dumps(data)))
+                conn.commit()
+            return len(new_items)
+        except Exception as e:
+            print(f"[neon error] Could not sync journal file: {e}")
+            return 0
+
+    def get_table_counts(self) -> dict[str, int]:
+        """Returns the row counts for all S3ntinel tables in Neon."""
+        if not self.is_configured:
+            return {"cron_telemetry": 0, "radar_snapshots": 0, "trade_journal": 0, "token_audits": 0}
+        try:
+            counts = {}
+            tables = ["cron_telemetry", "radar_snapshots", "trade_journal", "token_audits"]
+            with self.get_connection() as conn:
+                with conn.cursor() as cur:
+                    for t in tables:
+                        try:
+                            cur.execute(f"SELECT COUNT(*) FROM {t};")
+                            counts[t] = cur.fetchone()[0]
+                        except Exception:
+                            counts[t] = 0
+            return counts
+        except Exception as e:
+            print(f"[neon error] Could not get table counts: {e}")
+            return {"cron_telemetry": 0, "radar_snapshots": 0, "trade_journal": 0, "token_audits": 0}
+
     def get_recent_ticks(self, limit: int = 10) -> list[dict[str, Any]]:
         """Retrieves recent cron runs for the web dashboard."""
         if not self.is_configured:
