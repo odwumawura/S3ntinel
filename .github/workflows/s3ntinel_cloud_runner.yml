@@ -8,7 +8,7 @@ on:
     inputs:
       mode:
         description: 'Engine Mode Filter'
-        required: true
+        required: false
         default: 'all'
         type: choice
         options:
@@ -19,7 +19,7 @@ on:
           - 'sniper'
       send_telegram_heartbeat:
         description: 'Send Telegram Heartbeat Alert'
-        required: true
+        required: false
         default: true
         type: boolean
 
