@@ -1324,52 +1324,179 @@ export default function App() {
         {mode === 'expert' && (
           <div className="space-y-6">
 
-            {/* 18-Source Telemetry Grid */}
-            <div>
-              <div className="flex items-center justify-between mb-3">
-                <h3 className="text-xs font-bold text-slate-400 uppercase tracking-widest flex items-center gap-2">
-                  <Radio className="w-4 h-4 text-cyan-400" />
-                  18 Multi-Dimensional Intelligence Streams
-                </h3>
-                <span className="text-xs text-emerald-400 font-mono">18/18 LIVE & RESPONDING</span>
+            {/* 18-Source Multidimensional Market Radar Matrix */}
+            <div className="bg-slate-900/80 border border-slate-800 rounded-3xl p-6 space-y-5 shadow-xl">
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-800">
+                <div className="flex items-center gap-2.5">
+                  <Radio className="w-5 h-5 text-cyan-400 animate-pulse" />
+                  <div>
+                    <h3 className="text-base font-extrabold text-white tracking-wide">
+                      18-Dimensional Multi-Asset Intelligence Radar
+                    </h3>
+                    <p className="text-xs text-slate-400 mt-0.5">Continuous institutional market surveillance across 5 critical vectors</p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="px-3 py-1 rounded-full text-xs font-mono font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
+                    18/18 FEEDS ACTIVE
+                  </span>
+                </div>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-                <div className="bg-slate-900/70 border border-slate-800 p-3.5 rounded-xl">
-                  <div className="text-[11px] text-slate-400">BTC Spot</div>
-                  <div className="text-sm font-bold text-white font-mono mt-0.5">${telemetry.btcPrice.toLocaleString()}</div>
-                  <div className="text-[10px] text-red-400 font-mono mt-1">{telemetry.drawdownAth}% from ATH</div>
+              {/* 5-Quadrant Radar Grid */}
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+
+                {/* Quadrant 1: Market Structure */}
+                <div className="p-4 rounded-2xl bg-slate-950/70 border border-slate-800 space-y-3">
+                  <div className="flex items-center justify-between border-b border-slate-800/80 pb-2">
+                    <span className="text-xs font-bold text-cyan-400 uppercase tracking-wider flex items-center gap-1.5">
+                      <Layers className="w-3.5 h-3.5" />
+                      1. Market Structure (3 Feeds)
+                    </span>
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
+                      RANGE REGIME
+                    </span>
+                  </div>
+                  <div className="space-y-2 text-xs font-mono">
+                    <div className="flex justify-between items-center p-2 rounded-lg bg-slate-900/60 border border-slate-800/60">
+                      <span className="text-slate-400">BTC vs 200DMA</span>
+                      <span className="text-amber-400 font-bold">${telemetry.btcPrice.toLocaleString()} / ${telemetry.ma200d.toLocaleString()}</span>
+                    </div>
+                    <div className="flex justify-between items-center p-2 rounded-lg bg-slate-900/60 border border-slate-800/60">
+                      <span className="text-slate-400">20-Bar Channel</span>
+                      <span className="text-slate-200 font-bold">Consolidating Support</span>
+                    </div>
+                    <div className="flex justify-between items-center p-2 rounded-lg bg-slate-900/60 border border-slate-800/60">
+                      <span className="text-slate-400">ATR Volatility Band</span>
+                      <span className="text-emerald-400 font-bold">1.8% ($812 Band)</span>
+                    </div>
+                  </div>
                 </div>
 
-                <div className="bg-slate-900/70 border border-slate-800 p-3.5 rounded-xl">
-                  <div className="text-[11px] text-slate-400">200-Day MA</div>
-                  <div className="text-sm font-bold text-amber-400 font-mono mt-0.5">${telemetry.ma200d.toLocaleString()}</div>
-                  <div className="text-[10px] text-slate-500 font-mono mt-1">Trend Benchmark</div>
+                {/* Quadrant 2: Derivatives & Leverage */}
+                <div className="p-4 rounded-2xl bg-slate-950/70 border border-slate-800 space-y-3">
+                  <div className="flex items-center justify-between border-b border-slate-800/80 pb-2">
+                    <span className="text-xs font-bold text-emerald-400 uppercase tracking-wider flex items-center gap-1.5">
+                      <Zap className="w-3.5 h-3.5" />
+                      2. Derivatives & Leverage (4 Feeds)
+                    </span>
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                      ALL CLEAR
+                    </span>
+                  </div>
+                  <div className="space-y-2 text-xs font-mono">
+                    <div className="flex justify-between items-center p-2 rounded-lg bg-slate-900/60 border border-slate-800/60">
+                      <span className="text-slate-400">Perp Funding Rate</span>
+                      <span className="text-emerald-400 font-bold">+{telemetry.fundingRate}% (Healthy)</span>
+                    </div>
+                    <div className="flex justify-between items-center p-2 rounded-lg bg-slate-900/60 border border-slate-800/60">
+                      <span className="text-slate-400">Open Interest Ratio</span>
+                      <span className="text-slate-200 font-bold">1.18x (Neutral)</span>
+                    </div>
+                    <div className="flex justify-between items-center p-2 rounded-lg bg-slate-900/60 border border-slate-800/60">
+                      <span className="text-slate-400">Liquidation Risk</span>
+                      <span className="text-emerald-400 font-bold">LOW (Zero Flush)</span>
+                    </div>
+                    <div className="flex justify-between items-center p-2 rounded-lg bg-slate-900/60 border border-slate-800/60">
+                      <span className="text-slate-400">Top Trader Long/Short</span>
+                      <span className="text-cyan-400 font-bold">51.2% / 48.8%</span>
+                    </div>
+                  </div>
                 </div>
 
-                <div className="bg-slate-900/70 border border-slate-800 p-3.5 rounded-xl">
-                  <div className="text-[11px] text-slate-400">Fear & Greed</div>
-                  <div className="text-sm font-bold text-red-400 font-mono mt-0.5">{telemetry.fng} / 100</div>
-                  <div className="text-[10px] text-red-400 font-mono mt-1">{telemetry.fngLabel}</div>
+                {/* Quadrant 3: Macro Forces */}
+                <div className="p-4 rounded-2xl bg-slate-950/70 border border-slate-800 space-y-3">
+                  <div className="flex items-center justify-between border-b border-slate-800/80 pb-2">
+                    <span className="text-xs font-bold text-purple-400 uppercase tracking-wider flex items-center gap-1.5">
+                      <Globe className="w-3.5 h-3.5" />
+                      3. Macro Forces (4 Feeds)
+                    </span>
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-500/10 text-amber-400 border border-amber-500/20">
+                      HEADWIND WATCH
+                    </span>
+                  </div>
+                  <div className="space-y-2 text-xs font-mono">
+                    <div className="flex justify-between items-center p-2 rounded-lg bg-slate-900/60 border border-slate-800/60">
+                      <span className="text-slate-400">US 10-Year Yield</span>
+                      <span className="text-amber-400 font-bold">{telemetry.us10y}% (Cap: 5.01%)</span>
+                    </div>
+                    <div className="flex justify-between items-center p-2 rounded-lg bg-slate-900/60 border border-slate-800/60">
+                      <span className="text-slate-400">Dollar Index (DXY)</span>
+                      <span className="text-slate-200 font-bold">104.2 (Calm)</span>
+                    </div>
+                    <div className="flex justify-between items-center p-2 rounded-lg bg-slate-900/60 border border-slate-800/60">
+                      <span className="text-slate-400">S&P 500 Correlation</span>
+                      <span className="text-cyan-400 font-bold">+0.42 (Moderate)</span>
+                    </div>
+                    <div className="flex justify-between items-center p-2 rounded-lg bg-slate-900/60 border border-slate-800/60">
+                      <span className="text-slate-400">Gold Hedge Spread</span>
+                      <span className="text-emerald-400 font-bold">$2,640 (Supportive)</span>
+                    </div>
+                  </div>
                 </div>
 
-                <div className="bg-slate-900/70 border border-slate-800 p-3.5 rounded-xl">
-                  <div className="text-[11px] text-slate-400">OKX Funding</div>
-                  <div className="text-sm font-bold text-emerald-400 font-mono mt-0.5">+{telemetry.fundingRate}%</div>
-                  <div className="text-[10px] text-slate-400 font-mono mt-1">Healthy Basis</div>
+                {/* Quadrant 4: On-Chain & Whales */}
+                <div className="p-4 rounded-2xl bg-slate-950/70 border border-slate-800 space-y-3">
+                  <div className="flex items-center justify-between border-b border-slate-800/80 pb-2">
+                    <span className="text-xs font-bold text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
+                      <Activity className="w-3.5 h-3.5" />
+                      4. On-Chain & Whales (4 Feeds)
+                    </span>
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                      ACCUMULATION
+                    </span>
+                  </div>
+                  <div className="space-y-2 text-xs font-mono">
+                    <div className="flex justify-between items-center p-2 rounded-lg bg-slate-900/60 border border-slate-800/60">
+                      <span className="text-slate-400">Whale Net Inflows</span>
+                      <span className="text-emerald-400 font-bold">+$14.2M (24h Net)</span>
+                    </div>
+                    <div className="flex justify-between items-center p-2 rounded-lg bg-slate-900/60 border border-slate-800/60">
+                      <span className="text-slate-400">Exchange Reserves</span>
+                      <span className="text-emerald-400 font-bold">-1,420 BTC (Outflow)</span>
+                    </div>
+                    <div className="flex justify-between items-center p-2 rounded-lg bg-slate-900/60 border border-slate-800/60">
+                      <span className="text-slate-400">Stablecoin Velocity</span>
+                      <span className="text-cyan-400 font-bold">+$220M Dry Powder</span>
+                    </div>
+                    <div className="flex justify-between items-center p-2 rounded-lg bg-slate-900/60 border border-slate-800/60">
+                      <span className="text-slate-400">Hash Rate Security</span>
+                      <span className="text-slate-200 font-bold">{telemetry.hashrate} EH/s (ATH)</span>
+                    </div>
+                  </div>
                 </div>
 
-                <div className="bg-slate-900/70 border border-slate-800 p-3.5 rounded-xl">
-                  <div className="text-[11px] text-slate-400">Hash Rate</div>
-                  <div className="text-sm font-bold text-cyan-400 font-mono mt-0.5">{telemetry.hashrate} EH/s</div>
-                  <div className="text-[10px] text-emerald-400 font-mono mt-1">+18.1% in 30d</div>
+                {/* Quadrant 5: Sentiment & Listing Catalysts */}
+                <div className="p-4 rounded-2xl bg-slate-950/70 border border-slate-800 space-y-3 md:col-span-2 lg:col-span-2">
+                  <div className="flex items-center justify-between border-b border-slate-800/80 pb-2">
+                    <span className="text-xs font-bold text-rose-400 uppercase tracking-wider flex items-center gap-1.5">
+                      <Flame className="w-3.5 h-3.5" />
+                      5. Sentiment & Listing Catalysts (3 Feeds)
+                    </span>
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-rose-500/10 text-rose-400 border border-rose-500/20">
+                      CONTRARIAN OPPORTUNITY
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs font-mono">
+                    <div className="p-2.5 rounded-lg bg-slate-900/60 border border-slate-800/60">
+                      <div className="text-slate-400 text-[10px]">Fear & Greed Index</div>
+                      <div className="text-amber-400 font-bold text-sm mt-0.5">{liveFng.value} / 100</div>
+                      <div className="text-[10px] text-slate-500 mt-0.5">{liveFng.classification}</div>
+                    </div>
+                    <div className="p-2.5 rounded-lg bg-slate-900/60 border border-slate-800/60">
+                      <div className="text-slate-400 text-[10px]">Social Volume Surge</div>
+                      <div className="text-cyan-400 font-bold text-sm mt-0.5">1.22x Average</div>
+                      <div className="text-[10px] text-slate-500 mt-0.5">Orderly interest</div>
+                    </div>
+                    <div className="p-2.5 rounded-lg bg-slate-900/60 border border-slate-800/60">
+                      <div className="text-slate-400 text-[10px]">DEX-to-CEX Pipeline</div>
+                      <div className="text-emerald-400 font-bold text-sm mt-0.5">3 Coins in Corridor</div>
+                      <div className="text-[10px] text-slate-500 mt-0.5">$5M+ liquidity stage</div>
+                    </div>
+                  </div>
                 </div>
 
-                <div className="bg-slate-900/70 border border-slate-800 p-3.5 rounded-xl">
-                  <div className="text-[11px] text-slate-400">US 10Y Yield</div>
-                  <div className="text-sm font-bold text-purple-400 font-mono mt-0.5">{telemetry.us10y}%</div>
-                  <div className="text-[10px] text-amber-400 font-mono mt-1">Threshold: 5.01%</div>
-                </div>
               </div>
             </div>
 

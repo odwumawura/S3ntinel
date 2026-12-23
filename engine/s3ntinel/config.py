@@ -55,6 +55,10 @@ class Settings:
     telegram_bot_token: str = os.getenv("TELEGRAM_BOT_TOKEN", "")
     telegram_chat_id: str = os.getenv("TELEGRAM_CHAT_ID", "")
     min_alert_severity: str = os.getenv("MIN_ALERT_SEVERITY", "info")  # act | watch | info
+    telegram_heartbeat_interval_hours: int = int(os.getenv("TELEGRAM_HEARTBEAT_INTERVAL_HOURS", "24"))
+
+    # Database (Neon Serverless PostgreSQL)
+    database_url: str = os.getenv("DATABASE_URL", os.getenv("NEON_DATABASE_URL", ""))
 
     def get_risk_profile(self) -> dict:
         profile_file = self.state_dir / "risk_profile.json"
