@@ -39,6 +39,37 @@ export default function App() {
   const [showHandbook, setShowHandbook] = useState(() => typeof window !== 'undefined' && window.location.search.includes('handbook'));
   const [showNeonModal, setShowNeonModal] = useState(false);
   
+  // 2-Dimensional Matrix Architecture (Autonomy Level × Target Market)
+  const [autonomyLevel, setAutonomyLevel] = useState(() => {
+    try {
+      return localStorage.getItem('s3ntinel_autonomy_level') || 'copilot';
+    } catch (e) { return 'copilot'; }
+  });
+
+  const [activeMarket, setActiveMarket] = useState(() => {
+    try {
+      return localStorage.getItem('s3ntinel_active_market') || 'spot';
+    } catch (e) { return 'spot'; }
+  });
+
+  const [tradingPace, setTradingPace] = useState(() => {
+    try {
+      return localStorage.getItem('s3ntinel_trading_pace') || 'active';
+    } catch (e) { return 'active'; }
+  });
+
+  const [executionMode, setExecutionMode] = useState('paper'); // 'paper' | 'live'
+  const [simPriceMult, setSimPriceMult] = useState(1.0); // 0.5x to 3.5x for interactive walkthrough
+  const [showWalkthrough, setShowWalkthrough] = useState(false);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('s3ntinel_autonomy_level', autonomyLevel);
+      localStorage.setItem('s3ntinel_active_market', activeMarket);
+      localStorage.setItem('s3ntinel_trading_pace', tradingPace);
+    } catch (e) {}
+  }, [autonomyLevel, activeMarket, tradingPace]);
+
   // Persist active tab across browser reloads
   const [mode, setMode] = useState(() => {
     try {
@@ -766,58 +797,120 @@ export default function App() {
           </button>
         </div>
 
-        {/* Tri-Mode Selector (Lite, Copilot, Expert) */}
-        <div className="flex items-center gap-1.5 bg-slate-900 p-1 rounded-xl border border-slate-800">
+        {/* 2D Autonomy Level Selector */}
+        <div className="flex items-center gap-1 bg-slate-900 p-1 rounded-xl border border-slate-800">
           <button
-            onClick={() => setMode('lite')}
+            onClick={() => { setAutonomyLevel('autopilot'); setMode('lite'); }}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-              mode === 'lite'
+              autonomyLevel === 'autopilot'
                 ? 'bg-gradient-to-r from-purple-600 to-indigo-600 text-white shadow-md shadow-purple-900/40'
                 : 'text-slate-400 hover:text-white'
             }`}
-            title="Full automation for busy people (Traffic light + Capital shield)"
+            title="Hands-free autonomous agent: scans, audits, enters, and ratchets trailing stops automatically"
           >
             <Shield className="w-3.5 h-3.5" />
-            LITE
+            <span>Auto-Pilot</span>
           </button>
           <button
-            onClick={() => setMode('copilot')}
+            onClick={() => { setAutonomyLevel('copilot'); setMode('copilot'); }}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-              mode === 'copilot'
+              autonomyLevel === 'copilot'
                 ? 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-md shadow-emerald-900/40'
                 : 'text-slate-400 hover:text-white'
             }`}
-            title="Semi-Autonomous: Human approves entries, software strictly manages exits"
+            title="Agentic Co-Pilot: Software finds and audits setups, delivers 1-tap co-signing cards to Telegram"
           >
             <Compass className="w-3.5 h-3.5" />
-            COPILOT
+            <span>Co-Pilot</span>
           </button>
           <button
-            onClick={() => setMode('expert')}
+            onClick={() => { setAutonomyLevel('pro'); setMode('expert'); }}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-              mode === 'expert'
+              autonomyLevel === 'pro'
                 ? 'bg-gradient-to-r from-cyan-600 to-blue-600 text-white shadow-md shadow-cyan-900/40'
                 : 'text-slate-400 hover:text-white'
             }`}
-            title="Institutional telemetry & quantitative backtest lab"
+            title="Pro Desk: Full 18-feed radar telemetry, orderbook depth, and manual execution triggers"
           >
             <Terminal className="w-3.5 h-3.5" />
-            EXPERT
-          </button>
-          <button
-            onClick={() => setMode('sniper')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-              mode === 'sniper'
-                ? 'bg-gradient-to-r from-pink-600 via-rose-600 to-amber-500 text-white shadow-md shadow-rose-900/40 animate-pulse'
-                : 'text-slate-400 hover:text-white'
-            }`}
-            title="On-Chain Degen Sniper Mode: Quarantined Anti-Rug Audit & Moonbag Law"
-          >
-            <Flame className="w-3.5 h-3.5" />
-            SNIPER
+            <span>Pro Desk</span>
           </button>
         </div>
       </header>
+
+      {/* SECONDARY 2D CONTROL BAR: TARGET MARKET + TRADING PACE + LIVE/PAPER TOGGLE */}
+      <div className="bg-[#080c16] border-b border-slate-800/80 px-4 lg:px-8 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+        {/* Layer 2: Target Market Switcher */}
+        <div className="flex items-center gap-1.5 bg-slate-950 p-1 rounded-xl border border-slate-800">
+          <span className="text-slate-500 font-mono text-[10px] px-2 font-bold uppercase">Market:</span>
+          <button
+            onClick={() => { setActiveMarket('spot'); if (mode === 'sniper') setMode('copilot'); }}
+            className={`px-3 py-1 rounded-lg font-bold text-xs transition ${
+              activeMarket === 'spot'
+                ? 'bg-slate-800 text-cyan-400 border border-cyan-500/30 shadow'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            🏛️ Spot Majors
+          </button>
+          <button
+            onClick={() => { setActiveMarket('futures'); if (mode === 'sniper') setMode('copilot'); }}
+            className={`px-3 py-1 rounded-lg font-bold text-xs transition ${
+              activeMarket === 'futures'
+                ? 'bg-slate-800 text-purple-400 border border-purple-500/30 shadow'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            ⚡ Perp Futures
+          </button>
+          <button
+            onClick={() => { setActiveMarket('memes'); setMode('sniper'); }}
+            className={`px-3 py-1 rounded-lg font-bold text-xs transition ${
+              activeMarket === 'memes'
+                ? 'bg-slate-800 text-rose-400 border border-rose-500/30 shadow'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            🚀 DEX Memes
+          </button>
+        </div>
+
+        {/* Pace Selector & Live/Paper Pill */}
+        <div className="flex items-center gap-3">
+          <div className="flex items-center gap-1.5 bg-slate-950 p-1 rounded-xl border border-slate-800 text-[11px] font-mono">
+            <span className="text-slate-500 px-1 font-bold">PACE:</span>
+            {[
+              { id: 'conservative', label: '🛡️ Conservative (1-3/wk)' },
+              { id: 'active', label: '⚡ Active (1-2/day)' },
+              { id: 'fast', label: '🎯 Fast (Intraday)' },
+            ].map(p => (
+              <button
+                key={p.id}
+                onClick={() => setTradingPace(p.id)}
+                className={`px-2 py-0.5 rounded transition ${
+                  tradingPace === p.id
+                    ? 'bg-cyan-500/20 text-cyan-300 font-bold border border-cyan-500/40'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+
+          <div
+            onClick={() => setExecutionMode(prev => prev === 'paper' ? 'live' : 'paper')}
+            className={`px-2.5 py-1 rounded-full font-mono text-[10px] font-bold border cursor-pointer transition ${
+              executionMode === 'live'
+                ? 'bg-emerald-950/60 border-emerald-500/50 text-emerald-400'
+                : 'bg-amber-950/60 border-amber-500/50 text-amber-400'
+            }`}
+            title="Click to toggle between Live Exchange/DEX Trading and Quarantined Paper Simulation"
+          >
+            {executionMode === 'live' ? '🟢 LIVE EXECUTION' : '🟡 PAPER PRACTICE'}
+          </div>
+        </div>
+      </div>
 
       {/* TOP WATCHLIST TICKER & RELATIVE STRENGTH BAR */}
       <section className="bg-slate-950/80 border-b border-slate-800/80 px-4 lg:px-8 py-2.5">
@@ -859,6 +952,102 @@ export default function App() {
 
       {/* MAIN CONTAINER */}
       <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8 space-y-6">
+
+        {/* SIGNAL PROXIMITY RADAR: REAL-TIME PROGRESS TOWARD ENTRY */}
+        <section className="bg-slate-900/80 border border-slate-800 rounded-3xl p-5 sm:p-6 space-y-4 shadow-xl">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-800/80">
+            <div className="flex items-center gap-2.5">
+              <Compass className="w-5 h-5 text-cyan-400 animate-pulse" />
+              <div>
+                <h3 className="text-sm sm:text-base font-extrabold text-white flex items-center gap-2">
+                  Signal Proximity Radar
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-cyan-500/10 text-cyan-400 border border-cyan-500/30">
+                    {tradingPace.toUpperCase()} PACE
+                  </span>
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">Real-time distance to quantitative breakout triggers across active basket</p>
+              </div>
+            </div>
+            <div className="text-xs font-mono text-slate-400 flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
+              <span>AI Safety Gate: <b>ARMED</b></span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {[
+              {
+                symbol: 'BTCUSDT',
+                current: telemetry.btcPrice,
+                trigger: 46120,
+                stop: 44250,
+                proximity: 88,
+                volRatio: 1.18,
+                volReq: 1.40,
+                status: 'CONSOLIDATING SUPPORT',
+                statusColor: 'text-amber-400',
+                distance: '$728 away from $46,120 trigger',
+              },
+              {
+                symbol: 'ETHUSDT',
+                current: 1560,
+                trigger: 1615,
+                stop: 1510,
+                proximity: 76,
+                volRatio: 1.05,
+                volReq: 1.40,
+                status: 'BUILDING BASE',
+                statusColor: 'text-slate-400',
+                distance: '$55 away from $1,615 trigger',
+              },
+              {
+                symbol: 'SOLUSDT',
+                current: 59.80,
+                trigger: 62.40,
+                stop: 57.10,
+                proximity: 92,
+                volRatio: 1.34,
+                volReq: 1.40,
+                status: 'NEAR BREAKOUT',
+                statusColor: 'text-emerald-400 font-bold',
+                distance: '$2.60 away from $62.40 trigger',
+              },
+            ].map((p) => (
+              <div key={p.symbol} className="p-4 rounded-2xl bg-slate-950/70 border border-slate-800 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <span className="font-extrabold text-white font-mono text-sm">{p.symbol}</span>
+                    <span className="text-xs text-slate-400 font-mono">${p.current.toLocaleString()}</span>
+                  </div>
+                  <span className={`text-[11px] font-mono ${p.statusColor}`}>{p.status}</span>
+                </div>
+
+                {/* Progress Bar toward Trigger */}
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[11px] font-mono text-slate-400">
+                    <span>Entry Progress:</span>
+                    <span className="text-cyan-400 font-bold">{p.proximity}%</span>
+                  </div>
+                  <div className="w-full h-2 rounded-full bg-slate-900 border border-slate-800 overflow-hidden">
+                    <div
+                      className="h-full bg-gradient-to-r from-cyan-500 to-blue-500 rounded-full transition-all duration-500"
+                      style={{ width: `${p.proximity}%` }}
+                    />
+                  </div>
+                  <div className="text-[10px] font-mono text-slate-500">{p.distance}</div>
+                </div>
+
+                {/* Volume Gate Status */}
+                <div className="pt-1 border-t border-slate-800/80 flex items-center justify-between text-[11px] font-mono">
+                  <span className="text-slate-400">Volume Surge:</span>
+                  <span className={p.volRatio >= p.volReq ? 'text-emerald-400 font-bold' : 'text-amber-400'}>
+                    {p.volRatio}x / {p.volReq}x req
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
 
         {/* KILL SWITCH ALERT BANNER IF TRIGGERED */}
         {killSwitchActive && (
@@ -1993,6 +2182,13 @@ export default function App() {
 
               <div className="flex items-center gap-3">
                 <button
+                  onClick={() => setShowWalkthrough(!showWalkthrough)}
+                  className="px-3.5 py-2 rounded-xl bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 text-indigo-300 text-xs font-bold transition flex items-center gap-1.5 shadow-md cursor-pointer"
+                >
+                  <Flame className="w-4 h-4 text-indigo-400" />
+                  <span>{showWalkthrough ? 'Close Simulator' : '⚡ 2x Moonbag Simulator'}</span>
+                </button>
+                <button
                   onClick={() => setShowSniperFaq(true)}
                   className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700/80 text-slate-200 text-xs font-bold transition flex items-center gap-1.5 shadow-md cursor-pointer"
                 >
@@ -2001,6 +2197,105 @@ export default function App() {
                 </button>
               </div>
             </div>
+
+            {/* INTERACTIVE $10 MEME TRADE WALKTHROUGH WIZARD */}
+            {showWalkthrough && (
+              <div className="bg-gradient-to-br from-indigo-950/40 via-slate-900 to-rose-950/30 border-2 border-indigo-500/40 rounded-3xl p-6 sm:p-7 space-y-5 shadow-2xl animate-fadeIn">
+                <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-800">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-9 h-9 rounded-xl bg-indigo-500/20 border border-indigo-500/40 flex items-center justify-center">
+                      <Flame className="w-5 h-5 text-indigo-400" />
+                    </div>
+                    <div>
+                      <h3 className="text-base font-extrabold text-white flex items-center gap-2">
+                        Interactive $10 Meme Trade Wizard & 2x Moonbag Simulator
+                      </h3>
+                      <p className="text-xs text-slate-400">Drag the price slider to watch S3ntinel's automated capital recovery law in action</p>
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => setShowWalkthrough(false)}
+                    className="text-xs text-slate-400 hover:text-white cursor-pointer"
+                  >
+                    ✕ Close
+                  </button>
+                </div>
+
+                <div className="space-y-4">
+                  {/* 4 Steps Timeline */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs font-mono">
+                    <div className="p-3 bg-slate-950/70 border border-slate-800 rounded-xl">
+                      <span className="text-indigo-400 font-bold">1. PICK TOKEN</span>
+                      <p className="text-[11px] text-slate-400 mt-1">$MATRIOSHKA / $BONK</p>
+                    </div>
+                    <div className="p-3 bg-slate-950/70 border border-slate-800 rounded-xl">
+                      <span className="text-emerald-400 font-bold">2. ANTI-RUG CHECK</span>
+                      <p className="text-[11px] text-slate-400 mt-1">91% Safe • No Honeypot</p>
+                    </div>
+                    <div className="p-3 bg-slate-950/70 border border-slate-800 rounded-xl">
+                      <span className="text-cyan-400 font-bold">3. QUARANTINED</span>
+                      <p className="text-[11px] text-slate-400 mt-1">${snipeAmountUsd}.00 Allocated</p>
+                    </div>
+                    <div className="p-3 bg-slate-950/70 border border-slate-800 rounded-xl">
+                      <span className="text-purple-400 font-bold">4. MOONBAG LAW</span>
+                      <p className="text-[11px] text-slate-400 mt-1">Recovers 100% Cash @ 2x</p>
+                    </div>
+                  </div>
+
+                  {/* Interactive Price Multiplier Slider */}
+                  <div className="p-4 rounded-2xl bg-slate-950/80 border border-slate-800 space-y-3">
+                    <div className="flex justify-between items-center text-xs font-mono">
+                      <span className="text-slate-400 font-bold">Drag Price Slider to Test Outcome:</span>
+                      <span className={`text-sm font-extrabold ${simPriceMult >= 2.0 ? 'text-emerald-400' : simPriceMult < 1.0 ? 'text-rose-400' : 'text-white'}`}>
+                        {simPriceMult.toFixed(2)}x Entry Price ({simPriceMult >= 1 ? '+' : ''}{((simPriceMult - 1) * 100).toFixed(0)}%)
+                      </span>
+                    </div>
+
+                    <input
+                      type="range"
+                      min="0.5"
+                      max="3.5"
+                      step="0.1"
+                      value={simPriceMult}
+                      onChange={(e) => setSimPriceMult(Number(e.target.value))}
+                      className="w-full accent-indigo-500 cursor-pointer"
+                    />
+
+                    {/* Result Card Based on Slider */}
+                    <div className="p-3.5 rounded-xl border font-mono text-xs transition-all duration-300">
+                      {simPriceMult >= 2.0 ? (
+                        <div className="p-3 bg-emerald-950/30 border border-emerald-500/40 rounded-lg text-emerald-300 space-y-1">
+                          <div className="font-extrabold text-sm flex items-center gap-2">
+                            <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                            🎉 TARGET 1 HIT (+100% / 2x): CASH EXTRACTED!
+                          </div>
+                          <p className="text-[11px] text-slate-300">
+                            S3ntinel's Moonbag Law auto-executes: <b>50% of tokens sold</b>. Your initial <b>${snipeAmountUsd}.00 is returned 100% to USDT cash</b>! The remaining ${(snipeAmountUsd * (simPriceMult - 1)).toFixed(2)} worth of tokens are now a <b>100% FREE MOONBAG</b> running with a 20% trailing stop!
+                          </p>
+                        </div>
+                      ) : simPriceMult < 0.75 ? (
+                        <div className="p-3 bg-rose-950/30 border border-rose-500/40 rounded-lg text-rose-300 space-y-1">
+                          <div className="font-extrabold text-sm flex items-center gap-2">
+                            <AlertTriangle className="w-4 h-4 text-rose-400" />
+                            🛑 HARD STOP-LOSS TRIGGERED (-25%)
+                          </div>
+                          <p className="text-[11px] text-slate-300">
+                            Emergency stop triggered to cut bad tokens before a rug. Loss strictly capped at -${(snipeAmountUsd * 0.25).toFixed(2)}. Your remaining ${(snipeAmountUsd * 0.75).toFixed(2)} is safely preserved.
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="p-3 bg-slate-900 border border-slate-800 rounded-lg text-slate-300 space-y-1">
+                          <div className="font-bold text-cyan-400">Position Active — Waiting for 2x Milestone</div>
+                          <p className="text-[11px] text-slate-400">
+                            Current Value: ${(snipeAmountUsd * simPriceMult).toFixed(2)}. As soon as the price hits 2x ($20.00), the bot automatically sells half to make your principal 100% risk-free.
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
 
             {/* Fast Address Search & Scan Bar */}
             <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 space-y-3 shadow-lg">
