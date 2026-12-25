@@ -2,5 +2,8 @@
   "name": "s3ntinel-api",
   "version": "1.0.0",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "scripts": {
+    "start": "node hunt.js"
+  }
 }

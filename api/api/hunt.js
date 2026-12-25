@@ -83,29 +83,27 @@ async function huntTokens() {
   }
 }
 
-// 1. Standalone Vercel Service HTTP Server Mode (Binds to process.env.PORT)
-if (process.env.PORT) {
-  const server = http.createServer(async (req, res) => {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-    res.setHeader('Content-Type', 'application/json');
+// 1. Standalone Vercel Service HTTP Server Mode
+const port = parseInt(process.env.PORT || '3000', 10);
+const server = http.createServer(async (req, res) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Content-Type', 'application/json');
 
-    if (req.method === 'OPTIONS') {
-      res.writeHead(200);
-      res.end();
-      return;
-    }
-
-    const data = await huntTokens();
+  if (req.method === 'OPTIONS') {
     res.writeHead(200);
-    res.end(JSON.stringify(data));
-  });
+    res.end();
+    return;
+  }
 
-  const port = parseInt(process.env.PORT, 10) || 3000;
-  server.listen(port, () => {
-    console.log(`S3ntinel API service listening on port ${port}`);
-  });
-}
+  const data = await huntTokens();
+  res.writeHead(200);
+  res.end(JSON.stringify(data));
+});
+
+server.listen(port, () => {
+  console.log(`S3ntinel API service listening on port ${port}`);
+});
 
 // 2. Serverless Function Handler (Node.js & Web Standards)
 export default async function handler(req, res) {
