@@ -24,8 +24,8 @@
     "last_fired": 0
   },
   "funding_flipped_negative": {
-    "armed": true,
-    "last_fired": 0
+    "armed": false,
+    "last_fired": 1798185658.27433
   },
   "fng_extreme_greed": {
     "armed": true,
