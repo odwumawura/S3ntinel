@@ -767,7 +767,20 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[#070a12] text-slate-100 flex flex-col font-sans selection:bg-purple-500 selection:text-white">
+    <div className="min-h-screen bg-[#070a12] text-slate-100 flex flex-col font-sans selection:bg-purple-500 selection:text-white overflow-x-hidden">
+      {/* PERSISTENT EXECUTION ENVIRONMENT WATERMARK */}
+      {executionMode === 'paper' ? (
+        <div className="bg-amber-500/10 border-b border-amber-500/20 px-3 py-1.5 text-center text-[10px] sm:text-xs font-mono font-bold text-amber-400 flex items-center justify-center gap-2 tracking-wide">
+          <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse shrink-0"></span>
+          <span>SIMULATION MODE · ZERO REAL MONEY AT RISK · VIRTUAL CAPITAL: ${telemetry.walletBalance.toFixed(2)}</span>
+        </div>
+      ) : (
+        <div className="bg-rose-500/15 border-b border-rose-500/30 px-3 py-1.5 text-center text-[10px] sm:text-xs font-mono font-bold text-rose-400 flex items-center justify-center gap-2 tracking-wide animate-pulse">
+          <span className="w-1.5 h-1.5 rounded-full bg-rose-400 animate-ping shrink-0"></span>
+          <span>LIVE EXECUTION ACTIVE · REAL CAPITAL ENGAGED · 1% HARD RISK LAW ENFORCED</span>
+        </div>
+      )}
+
       {/* FLOATING SMART SNACKBAR (Non-intrusive bottom toast) */}
       {alertNotif && (
         <div className="fixed bottom-6 inset-x-0 mx-auto z-50 w-fit max-w-md px-5 py-3 rounded-2xl bg-[#0e1424]/95 border border-cyan-500/40 text-white font-medium text-xs sm:text-sm shadow-2xl shadow-black/80 flex items-center gap-3 backdrop-blur-md animate-fadeIn">
@@ -777,212 +790,202 @@ export default function App() {
         </div>
       )}
 
-      {/* TOP NAVIGATION / STATUS BAR */}
-      <header className="border-b border-slate-800/80 bg-[#090d16]/90 backdrop-blur-lg sticky top-0 z-40 px-4 lg:px-8 py-3.5 flex flex-wrap items-center justify-between gap-4">
+      {/* TOP COMPACT HEADER */}
+      <header className="border-b border-slate-800/80 bg-[#090d16]/95 backdrop-blur-lg sticky top-0 z-40 px-3 sm:px-6 py-2.5 flex items-center justify-between gap-2">
         {/* Brand */}
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-purple-600 via-indigo-500 to-cyan-400 p-[2px] shadow-lg shadow-purple-900/30">
-            <div className="w-full h-full bg-[#090d16] rounded-[10px] flex items-center justify-center">
-              <Shield className="w-5 h-5 text-cyan-400" />
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-purple-600 via-indigo-500 to-cyan-400 p-[1.5px] shadow-md shrink-0">
+            <div className="w-full h-full bg-[#090d16] rounded-[6px] flex items-center justify-center">
+              <Shield className="w-4 h-4 text-cyan-400" />
             </div>
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="font-extrabold text-xl tracking-tight bg-gradient-to-r from-white via-slate-100 to-slate-400 bg-clip-text text-transparent">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <span className="font-extrabold text-base sm:text-lg tracking-tight text-white">
                 S3NTINEL
               </span>
-              <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-cyan-500/10 text-cyan-400 border border-cyan-500/30">
-                v1.0 SPOT-SAFE
+              <span className="px-1.5 py-0.2 text-[9px] font-mono font-bold rounded bg-cyan-500/10 text-cyan-400 border border-cyan-500/30">
+                SPOT-SAFE
               </span>
             </div>
-            <p className="text-xs text-slate-400 hidden sm:block">Autonomous Multi-Source Trading Engine & Intelligence Desk</p>
           </div>
         </div>
 
-        {/* Live Metrics Pill */}
-        <div className="flex items-center gap-2 sm:gap-4 text-xs font-mono bg-slate-900/80 border border-slate-800 px-3.5 py-1.5 rounded-full">
-          <div className="flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-            <span className="text-slate-400">BTC/USD:</span>
+        {/* Top Right Header Controls */}
+        <div className="flex items-center gap-1.5 sm:gap-2">
+          {/* BTC Price Pill */}
+          <div className="flex items-center gap-1 text-[11px] font-mono bg-slate-900 border border-slate-800 px-2.5 py-1 rounded-lg">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+            <span className="text-slate-400 hidden sm:inline">BTC:</span>
             <span className="font-bold text-white">${telemetry.btcPrice.toLocaleString()}</span>
           </div>
-          <span className="text-slate-600">|</span>
-          <div className="flex items-center gap-1">
-            <span className="text-slate-400">200DMA:</span>
-            <span className="text-amber-400 font-semibold">${telemetry.ma200d.toLocaleString()}</span>
-          </div>
-          <span className="text-slate-600 hidden md:inline">|</span>
-          <div className="hidden md:flex items-center gap-1">
-            <span className="text-slate-400">Radar:</span>
-            <span className="text-emerald-400 font-semibold">{telemetry.sourcesOnline}/{telemetry.sourcesTotal} Feeds</span>
-          </div>
-          <span className="text-slate-600 hidden lg:inline">|</span>
-          <button
-            onClick={() => setShowCloudStatusModal(true)}
-            className="hidden lg:flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-cyan-950/60 border border-cyan-500/30 text-[10px] font-mono text-cyan-400 hover:bg-cyan-900/50 transition-all cursor-pointer"
-            title="Inspect 24/7 Cloud Engine Status"
-          >
-            <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-ping"></span>
-            <span>Cloud Runner: <b>ACTIVE</b></span>
-          </button>
-          <span className="text-slate-600 hidden xl:inline">|</span>
+
+          {/* Neon DB Pill */}
           <button
             onClick={() => setShowNeonModal(true)}
-            className="hidden xl:flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-950/60 border border-emerald-500/30 text-[10px] font-mono text-emerald-400 hover:bg-emerald-900/50 transition-all cursor-pointer"
+            className="flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-950/60 border border-emerald-500/30 text-[10px] font-mono text-emerald-400 hover:bg-emerald-900/50 transition cursor-pointer"
             title="Inspect Neon PostgreSQL Database Tables & Health"
           >
             <Database className="w-3 h-3 text-emerald-400" />
-            <span>Neon DB: <b>CONNECTED</b></span>
+            <span className="hidden sm:inline">Neon:</span>
+            <b>DB</b>
           </button>
-        </div>
 
-        {/* 2D Autonomy Level Selector */}
-        <div className="flex items-center gap-1 bg-slate-900 p-1 rounded-xl border border-slate-800">
+          {/* Cloud Runner Pill */}
           <button
-            onClick={() => { setAutonomyLevel('autopilot'); setMode('lite'); }}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-              autonomyLevel === 'autopilot'
-                ? 'bg-gradient-to-r from-purple-600 to-indigo-600 text-white shadow-md shadow-purple-900/40'
-                : 'text-slate-400 hover:text-white'
-            }`}
-            title="Hands-free autonomous agent: scans, audits, enters, and ratchets trailing stops automatically"
+            onClick={() => setShowCloudStatusModal(true)}
+            className="flex items-center gap-1 px-2 py-1 rounded-lg bg-cyan-950/60 border border-cyan-500/30 text-[10px] font-mono text-cyan-400 hover:bg-cyan-900/50 transition cursor-pointer"
+            title="Inspect 24/7 Cloud Engine Status"
           >
-            <Shield className="w-3.5 h-3.5" />
-            <span>Auto-Pilot</span>
+            <Activity className="w-3 h-3 text-cyan-400" />
+            <span className="hidden sm:inline">Cloud:</span>
+            <b>24/7</b>
           </button>
+
+          {/* Master Execution Mode Toggle Button */}
           <button
-            onClick={() => { setAutonomyLevel('copilot'); setMode('copilot'); }}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-              autonomyLevel === 'copilot'
-                ? 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-md shadow-emerald-900/40'
-                : 'text-slate-400 hover:text-white'
+            onClick={() => {
+              const next = executionMode === 'paper' ? 'live' : 'paper';
+              setExecutionMode(next);
+              setAlertNotif(next === 'live' ? '⚠️ CAUTION: LIVE EXECUTION ACTIVATED! Real capital engaged.' : 'Switched to Virtual Simulation Practice. Zero money at risk.');
+            }}
+            className={`px-2.5 py-1 rounded-lg font-mono text-[10px] font-extrabold border transition cursor-pointer flex items-center gap-1 ${
+              executionMode === 'live'
+                ? 'bg-rose-950/80 border-rose-500 text-rose-300 shadow-md shadow-rose-950/60'
+                : 'bg-amber-950/80 border-amber-500/60 text-amber-300 shadow-md shadow-amber-950/60'
             }`}
-            title="Agentic Co-Pilot: Software finds and audits setups, delivers 1-tap co-signing cards to Telegram"
+            title="Click to toggle between Virtual Simulation and Live Execution"
           >
-            <Compass className="w-3.5 h-3.5" />
-            <span>Co-Pilot</span>
-          </button>
-          <button
-            onClick={() => { setAutonomyLevel('pro'); setMode('expert'); }}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-              autonomyLevel === 'pro'
-                ? 'bg-gradient-to-r from-cyan-600 to-blue-600 text-white shadow-md shadow-cyan-900/40'
-                : 'text-slate-400 hover:text-white'
-            }`}
-            title="Pro Desk: Full 18-feed radar telemetry, orderbook depth, and manual execution triggers"
-          >
-            <Terminal className="w-3.5 h-3.5" />
-            <span>Pro Desk</span>
+            <span className={`w-1.5 h-1.5 rounded-full ${executionMode === 'live' ? 'bg-rose-400 animate-ping' : 'bg-amber-400'}`}></span>
+            <span>{executionMode === 'live' ? 'LIVE MODE' : 'PAPER'}</span>
           </button>
         </div>
       </header>
 
-      {/* SECONDARY 2D CONTROL BAR: TARGET MARKET + TRADING PACE + LIVE/PAPER TOGGLE */}
-      <div className="bg-[#080c16] border-b border-slate-800/80 px-4 lg:px-8 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
-        {/* Layer 2: Target Market Switcher */}
-        <div className="flex items-center gap-1.5 bg-slate-950 p-1 rounded-xl border border-slate-800">
-          <span className="text-slate-500 font-mono text-[10px] px-2 font-bold uppercase">Market:</span>
-          <button
-            onClick={() => { setActiveMarket('spot'); if (mode === 'sniper') setMode('copilot'); }}
-            className={`px-3 py-1 rounded-lg font-bold text-xs transition ${
-              activeMarket === 'spot'
-                ? 'bg-slate-800 text-cyan-400 border border-cyan-500/30 shadow'
-                : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            🏛️ Spot Majors
-          </button>
-          <button
-            onClick={() => { setActiveMarket('futures'); if (mode === 'sniper') setMode('copilot'); }}
-            className={`px-3 py-1 rounded-lg font-bold text-xs transition ${
-              activeMarket === 'futures'
-                ? 'bg-slate-800 text-purple-400 border border-purple-500/30 shadow'
-                : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            ⚡ Perp Futures
-          </button>
-          <button
-            onClick={() => { setActiveMarket('memes'); setMode('sniper'); }}
-            className={`px-3 py-1 rounded-lg font-bold text-xs transition ${
-              activeMarket === 'memes'
-                ? 'bg-slate-800 text-rose-400 border border-rose-500/30 shadow'
-                : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            🚀 DEX Memes
-          </button>
-        </div>
+      {/* RESPONSIVE 2D CONTROL MATRIX (Clean segmented rows on mobile, unified toolbar on desktop) */}
+      <div className="bg-[#080c16] border-b border-slate-800/80 px-3 sm:px-6 py-2.5 space-y-2">
+        <div className="max-w-7xl mx-auto flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+          {/* Row 1: Market Selector */}
+          <div className="grid grid-cols-3 gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800 text-center font-mono text-xs">
+            <button
+              onClick={() => { setActiveMarket('spot'); if (mode === 'sniper') setMode('copilot'); }}
+              className={`py-1.5 px-2 rounded-lg font-bold transition truncate ${
+                activeMarket === 'spot'
+                  ? 'bg-slate-800 text-cyan-400 border border-cyan-500/40 shadow-sm'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              🏛️ Spot Majors
+            </button>
+            <button
+              onClick={() => { setActiveMarket('futures'); if (mode === 'sniper') setMode('copilot'); }}
+              className={`py-1.5 px-2 rounded-lg font-bold transition truncate ${
+                activeMarket === 'futures'
+                  ? 'bg-slate-800 text-purple-400 border border-purple-500/40 shadow-sm'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              ⚡ Perp Futures
+            </button>
+            <button
+              onClick={() => { setActiveMarket('memes'); setMode('sniper'); }}
+              className={`py-1.5 px-2 rounded-lg font-bold transition truncate ${
+                activeMarket === 'memes'
+                  ? 'bg-slate-800 text-rose-400 border border-rose-500/40 shadow-sm'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              🚀 DEX Memes
+            </button>
+          </div>
 
-        {/* Pace Selector & Live/Paper Pill */}
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-1.5 bg-slate-950 p-1 rounded-xl border border-slate-800 text-[11px] font-mono">
-            <span className="text-slate-500 px-1 font-bold">PACE:</span>
-            {[
-              { id: 'conservative', label: '🛡️ Conservative (1-3/wk)' },
-              { id: 'active', label: '⚡ Active (1-2/day)' },
-              { id: 'fast', label: '🎯 Fast (Intraday)' },
-            ].map(p => (
+          {/* Row 2: Autonomy Level & Pace Selector */}
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+            {/* Autonomy Selector */}
+            <div className="grid grid-cols-3 gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800 text-center font-mono text-xs">
               <button
-                key={p.id}
-                onClick={() => setTradingPace(p.id)}
-                className={`px-2 py-0.5 rounded transition ${
-                  tradingPace === p.id
-                    ? 'bg-cyan-500/20 text-cyan-300 font-bold border border-cyan-500/40'
+                onClick={() => { setAutonomyLevel('autopilot'); setMode('lite'); }}
+                className={`py-1 px-2 rounded-lg font-bold transition truncate flex items-center justify-center gap-1 ${
+                  autonomyLevel === 'autopilot'
+                    ? 'bg-purple-600/30 text-purple-300 border border-purple-500/40 shadow-sm'
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
-                {p.label}
+                <Shield className="w-3 h-3" />
+                <span>Auto-Pilot</span>
               </button>
-            ))}
-          </div>
+              <button
+                onClick={() => { setAutonomyLevel('copilot'); setMode('copilot'); }}
+                className={`py-1 px-2 rounded-lg font-bold transition truncate flex items-center justify-center gap-1 ${
+                  autonomyLevel === 'copilot'
+                    ? 'bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 shadow-sm'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <Compass className="w-3 h-3" />
+                <span>Co-Pilot</span>
+              </button>
+              <button
+                onClick={() => { setAutonomyLevel('pro'); setMode('expert'); }}
+                className={`py-1 px-2 rounded-lg font-bold transition truncate flex items-center justify-center gap-1 ${
+                  autonomyLevel === 'pro'
+                    ? 'bg-cyan-600/30 text-cyan-300 border border-cyan-500/40 shadow-sm'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <Terminal className="w-3 h-3" />
+                <span>Pro Desk</span>
+              </button>
+            </div>
 
-          <div
-            onClick={() => setExecutionMode(prev => prev === 'paper' ? 'live' : 'paper')}
-            className={`px-2.5 py-1 rounded-full font-mono text-[10px] font-bold border cursor-pointer transition ${
-              executionMode === 'live'
-                ? 'bg-emerald-950/60 border-emerald-500/50 text-emerald-400'
-                : 'bg-amber-950/60 border-amber-500/50 text-amber-400'
-            }`}
-            title="Click to toggle between Live Exchange/DEX Trading and Quarantined Paper Simulation"
-          >
-            {executionMode === 'live' ? '🟢 LIVE EXECUTION' : '🟡 PAPER PRACTICE'}
+            {/* Pace Selector */}
+            <div className="grid grid-cols-3 sm:flex items-center gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800 text-[11px] font-mono text-center">
+              {[
+                { id: 'conservative', label: '🛡️ Conserv' },
+                { id: 'active', label: '⚡ Active' },
+                { id: 'fast', label: '🎯 Fast' },
+              ].map(p => (
+                <button
+                  key={p.id}
+                  onClick={() => setTradingPace(p.id)}
+                  className={`py-1 px-2 rounded-lg transition ${
+                    tradingPace === p.id
+                      ? 'bg-cyan-500/20 text-cyan-300 font-bold border border-cyan-500/40'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       </div>
 
-      {/* TOP WATCHLIST TICKER & RELATIVE STRENGTH BAR */}
-      <section className="bg-slate-950/80 border-b border-slate-800/80 px-4 lg:px-8 py-2.5">
-        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3 text-xs">
-          <div className="flex items-center gap-2 text-slate-400 font-semibold font-mono">
-            <Layers className="w-4 h-4 text-cyan-400" />
-            <span>TOP-3 ROTATION SCANNER:</span>
+      {/* COMPACT ROTATION SCANNER (Grid on mobile, flex on desktop) */}
+      <section className="bg-slate-950/80 border-b border-slate-800/80 px-3 sm:px-6 py-2">
+        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+          <div className="text-slate-500 font-bold font-mono text-[10px] uppercase flex items-center gap-1.5">
+            <Layers className="w-3.5 h-3.5 text-cyan-400" />
+            <span>Active Basket:</span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="grid grid-cols-3 sm:flex items-center gap-1.5">
             {watchlist.map((item) => (
               <button
                 key={item.symbol}
                 onClick={() => setSelectedAsset(item.symbol)}
-                className={`flex items-center gap-2.5 px-3 py-1.5 rounded-xl border transition-all ${
+                className={`p-1.5 sm:px-3 sm:py-1 rounded-xl border text-center font-mono text-xs transition ${
                   selectedAsset === item.symbol
-                    ? 'bg-slate-900 border-cyan-500 text-white shadow-lg shadow-cyan-950/40'
-                    : 'bg-slate-900/40 border-slate-800/80 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                    ? 'bg-slate-900 border-cyan-500 text-white'
+                    : 'bg-slate-900/40 border-slate-800/80 text-slate-400 hover:text-white'
                 }`}
               >
-                <span className="font-bold text-white font-mono">{item.symbol.replace('USDT', '')}</span>
-                <span className="font-mono text-slate-300">${Number(item.price).toLocaleString()}</span>
-                <span className={`font-mono text-[11px] font-bold ${item.ret_24h_pct >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                <div className="font-bold text-white text-[11px]">{item.symbol.replace('USDT', '')}</div>
+                <div className="text-[10px] text-slate-300">${Number(item.price).toLocaleString()}</div>
+                <div className={`text-[9px] font-bold ${item.ret_24h_pct >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
                   {item.ret_24h_pct >= 0 ? '+' : ''}{item.ret_24h_pct}%
-                </span>
-                {item.symbol !== 'BTCUSDT' && (
-                  <span className={`text-[10px] px-1.5 py-0.2 rounded font-mono ${
-                    item.relative_strength_vs_btc_pct > 0 ? 'bg-emerald-500/10 text-emerald-400' : 'bg-slate-800 text-slate-400'
-                  }`}>
-                    RS: {item.relative_strength_vs_btc_pct > 0 ? '+' : ''}{item.relative_strength_vs_btc_pct}%
-                  </span>
-                )}
-                <span className={`w-2 h-2 rounded-full ${item.signal !== 0 ? 'bg-cyan-400 animate-ping' : 'bg-slate-600'}`}></span>
+                </div>
               </button>
             ))}
           </div>
@@ -1533,7 +1536,7 @@ export default function App() {
                     className="w-full sm:w-auto flex-1 py-3.5 px-6 rounded-2xl bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-600 hover:from-emerald-500 hover:to-cyan-500 text-white font-extrabold text-sm shadow-xl shadow-emerald-900/30 flex items-center justify-center gap-2.5 transition-all transform active:scale-95"
                   >
                     <ThumbsUp className="w-5 h-5" />
-                    APPROVE & CO-SIGN ENTRY (RISK $0.97)
+                    {executionMode === 'live' ? '⚡ APPROVE REAL ENTRY (REAL RISK $0.97)' : '🧪 TEST CO-SIGN (VIRTUAL RISK $0.97)'}
                   </button>
 
                   <button
@@ -2704,7 +2707,11 @@ export default function App() {
                     }`}
                   >
                     <Flame className="w-4 h-4" />
-                    {sniperReport.is_honeypot ? 'HONEYPOT BLOCKED' : `SNIPE $${snipeAmountUsd} INTO ${sniperReport.symbol}`}
+                    {sniperReport.is_honeypot
+                      ? 'HONEYPOT DETECTED (SNIPE BLOCKED)'
+                      : executionMode === 'live'
+                      ? `⚡ LIVE SNIPE $${snipeAmountUsd} INTO ${sniperReport.symbol}`
+                      : `🧪 TEST PAPER SNIPE: $${snipeAmountUsd} INTO ${sniperReport.symbol}`}
                   </button>
                 </div>
               </div>
