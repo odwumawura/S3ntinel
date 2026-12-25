@@ -1,3 +1,5 @@
+import http from 'http';
+
 async function huntTokens() {
   try {
     const boostRes = await fetch('https://api.dexscreener.com/token-boosts/top/v1', {
@@ -81,8 +83,32 @@ async function huntTokens() {
   }
 }
 
+// 1. Standalone Vercel Service HTTP Server Mode (Binds to process.env.PORT)
+if (process.env.PORT) {
+  const server = http.createServer(async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Content-Type', 'application/json');
+
+    if (req.method === 'OPTIONS') {
+      res.writeHead(200);
+      res.end();
+      return;
+    }
+
+    const data = await huntTokens();
+    res.writeHead(200);
+    res.end(JSON.stringify(data));
+  });
+
+  const port = parseInt(process.env.PORT, 10) || 3000;
+  server.listen(port, () => {
+    console.log(`S3ntinel API service listening on port ${port}`);
+  });
+}
+
+// 2. Serverless Function Handler (Node.js & Web Standards)
 export default async function handler(req, res) {
-  // Web Standards Response (if res is undefined or Vercel Edge / Fluid worker)
   if (!res || typeof res.status !== 'function') {
     const data = await huntTokens();
     return new Response(JSON.stringify(data), {
@@ -94,7 +120,6 @@ export default async function handler(req, res) {
     });
   }
 
-  // Node.js (req, res)
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader('Content-Type', 'application/json');
@@ -107,6 +132,7 @@ export default async function handler(req, res) {
   return res.status(200).json(data);
 }
 
+// 3. Web Standards Edge / Fluid GET export
 export async function GET(request) {
   const data = await huntTokens();
   return new Response(JSON.stringify(data), {
