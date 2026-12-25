@@ -7,8 +7,8 @@
     },
     "api": {
       "root": "api",
-      "entrypoint": "hunt.js",
-      "command": "node hunt.js"
+      "framework": "express",
+      "entrypoint": "hunt.js"
     }
   },
   "rewrites": [
