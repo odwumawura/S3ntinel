@@ -1,11 +1,26 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "buildCommand": "cd dashboard && npm run build",
-  "outputDirectory": "dashboard/dist",
+  "services": {
+    "dashboard": {
+      "root": "dashboard",
+      "framework": "vite"
+    },
+    "api": {
+      "root": "api"
+    }
+  },
   "rewrites": [
     {
-      "source": "/((?!api/.*).*)",
-      "destination": "/index.html"
+      "source": "/api/(.*)",
+      "destination": {
+        "service": "api"
+      }
+    },
+    {
+      "source": "/(.*)",
+      "destination": {
+        "service": "dashboard"
+      }
     }
   ]
 }
