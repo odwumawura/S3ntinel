@@ -1,0 +1,9 @@
+{
+  "timestamp_utc": "2026-12-25 01:30:38 UTC",
+  "duration_seconds": 15.72,
+  "status": "HEALTHY",
+  "mode": "ALL",
+  "radar_feeds": 18,
+  "capital_shield_usd": 100.0,
+  "message": "Cloud cycle complete in ALL mode in 15.72s. Capital 100% secured in USDT."
+}

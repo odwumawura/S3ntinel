@@ -1,0 +1,22 @@
+{
+  "kill_switch": false,
+  "wallet_balance": 100.0,
+  "active_position": null,
+  "pending_signal": {
+    "id": "SIG-2026-1218-01",
+    "symbol": "BTCUSDT",
+    "strategy": "MomentumBreakout (20-bar + 1.2x Vol)",
+    "price": 44120.0,
+    "stop_loss": 43240.0,
+    "stop_distance_pct": 1.99,
+    "size_usd": 20.0,
+    "risk_usd": 0.98,
+    "timeframe": "1h",
+    "deepseek_decision": "APPROVE",
+    "deepseek_confidence": 0.78,
+    "deepseek_rationale": "Confirmed volume surge (+42%) breaking 20-bar high; OKX funding rates healthy (+0.0035%) with zero leverage flush risk.",
+    "contradiction_status": "ALL CLEAR",
+    "expires_in_seconds": 45
+  },
+  "active_positions": []
+}

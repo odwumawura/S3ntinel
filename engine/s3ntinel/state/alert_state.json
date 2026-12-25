@@ -36,7 +36,7 @@
     "last_fired": 1797603179.4994
   },
   "ust10y_headwind": {
-    "armed": true,
-    "last_fired": 0
+    "armed": false,
+    "last_fired": 1798162238.604649
   }
 }
