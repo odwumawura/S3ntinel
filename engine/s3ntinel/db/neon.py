@@ -1,6 +1,7 @@
 from __future__ import annotations
 import json
 import os
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Any
 
@@ -15,7 +16,7 @@ except ImportError:
 class NeonClient:
     """
     Serverless PostgreSQL Client for Neon Database.
-    Stores market radar snapshots, cron cycle telemetry, and trade journals.
+    Hardened against connection leaks with strict context-managed auto-closing connections.
     Ensures non-custodial safety: NEVER stores private keys or wallet credentials.
     """
 
@@ -27,10 +28,30 @@ class NeonClient:
     def is_configured(self) -> bool:
         return bool(self.db_url and PSYCOPG2_AVAILABLE)
 
-    def get_connection(self):
+    @contextmanager
+    def connection(self):
+        """Yields an active database connection and guarantees tcp connection closure."""
         if not self.is_configured:
-            return None
-        return psycopg2.connect(self.db_url, sslmode="require")
+            yield None
+            return
+        conn = None
+        try:
+            conn = psycopg2.connect(self.db_url, sslmode="require", connect_timeout=8)
+            yield conn
+            conn.commit()
+        except Exception:
+            if conn is not None:
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
+            raise
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
 
     def init_schema(self) -> bool:
         """Creates required relational tables in Neon if they do not exist."""
@@ -103,11 +124,12 @@ class NeonClient:
         ]
 
         try:
-            with self.get_connection() as conn:
+            with self.connection() as conn:
+                if conn is None:
+                    return False
                 with conn.cursor() as cur:
                     for q in queries:
                         cur.execute(q)
-                conn.commit()
             self._schema_initialized = True
             print("[neon] Database tables verified and initialized.")
             return True
@@ -139,13 +161,14 @@ class NeonClient:
                 feeds_synced, btc_price, active_positions, wallet_balance, summary
             ) VALUES (NOW(), %s, %s, %s, %s, %s, %s, %s, %s);
             """
-            with self.get_connection() as conn:
+            with self.connection() as conn:
+                if conn is None:
+                    return False
                 with conn.cursor() as cur:
                     cur.execute(
                         query,
                         (duration_seconds, status, mode, feeds_synced, btc_price, active_positions, wallet_balance, summary)
                     )
-                conn.commit()
             return True
         except Exception as e:
             print(f"[neon error] Could not log cron telemetry: {e}")
@@ -178,7 +201,9 @@ class NeonClient:
                 ust10y_yield, dxy_index, macro_alignment, metrics_json
             ) VALUES (NOW(), %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
             """
-            with self.get_connection() as conn:
+            with self.connection() as conn:
+                if conn is None:
+                    return False
                 with conn.cursor() as cur:
                     cur.execute(
                         query,
@@ -189,7 +214,6 @@ class NeonClient:
                             json.dumps(all_metrics)
                         )
                     )
-                conn.commit()
             return True
         except Exception as e:
             print(f"[neon error] Could not save radar snapshot: {e}")
@@ -224,7 +248,9 @@ class NeonClient:
                 risk_level, is_honeypot, audit_json
             ) VALUES (NOW(), %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
             """
-            with self.get_connection() as conn:
+            with self.connection() as conn:
+                if conn is None:
+                    return False
                 with conn.cursor() as cur:
                     cur.execute(
                         query,
@@ -235,7 +261,6 @@ class NeonClient:
                             json.dumps(audit_details)
                         )
                     )
-                conn.commit()
             return True
         except Exception as e:
             print(f"[neon error] Could not save token audit: {e}")
@@ -265,13 +290,14 @@ class NeonClient:
                 entry_price, exit_price, pnl_usd, r_multiple, details
             ) VALUES (NOW(), %s, %s, %s, %s, %s, %s, %s, %s);
             """
-            with self.get_connection() as conn:
+            with self.connection() as conn:
+                if conn is None:
+                    return False
                 with conn.cursor() as cur:
                     cur.execute(
                         query,
                         (event_type, symbol, size_usd, entry_price, exit_price, pnl_usd, r_multiple, json.dumps(details or {}))
                     )
-                conn.commit()
             return True
         except Exception as e:
             print(f"[neon error] Could not record journal entry: {e}")
@@ -291,7 +317,9 @@ class NeonClient:
             if not lines:
                 return 0
 
-            with self.get_connection() as conn:
+            with self.connection() as conn:
+                if conn is None:
+                    return 0
                 with conn.cursor() as cur:
                     cur.execute("SELECT COUNT(*) FROM trade_journal;")
                     existing_count = cur.fetchone()[0]
@@ -309,7 +337,6 @@ class NeonClient:
                         data = item.get("data", {})
                         sym = data.get("symbol") or data.get("token") or "BTCUSDT"
                         cur.execute(query, (ev, sym, json.dumps(data)))
-                conn.commit()
             return len(new_items)
         except Exception as e:
             print(f"[neon error] Could not sync journal file: {e}")
@@ -322,7 +349,9 @@ class NeonClient:
         try:
             counts = {}
             tables = ["cron_telemetry", "radar_snapshots", "trade_journal", "token_audits"]
-            with self.get_connection() as conn:
+            with self.connection() as conn:
+                if conn is None:
+                    return {"cron_telemetry": 0, "radar_snapshots": 0, "trade_journal": 0, "token_audits": 0}
                 with conn.cursor() as cur:
                     for t in tables:
                         try:
@@ -346,7 +375,9 @@ class NeonClient:
             ORDER BY timestamp_utc DESC
             LIMIT %s;
             """
-            with self.get_connection() as conn:
+            with self.connection() as conn:
+                if conn is None:
+                    return []
                 with conn.cursor(cursor_factory=RealDictCursor) as cur:
                     cur.execute(query, (limit,))
                     rows = cur.fetchall()

@@ -8,7 +8,9 @@ export default async function handler(req, res) {
   }
 
   try {
-    const boostRes = await fetch('https://api.dexscreener.com/token-boosts/top/v1');
+    const boostRes = await fetch('https://api.dexscreener.com/token-boosts/top/v1', {
+      signal: AbortSignal.timeout(4000)
+    });
     if (!boostRes.ok) {
       return res.status(502).json({ error: 'Failed to fetch DexScreener boosts' });
     }
@@ -19,7 +21,9 @@ export default async function handler(req, res) {
 
     for (const b of solBoosts) {
       try {
-        const pairRes = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${b.tokenAddress}`);
+        const pairRes = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${b.tokenAddress}`, {
+          signal: AbortSignal.timeout(3500)
+        });
         if (!pairRes.ok) continue;
         const pairData = await pairRes.json();
         const pairs = pairData.pairs || [];
@@ -38,6 +42,7 @@ export default async function handler(req, res) {
 
         try {
           const rugRes = await fetch(`https://api.rugcheck.xyz/v1/tokens/${b.tokenAddress}/report`, {
+            signal: AbortSignal.timeout(3500),
             headers: { 'User-Agent': 's3ntinel/1.0' }
           });
           if (rugRes.ok) {

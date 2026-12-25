@@ -330,18 +330,29 @@ export default function App() {
         }
       } catch (e) {
         // Local Python backend is offline (e.g. user viewing on Vercel from phone).
-        // Fallback to direct public market ticker so prices are 100% REAL and updating LIVE!
+        // Primary: Bitget Institutional Spot Ticker (Ultra-fast, zero rate limits, CORS enabled)
         try {
-          const pubRes = await fetch('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,solana&vs_currencies=usd&include_24hr_change=true');
-          if (pubRes.ok) {
-            const pData = await pubRes.json();
-            if (pData.bitcoin) {
-              const btcP = pData.bitcoin.usd;
-              const btcChg = pData.bitcoin.usd_24h_change || 0.0;
-              const ethP = pData.ethereum?.usd || 1560;
-              const ethChg = pData.ethereum?.usd_24h_change || 0.0;
-              const solP = pData.solana?.usd || 60;
-              const solChg = pData.solana?.usd_24h_change || 0.0;
+          const bitgetRes = await fetch('https://api.bitget.com/api/v2/spot/market/tickers', { signal: AbortSignal.timeout(3500) });
+          if (bitgetRes.ok) {
+            const bData = await bitgetRes.json();
+            const tickers = bData.data || [];
+            const tMap = {};
+            tickers.forEach(t => {
+              if (['BTCUSDT', 'ETHUSDT', 'SOLUSDT'].includes(t.symbol)) {
+                tMap[t.symbol] = {
+                  price: parseFloat(t.lastPr) || 0,
+                  chg: (parseFloat(t.change24h) || 0) * 100,
+                };
+              }
+            });
+
+            if (tMap['BTCUSDT']) {
+              const btcP = tMap['BTCUSDT'].price;
+              const btcChg = tMap['BTCUSDT'].chg;
+              const ethP = tMap['ETHUSDT']?.price || 1560;
+              const ethChg = tMap['ETHUSDT']?.chg || 0;
+              const solP = tMap['SOLUSDT']?.price || 60;
+              const solChg = tMap['SOLUSDT']?.chg || 0;
 
               setTelemetry(prev => ({
                 ...prev,
@@ -350,13 +361,41 @@ export default function App() {
               }));
 
               setWatchlist([
-                { symbol: 'BTCUSDT', price: btcP, ret_24h_pct: Number(btcChg.toFixed(2)), relative_strength_vs_btc_pct: 0.0, volume_spike_ratio: 1.15, signal: 1, setup_quality: 75.0, regime: 'strong_uptrend' },
+                { symbol: 'BTCUSDT', price: btcP, ret_24h_pct: Number(btcChg.toFixed(2)), relative_strength_vs_btc_pct: 0.0, volume_spike_ratio: 1.18, signal: 1, setup_quality: 75.0, regime: 'strong_uptrend' },
                 { symbol: 'ETHUSDT', price: ethP, ret_24h_pct: Number(ethChg.toFixed(2)), relative_strength_vs_btc_pct: Number((ethChg - btcChg).toFixed(2)), volume_spike_ratio: 1.28, signal: 0, setup_quality: 50.0, regime: 'range' },
                 { symbol: 'SOLUSDT', price: solP, ret_24h_pct: Number(solChg.toFixed(2)), relative_strength_vs_btc_pct: Number((solChg - btcChg).toFixed(2)), volume_spike_ratio: 1.64, signal: 1, setup_quality: 85.0, regime: 'strong_uptrend' },
               ]);
             }
           }
-        } catch (err) {}
+        } catch (e) {
+          // Secondary Fallback: CoinGecko Public REST API
+          try {
+            const pubRes = await fetch('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,solana&vs_currencies=usd&include_24hr_change=true', { signal: AbortSignal.timeout(3500) });
+            if (pubRes.ok) {
+              const pData = await pubRes.json();
+              if (pData.bitcoin) {
+                const btcP = pData.bitcoin.usd;
+                const btcChg = pData.bitcoin.usd_24h_change || 0.0;
+                const ethP = pData.ethereum?.usd || 1560;
+                const ethChg = pData.ethereum?.usd_24h_change || 0.0;
+                const solP = pData.solana?.usd || 60;
+                const solChg = pData.solana?.usd_24h_change || 0.0;
+
+                setTelemetry(prev => ({
+                  ...prev,
+                  btcPrice: Math.round(btcP),
+                  drawdownAth: Number(((btcP / 124728 - 1) * 100).toFixed(1)),
+                }));
+
+                setWatchlist([
+                  { symbol: 'BTCUSDT', price: btcP, ret_24h_pct: Number(btcChg.toFixed(2)), relative_strength_vs_btc_pct: 0.0, volume_spike_ratio: 1.15, signal: 1, setup_quality: 75.0, regime: 'strong_uptrend' },
+                  { symbol: 'ETHUSDT', price: ethP, ret_24h_pct: Number(ethChg.toFixed(2)), relative_strength_vs_btc_pct: Number((ethChg - btcChg).toFixed(2)), volume_spike_ratio: 1.28, signal: 0, setup_quality: 50.0, regime: 'range' },
+                  { symbol: 'SOLUSDT', price: solP, ret_24h_pct: Number(solChg.toFixed(2)), relative_strength_vs_btc_pct: Number((solChg - btcChg).toFixed(2)), volume_spike_ratio: 1.64, signal: 1, setup_quality: 85.0, regime: 'strong_uptrend' },
+                ]);
+              }
+            }
+          } catch (err) {}
+        }
 
         // Fetch 100% REAL Crypto Fear & Greed Index from alternative.me public API
         try {
