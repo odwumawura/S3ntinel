@@ -95,13 +95,20 @@ worker **or** the bot listener against a given bot token, not both.
 
 `MemeTokenRegistry` (`tracking.py`):
 
-- **Neon (primary)** — table `meme_token_tracking`, `address` PRIMARY
-  KEY, upsert via `ON CONFLICT`. Created by `NeonClient.init_schema()`
-  and mirrored in `db/neon_schema.sql` (drift-guarded by test).
-  Survives restarts/redeploys.
-- **Local JSON fallback** — `settings.state_dir / "meme_tokens.json"`
-  when Neon is unconfigured or unreachable (a Neon outage degrades to
-  local dedup instead of crashing or spamming).
+- **Local JSON (primary)** — `settings.state_dir / "meme_tokens.json"`.
+  Every write lands locally first (instant ⭐/⏭, works through Neon
+  outages). Reads check local, then Neon (read-through backfill).
+- **Neon (durable backup)** — table `meme_token_tracking`, `address`
+  PRIMARY KEY, upsert via `ON CONFLICT` (created by
+  `NeonClient.init_schema()`, mirrored in `db/neon_schema.sql`,
+  drift-guarded by test). Dirty records batch-sync every
+  `MEME_TRACK_SYNC_SECONDS` (default 600s — spaced past Neon's 5-min
+  idle autosuspend so free-tier compute sleeps between syncs instead
+  of burning CU-hours on the hunter's 25s cycle); operator decisions
+  (⭐/⏭/stop) sync immediately. On startup and periodically the
+  worker pulls Neon → local merged by recency, so stars/skips survive
+  Render restarts despite the ephemeral filesystem. Without Neon
+  configured the registry is local-only (previous fallback behavior).
 
 Bot extras: manual audits (paste an address in Telegram) register the
 token and gain the same ⭐/⏭ buttons; **`/tracked`** reports starred

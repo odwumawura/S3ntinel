@@ -151,6 +151,7 @@ The Render service's root directory is `engine/` (that's where the `Dockerfile` 
 |---|---|---|
 | `EXECUTION_MODE` | `paper` | Mode ceiling. Keep `paper` (a live adapter does not exist yet — Phase 3). |
 | `MEME_POLL_INTERVAL` | `25` (clamped 5–3600) | Meme hunter poll interval, seconds. |
+| `MEME_TRACK_SYNC_SECONDS` | `600` (clamped 60–3600) | Batched Neon sync cadence for the token registry (local file is primary/immediate; ⭐/⏭ decisions sync instantly). Spaced past Neon's idle autosuspend to protect free-tier compute. |
 | `MIN_ALERT_SEVERITY` | `info` | `act` \| `watch` \| `info` Telegram severity floor. |
 | `TELEGRAM_HEARTBEAT_INTERVAL_HOURS` | `24` | Heartbeat cadence. |
 | `PORT` | injected by Render (`10000` fallback) | API/health server port — **don't set manually**. |
