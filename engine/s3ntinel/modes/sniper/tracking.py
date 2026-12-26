@@ -18,9 +18,14 @@ on restart/eviction and re-spammed them) with a durable lifecycle:
   docs/MEME_TOKEN_TRACKING.md), at most one re-alert attempt per hour.
 - ``archived``: dead/rugged or tracking stopped. Terminal, never shown.
 
-Storage: Neon table ``meme_token_tracking`` when DATABASE_URL is
-configured (survives Render restarts), else a local JSON file in the
-state dir for development. All transitions are idempotent, which makes
+Storage: local JSON file is primary (instant writes; hunter-speed
+reads); dirty records batch-sync to the Neon table
+``meme_token_tracking`` every MEME_TRACK_SYNC_SECONDS (default
+10 min — spaced past Neon's idle autosuspend so free-tier compute
+sleeps between syncs) and immediately on operator decisions.
+Startup/periodic pulls merge Neon → local by recency, so the
+registry survives Render restarts (ephemeral FS) as long as
+DATABASE_URL is set. All transitions are idempotent, which makes
 Telegram update replays after a restart harmless.
 """
 from __future__ import annotations
@@ -48,6 +53,40 @@ VALID_STATES = (STATE_ALERTED, STATE_STARRED, STATE_SKIPPED, STATE_ARCHIVED)
 MILESTONE_MULTIPLES = (10, 5, 3, 2)
 REALERT_COOLDOWN_SECONDS = 3600
 MAX_CALLBACK_TEXT = 200
+
+# Batched Neon sync: local JSON is primary (instant writes); dirty
+# records push to Neon every MEME_TRACK_SYNC_SECONDS (default 10 min).
+# The spacing must exceed Neon's 5-minute idle autosuspend so the free
+# compute sleeps between syncs instead of burning CU-hours 24/7 from
+# the hunter's 25s cycle. Operator decisions (star/skip/stop) sync
+# immediately — they are rare and human-paced.
+SYNC_INTERVAL_ENV = "MEME_TRACK_SYNC_SECONDS"
+DEFAULT_SYNC_INTERVAL_SECONDS = 600
+MIN_SYNC_INTERVAL_SECONDS = 60
+MAX_SYNC_INTERVAL_SECONDS = 3600
+
+
+def parse_sync_interval(raw) -> int:
+    """Validated MEME_TRACK_SYNC_SECONDS: garbage/empty ⇒ default,
+    clamped to [MIN, MAX] so syncs stay batched yet timely."""
+    try:
+        value = int(str(raw).strip())
+    except (TypeError, ValueError):
+        value = DEFAULT_SYNC_INTERVAL_SECONDS
+    return max(MIN_SYNC_INTERVAL_SECONDS, min(MAX_SYNC_INTERVAL_SECONDS, value))
+
+
+def _recency(record: "MemeTokenRecord") -> float:
+    """Freshness key for Neon↔local merges: latest lifecycle timestamp."""
+    return max(
+        record.last_seen_at or 0.0,
+        record.starred_at or 0.0,
+        record.skipped_at or 0.0,
+        record.archived_at or 0.0,
+        record.last_alert_at or 0.0,
+        record.last_realert_attempt_at or 0.0,
+        record.first_seen_at or 0.0,
+    )
 
 
 # ---------------------------------------------------------------------
@@ -242,7 +281,15 @@ _TIME_FIELDS = {
 
 
 class MemeTokenRegistry:
-    """Durable token registry. Neon when configured, else local JSON."""
+    """Durable token registry: local JSON primary + batched Neon sync.
+
+    Every write lands locally first (instant, outage-proof); dirty
+    addresses are pushed to Neon by ``sync_now`` (worker every
+    MEME_TRACK_SYNC_SECONDS, plus immediately on operator decisions),
+    and ``pull_from_neon`` merges Neon → local by recency (startup
+    reload + periodic heal). Without Neon configured this behaves
+    exactly like the previous local-only fallback.
+    """
 
     def __init__(self, neon_client=None, local_path=None):
         self._neon = neon_client if neon_client is not None else get_neon_client()
@@ -250,6 +297,7 @@ class MemeTokenRegistry:
             Path(local_path) if local_path is not None
             else settings.state_dir / "meme_tokens.json"
         )
+        self._dirty: set[str] = set()
 
     # -- backend selection ----------------------------------------------
     def _use_neon(self) -> bool:
@@ -271,69 +319,164 @@ class MemeTokenRegistry:
             pass
 
     # -- public API -------------------------------------------------------
-    # Every Neon path degrades to the local JSON store on any failure:
-    # a Neon outage must never crash the worker or resurrect spam.
+    # Local JSON is PRIMARY: reads/writes hit it first (instant, works
+    # through Neon outages). Neon is the durable backup/restore source:
+    # dirty records batch-sync via sync_now(), remote-only records are
+    # read through and backfilled clean. A Neon failure anywhere must
+    # never crash the caller or resurrect spam.
     def get(self, address: str) -> MemeTokenRecord | None:
         if not address:
             return None
-        if self._use_neon():
-            try:
-                self._ensure_neon_schema()
-                with self._neon.connection() as conn:
-                    if conn is None:
-                        return self._local_get(address)
-                    with conn.cursor() as cur:
-                        cur.execute(
-                            f"SELECT {_SELECT_COLS} FROM meme_token_tracking WHERE address = %s;",
-                            (address,),
-                        )
-                        row = cur.fetchone()
-                return self._row_to_record(row) if row else None
-            except Exception:
-                return self._local_get(address)
-        return self._local_get(address)
+        local = self._local_get(address)
+        if local is not None:
+            return local
+        remote = self._neon_get(address)
+        if remote is not None:
+            self._local_upsert(remote)  # backfill; clean (Neon has it)
+        return remote
 
-    def upsert(self, record: MemeTokenRecord) -> None:
-        if self._use_neon():
-            try:
-                self._ensure_neon_schema()
-                params = self._record_params(record)
-                placeholders = ", ".join(["%s"] * len(_COLUMNS))
-                updates = ", ".join(f"{c} = EXCLUDED.{c}" for c in _COLUMNS if c != "address")
-                query = (
-                    f"INSERT INTO meme_token_tracking ({_SELECT_COLS}) VALUES ({placeholders}) "
-                    f"ON CONFLICT (address) DO UPDATE SET {updates};"
-                )
-                with self._neon.connection() as conn:
-                    if conn is None:
-                        self._local_upsert(record)
-                        return
-                    with conn.cursor() as cur:
-                        cur.execute(query, params)
-                return
-            except Exception:
-                self._local_upsert(record)
-                return
+    def upsert(self, record: MemeTokenRecord, sync: bool = False) -> None:
+        """Write locally now; mark dirty for the next batched Neon sync.
+        With ``sync=True`` (operator decisions) also push immediately —
+        failures are tolerated (record stays dirty for the next sync)."""
         self._local_upsert(record)
+        self._dirty.add(record.address)
+        if sync:
+            self.sync_now(only={record.address})
 
     def list_by_state(self, state: str) -> list[MemeTokenRecord]:
-        if self._use_neon():
-            try:
-                self._ensure_neon_schema()
-                with self._neon.connection() as conn:
-                    if conn is None:
-                        return self._local_list_by_state(state)
-                    with conn.cursor() as cur:
-                        cur.execute(
-                            f"SELECT {_SELECT_COLS} FROM meme_token_tracking "
-                            "WHERE state = %s ORDER BY first_seen_at DESC;",
-                            (state,),
+        merged: dict[str, MemeTokenRecord] = {
+            r.address: r for r in self._local_list_by_state(state)
+        }
+        for remote in self._neon_list_by_state(state):
+            local = merged.get(remote.address)
+            if local is None or _recency(remote) > _recency(local):
+                merged[remote.address] = remote
+                self._local_upsert(remote)  # backfill; clean
+        out = [r for r in merged.values() if r.state == state]
+        out.sort(key=lambda r: r.first_seen_at or 0.0, reverse=True)
+        return out
+
+    # -- Neon sync ---------------------------------------------------------
+    def sync_now(self, only: set[str] | None = None) -> int:
+        """Push dirty records to Neon; returns how many were pushed.
+        No-op (0) when Neon is unconfigured. On failure the remaining
+        records stay dirty for the next sync window."""
+        if not self._use_neon():
+            return 0
+        targets = list(only) if only is not None else list(self._dirty)
+        if not targets:
+            return 0
+        pushed = 0
+        try:
+            self._ensure_neon_schema()
+            with self._neon.connection() as conn:
+                if conn is None:
+                    return 0
+                with conn.cursor() as cur:
+                    for address in targets:
+                        record = self._local_get(address)
+                        if record is None:
+                            self._dirty.discard(address)
+                            continue
+                        params = self._record_params(record)
+                        placeholders = ", ".join(["%s"] * len(_COLUMNS))
+                        updates = ", ".join(
+                            f"{c} = EXCLUDED.{c}" for c in _COLUMNS if c != "address"
                         )
-                        rows = cur.fetchall() or []
-                return [r for r in (self._row_to_record(row) for row in rows) if r]
-            except Exception:
-                return self._local_list_by_state(state)
-        return self._local_list_by_state(state)
+                        cur.execute(
+                            f"INSERT INTO meme_token_tracking ({_SELECT_COLS}) "
+                            f"VALUES ({placeholders}) "
+                            f"ON CONFLICT (address) DO UPDATE SET {updates};",
+                            params,
+                        )
+                        self._dirty.discard(address)
+                        pushed += 1
+        except Exception:
+            return pushed
+        return pushed
+
+    def pull_from_neon(self) -> int:
+        """Merge every Neon record into local by recency; returns how
+        many local records were added/updated. Local-newer records are
+        kept and marked dirty (they will sync up). No-op without Neon."""
+        remotes = self._neon_list_all()
+        if not remotes:
+            return 0
+        records = self._local_load()
+        changed = 0
+        for remote in remotes:
+            local_data = records.get(remote.address)
+            if local_data is None:
+                records[remote.address] = remote.to_dict()
+                changed += 1
+                continue
+            local = MemeTokenRecord.from_dict(local_data)
+            if _recency(remote) > _recency(local):
+                records[remote.address] = remote.to_dict()
+                self._dirty.discard(remote.address)
+                changed += 1
+            elif _recency(local) > _recency(remote):
+                self._dirty.add(remote.address)
+        if changed:
+            self._local_save(records)
+        return changed
+
+    # -- Neon read helpers (fail-quiet) -------------------------------------
+    def _neon_get(self, address: str) -> MemeTokenRecord | None:
+        if not self._use_neon():
+            return None
+        try:
+            self._ensure_neon_schema()
+            with self._neon.connection() as conn:
+                if conn is None:
+                    return None
+                with conn.cursor() as cur:
+                    cur.execute(
+                        f"SELECT {_SELECT_COLS} FROM meme_token_tracking WHERE address = %s;",
+                        (address,),
+                    )
+                    row = cur.fetchone()
+            return self._row_to_record(row) if row else None
+        except Exception:
+            return None
+
+    def _neon_list_by_state(self, state: str) -> list[MemeTokenRecord]:
+        if not self._use_neon():
+            return []
+        try:
+            self._ensure_neon_schema()
+            with self._neon.connection() as conn:
+                if conn is None:
+                    return []
+                with conn.cursor() as cur:
+                    cur.execute(
+                        f"SELECT {_SELECT_COLS} FROM meme_token_tracking "
+                        "WHERE state = %s ORDER BY first_seen_at DESC;",
+                        (state,),
+                    )
+                    rows = cur.fetchall() or []
+            return [r for r in (self._row_to_record(row) for row in rows) if r]
+        except Exception:
+            return []
+
+    def _neon_list_all(self) -> list[MemeTokenRecord]:
+        if not self._use_neon():
+            return []
+        try:
+            self._ensure_neon_schema()
+            with self._neon.connection() as conn:
+                if conn is None:
+                    return []
+                with conn.cursor() as cur:
+                    cur.execute(
+                        f"SELECT {_SELECT_COLS} FROM meme_token_tracking "
+                        "ORDER BY first_seen_at DESC;"
+                    )
+                    rows = cur.fetchall() or []
+            return [r for r in (self._row_to_record(row) for row in rows) if r]
+        except Exception:
+            return []
 
     # -- Neon row mapping ---------------------------------------------------
     def _record_params(self, record: MemeTokenRecord) -> tuple:
@@ -695,7 +838,9 @@ def handle_meme_callback(callback: dict, registry: MemeTokenRegistry, dispatcher
         toast = "⏭ Tracking stopped — archived, no further alerts."
         decision = "\n\n<b>⏭ TRACKING STOPPED — archived.</b>"
 
-    registry.upsert(record)
+    # Operator decision: persist locally now AND push to Neon immediately
+    # (rare/human-paced; failure-tolerant — stays dirty for next sync).
+    registry.upsert(record, sync=True)
     _answer(toast)
 
     original_text = message.get("text") or ""

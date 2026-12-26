@@ -242,7 +242,7 @@ class InteractiveTelegramBot:
 
                     registry = get_meme_registry()
                     if registry.get(addr) is None:
-                        registry.upsert(MemeTokenRecord.create_from_report(rep))
+                        registry.upsert(MemeTokenRecord.create_from_report(rep), sync=True)
                     buttons = [[
                         {"text": "⭐ Star & Track", "callback_data": meme_callback_data("star", addr)},
                         {"text": "⏭ Skip", "callback_data": meme_callback_data("skip", addr)},

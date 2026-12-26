@@ -35,6 +35,7 @@ from s3ntinel.modes.sniper.tracking import (
     evaluate_realert,
     handle_meme_callback,
     parse_meme_callback,
+    parse_sync_interval,
     quantitative_realert_reasons,
 )
 
@@ -605,6 +606,166 @@ class TestBrainOnCard(unittest.TestCase):
             after = reg.get(rec.address)
             self.assertEqual(after.state, STATE_SKIPPED)
             self.assertFalse(after.audit_details["last_realert_brain"]["verdict"])
+
+
+class _FakeCursor:
+    def __init__(self, conn):
+        self._conn = conn
+        self._row = None
+        self._rows = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def execute(self, sql, params=None):
+        s = " ".join(str(sql).split()).upper()
+        store = self._conn.store
+        if s.startswith("INSERT"):
+            row = tuple(params)
+            store[row[0]] = row
+        elif "WHERE ADDRESS" in s:
+            self._row = store.get(params[0])
+        elif "WHERE STATE" in s:
+            self._rows = [r for r in store.values() if r[1] == params[0]]
+        elif "FROM MEME_TOKEN_TRACKING" in s:
+            self._rows = list(store.values())
+
+    def fetchone(self):
+        return self._row
+
+    def fetchall(self):
+        return self._rows
+
+
+class _FakeConn:
+    def __init__(self, store):
+        self.store = store
+
+    def cursor(self):
+        return _FakeCursor(self)
+
+
+class _FakeConnCtx:
+    def __init__(self, neon):
+        self._neon = neon
+
+    def __enter__(self):
+        return _FakeConn(self._neon.store)
+
+    def __exit__(self, *args):
+        return False
+
+
+class _FakeNeon:
+    """In-memory Neon stand-in: store maps address -> _COLUMNS-ordered row."""
+
+    is_configured = True
+
+    def __init__(self):
+        self._schema_initialized = True
+        self.store = {}
+
+    def init_schema(self):
+        return True
+
+    def connection(self):
+        return _FakeConnCtx(self)
+
+
+class _BrokenNeon(_FakeNeon):
+    def connection(self):
+        raise RuntimeError("neon down (simulated)")
+
+
+def _sync_registry(tmp, neon):
+    return MemeTokenRegistry(neon_client=neon, local_path=Path(tmp) / "meme_tokens.json")
+
+
+class TestBatchedSync(unittest.TestCase):
+    """Local-primary registry: instant local writes, batched Neon sync,
+    read-through/pull merge, failure tolerance (free-tier protection)."""
+
+    def test_upsert_local_immediate_then_sync_pushes(self):
+        with TemporaryDirectory() as tmp:
+            neon = _FakeNeon()
+            reg = _sync_registry(tmp, neon)
+            rec = _record(state=STATE_ALERTED)
+            reg.upsert(rec)
+            # Local-first: readable instantly, Neon untouched, dirty.
+            self.assertIsNotNone(reg.get(rec.address))
+            self.assertEqual(neon.store, {})
+            self.assertIn(rec.address, reg._dirty)
+            # Batched sync pushes exactly the dirty record, once.
+            self.assertEqual(reg.sync_now(), 1)
+            self.assertIn(rec.address, neon.store)
+            self.assertNotIn(rec.address, reg._dirty)
+            self.assertEqual(reg.sync_now(), 0)
+
+    def test_sync_true_pushes_immediately(self):
+        with TemporaryDirectory() as tmp:
+            neon = _FakeNeon()
+            reg = _sync_registry(tmp, neon)
+            reg.upsert(_record(state=STATE_STARRED), sync=True)
+            self.assertIn("AddrABC123", neon.store)
+            self.assertEqual(reg._dirty, set())
+
+    def test_get_read_through_backfills_local(self):
+        with TemporaryDirectory() as tmp:
+            neon = _FakeNeon()
+            reg = _sync_registry(tmp, neon)
+            remote = _record(state=STATE_SKIPPED)
+            neon.store[remote.address] = reg._record_params(remote)
+            got = reg.get(remote.address)
+            self.assertEqual(got.state, STATE_SKIPPED)
+            self.assertIsNotNone(reg._local_get(remote.address))
+            self.assertNotIn(remote.address, reg._dirty)
+
+    def test_pull_remote_newer_wins(self):
+        with TemporaryDirectory() as tmp:
+            neon = _FakeNeon()
+            reg = _sync_registry(tmp, neon)
+            reg.upsert(_record(state=STATE_ALERTED, last_seen_at=1000.0))
+            remote = _record(state=STATE_STARRED, last_seen_at=5000.0, starred_at=5000.0)
+            neon.store[remote.address] = reg._record_params(remote)
+            self.assertEqual(reg.pull_from_neon(), 1)
+            self.assertEqual(reg.get(remote.address).state, STATE_STARRED)
+            self.assertNotIn(remote.address, reg._dirty)
+
+    def test_pull_local_newer_kept_and_marked_dirty(self):
+        with TemporaryDirectory() as tmp:
+            neon = _FakeNeon()
+            reg = _sync_registry(tmp, neon)
+            local = _record(state=STATE_STARRED, last_seen_at=9000.0, starred_at=9000.0)
+            reg.upsert(local)
+            remote = _record(state=STATE_ALERTED, last_seen_at=1000.0)
+            neon.store[remote.address] = reg._record_params(remote)
+            reg._dirty.clear()
+            self.assertEqual(reg.pull_from_neon(), 0)
+            self.assertEqual(reg.get(remote.address).state, STATE_STARRED)
+            self.assertIn(remote.address, reg._dirty)
+            self.assertEqual(reg.sync_now(), 1)
+            pushed = reg._row_to_record(neon.store[remote.address])
+            self.assertEqual(pushed.state, STATE_STARRED)
+
+    def test_sync_failure_keeps_dirty_and_never_raises(self):
+        with TemporaryDirectory() as tmp:
+            reg = _sync_registry(tmp, _BrokenNeon())
+            reg.upsert(_record(), sync=True)  # must not raise
+            self.assertIsNotNone(reg.get("AddrABC123"))  # local still works
+            self.assertIn("AddrABC123", reg._dirty)
+            self.assertEqual(reg.sync_now(), 0)
+            self.assertEqual(reg.pull_from_neon(), 0)
+            self.assertEqual(reg.list_by_state(STATE_STARRED)[0].address, "AddrABC123")
+
+    def test_parse_sync_interval(self):
+        self.assertEqual(parse_sync_interval(None), 600)
+        self.assertEqual(parse_sync_interval("abc"), 600)
+        self.assertEqual(parse_sync_interval("0"), 60)
+        self.assertEqual(parse_sync_interval("99999"), 3600)
+        self.assertEqual(parse_sync_interval("120"), 120)
 
 
 if __name__ == "__main__":

@@ -23,6 +23,7 @@ from s3ntinel.modes.sniper.tracking import (
     evaluate_realert,
     get_meme_registry,
     handle_meme_callback,
+    parse_sync_interval,
 )
 
 DEFAULT_POLL_INTERVAL_SECONDS = 25
@@ -382,6 +383,19 @@ def run_continuous_meme_worker(
     neon = neon or get_neon_client()
     registry = registry or get_meme_registry()
     offset_box = [0]  # Telegram update offset for callback draining
+
+    # Batched Neon sync (local registry is primary; see tracking.py):
+    # pull once at startup so stars/skips survive Render restarts, then
+    # push dirty records every MEME_TRACK_SYNC_SECONDS (default 10 min —
+    # spaced past Neon's 5-min idle autosuspend to protect free-tier CU).
+    sync_interval = parse_sync_interval(os.getenv("MEME_TRACK_SYNC_SECONDS"))
+    try:
+        pulled = registry.pull_from_neon()
+        if pulled:
+            print(f"[worker sync] startup pull merged {pulled} record(s) from Neon.")
+    except Exception as pull_err:
+        print(f"[worker sync] startup pull skipped: {pull_err}")
+    next_sync_at = time.time() + sync_interval
     cycle_count = 0
 
     _WORKER_STATUS.update({"status": "running", "started_at": time.time(), "last_error": None})
@@ -396,6 +410,16 @@ def run_continuous_meme_worker(
             execution_mode = get_effective_mode()
             # ⭐/⏭ button presses first, so decisions apply this cycle.
             _drain_telegram_callbacks(dispatcher, registry, offset_box)
+
+            if now_epoch >= next_sync_at:
+                try:
+                    pushed = registry.sync_now()
+                    pulled = registry.pull_from_neon()
+                    if pushed or pulled:
+                        print(f"[worker sync] pushed {pushed} · pulled {pulled} record(s).")
+                except Exception as sync_err:
+                    print(f"[worker sync error] {type(sync_err).__name__}: {sync_err}")
+                next_sync_at = now_epoch + sync_interval
 
             # Hunt safe tokens scoring <= 25 risk (>= 75% Safety)
             gems = hunt_safe_memecoins(min_liquidity_usd=10_000.0, max_risk_score=25, max_results=3)
