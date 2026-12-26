@@ -366,6 +366,44 @@ class TestHonestHealth(unittest.TestCase):
         finally:
             worker._WORKER_STATUS.update(saved)
 
+    def test_render_entry_serves_api_and_health_on_same_port(self):
+        # Regression: render_entry used to return health JSON for every
+        # path and never start the API, so the deployed dashboard could
+        # never read /api/status (permanent ENGINE OFFLINE).
+        import render_entry
+        import threading
+        import urllib.request
+        from http.server import ThreadingHTTPServer
+
+        saved_status = dict(worker._WORKER_STATUS)
+        saved_thread = render_entry.CombinedHandler.worker_thread
+        server = ThreadingHTTPServer(("127.0.0.1", 0), render_entry.CombinedHandler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        try:
+            worker._WORKER_STATUS.update({
+                "started_at": time.time(),
+                "last_success_at": time.time(),
+                "cycles_completed": 1,
+                "last_error": None,
+            })
+            render_entry.CombinedHandler.worker_thread = _FakeThread(alive=True)
+            thread.start()
+
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=5) as resp:
+                health = json.loads(resp.read().decode("utf-8"))
+            self.assertEqual(health["status"], "HEALTHY")
+
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/status", timeout=5) as resp:
+                status_payload = json.loads(resp.read().decode("utf-8"))
+            self.assertIn("execution_mode", status_payload)
+            self.assertIn("wallet_balance", status_payload)
+        finally:
+            server.shutdown()
+            server.server_close()
+            render_entry.CombinedHandler.worker_thread = saved_thread
+            worker._WORKER_STATUS.update(saved_status)
+
 
 if __name__ == "__main__":
     unittest.main()
