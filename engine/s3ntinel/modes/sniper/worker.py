@@ -34,6 +34,19 @@ MAX_POLL_INTERVAL_SECONDS = 3600
 STARRED_REAUDIT_SECONDS = 60
 SKIPPED_REAUDIT_SECONDS = 600
 
+# Discovery-card flood control (anti-spam): brand-new "GEM DISCOVERED"
+# cards are capped at one per cooldown window and N per rolling hour.
+# Suppressed gems are kept as pending registry records (alert_count=0)
+# and retried only once the gate opens AND the pending retry delay has
+# passed — never re-carded every poll cycle.
+DEFAULT_DISCOVERY_ALERT_COOLDOWN_SECONDS = 300
+MAX_DISCOVERY_ALERT_COOLDOWN_SECONDS = 86400
+DEFAULT_DISCOVERY_ALERTS_PER_HOUR = 6
+MAX_DISCOVERY_ALERTS_PER_HOUR = 10000
+PENDING_ALERT_RETRY_SECONDS = 300
+DISCOVERY_COOLDOWN_ENV = "MEME_DISCOVERY_ALERT_COOLDOWN_SECONDS"
+DISCOVERY_PER_HOUR_ENV = "MEME_DISCOVERY_ALERTS_PER_HOUR"
+
 # Live worker status for the render health endpoint (audit B5): the health
 # payload is derived from this instead of a hardcoded "active".
 _WORKER_STATUS: dict = {
@@ -55,6 +68,66 @@ def parse_poll_interval(raw: str | None) -> int:
     except (TypeError, ValueError):
         value = DEFAULT_POLL_INTERVAL_SECONDS
     return max(MIN_POLL_INTERVAL_SECONDS, min(MAX_POLL_INTERVAL_SECONDS, value))
+
+
+def parse_discovery_cooldown(raw: str | None) -> int:
+    """Validated MEME_DISCOVERY_ALERT_COOLDOWN_SECONDS: garbage/empty ⇒
+    default, clamped to [0, 86400]. 0 disables the minimum gap."""
+    try:
+        value = int(str(raw).strip())
+    except (TypeError, ValueError):
+        value = DEFAULT_DISCOVERY_ALERT_COOLDOWN_SECONDS
+    return max(0, min(MAX_DISCOVERY_ALERT_COOLDOWN_SECONDS, value))
+
+
+def parse_discovery_alerts_per_hour(raw: str | None) -> int:
+    """Validated MEME_DISCOVERY_ALERTS_PER_HOUR: garbage/empty ⇒ default,
+    clamped to [1, 10000] (a huge value effectively disables the cap)."""
+    try:
+        value = int(str(raw).strip())
+    except (TypeError, ValueError):
+        value = DEFAULT_DISCOVERY_ALERTS_PER_HOUR
+    return max(1, min(MAX_DISCOVERY_ALERTS_PER_HOUR, value))
+
+
+def _discovery_gate_open(alert_times: list[float], now: float, cooldown: int, max_per_hour: int) -> bool:
+    """True when a new discovery card may be sent now. Prunes the rolling
+    window in place (window = max(1h, cooldown) so a >1h cooldown still
+    remembers the last send)."""
+    window = max(3600.0, float(cooldown or 0))
+    alert_times[:] = [t for t in alert_times if now - t < window]
+    if not alert_times:
+        return True
+    if cooldown and (now - alert_times[-1]) < cooldown:
+        return False
+    if max_per_hour:
+        recent = sum(1 for t in alert_times if now - t < 3600.0)
+        if recent >= max_per_hour:
+            return False
+    return True
+
+
+def _seed_discovery_alert_times(registry) -> list[float]:
+    """Seed the throttle from durable registry history so a restart does
+    not immediately re-open the floodgates. Best-effort: any registry
+    without list_by_state simply starts with an empty window."""
+    times: list[float] = []
+    list_by_state = getattr(registry, "list_by_state", None)
+    if not callable(list_by_state):
+        return times
+    for state in (STATE_ALERTED, STATE_STARRED, STATE_SKIPPED, STATE_ARCHIVED):
+        try:
+            records = list_by_state(state) or []
+        except Exception:
+            continue
+        for rec in records:
+            ts = getattr(rec, "last_alert_at", None)
+            try:
+                if ts:
+                    times.append(float(ts))
+            except (TypeError, ValueError):
+                continue
+    return sorted(times)
 
 
 def get_worker_status() -> dict:
@@ -126,7 +199,7 @@ def _telegram_ok(dispatcher, text: str, keyboard: dict) -> bool:
 
 def _persist_audit(neon, gem, execution_mode: str) -> bool:
     """Persist the audit row to Neon when configured (checked, audit B2)."""
-    if not neon.is_configured:
+    if neon is None or not getattr(neon, "is_configured", False):
         return True
     return bool(neon.record_token_audit(
         address=str(gem.address),
@@ -143,6 +216,52 @@ def _persist_audit(neon, gem, execution_mode: str) -> bool:
         audit_details=gem.to_dict(),
         execution_mode=execution_mode,
     ))
+
+
+def _attempt_discovery_delivery(record, gem, registry, dispatcher, neon, execution_mode: str, now: float, *, persist_audit: bool) -> bool:
+    """Deliver one discovery card with anti-spam reservation semantics.
+
+    The record is marked delivered and synced to Neon *before* the
+    Telegram send, so a successful send can never be repeated — not by
+    the next cycle, not after a restart, not by a second worker
+    process. The token_audits persist is best-effort and deliberately
+    decoupled: its failure must never cause a second card (that retry
+    loop was a primary spam source). Only a confirmed Telegram failure
+    downgrades the record back to pending (alert_count=0), retried
+    after PENDING_ALERT_RETRY_SECONDS rather than next cycle.
+
+    Returns True when Telegram accepted the card (or Telegram is
+    unconfigured, matching the previous local-only behavior).
+    """
+    record.alert_count = 1
+    record.last_alert_at = now
+    record.last_realert_attempt_at = now
+    registry.upsert(record, sync=True)
+
+    if persist_audit:
+        try:
+            persisted = _persist_audit(neon, gem, execution_mode)
+        except Exception as audit_err:
+            persisted = False
+            print(f"[worker audit] token_audits persist raised for {record.address}: {audit_err}")
+        if not persisted:
+            print(f"[worker audit] Neon token_audits persist failed for {record.address}; "
+                  "continuing — this will NOT cause the Telegram card to be resent.")
+
+    if not (settings.telegram_bot_token and settings.telegram_chat_id):
+        return True
+
+    tg_text, keyboard = build_meme_card(gem, execution_mode)
+    if _telegram_ok(dispatcher, tg_text, keyboard):
+        return True
+
+    record.alert_count = 0
+    record.last_alert_at = None
+    record.last_realert_attempt_at = now
+    registry.upsert(record)
+    print(f"[worker pending] {record.symbol or record.address} Telegram delivery failed; "
+          f"retry no sooner than {PENDING_ALERT_RETRY_SECONDS}s (no immediate resend).")
+    return False
 
 
 _REBRAIN_SYSTEM_PROMPT = """You are the re-alert brain of the S3ntinel meme radar.
@@ -257,7 +376,8 @@ def _maybe_realert(record, gem, registry, dispatcher, execution_mode: str, now: 
     if rationale:
         card_reasons.append(f"🧠 Brain: {rationale}")
     text, keyboard = build_meme_card(gem, execution_mode, kind="realert", reasons=card_reasons)
-    if _telegram_ok(dispatcher, text, keyboard):
+    delivered = _telegram_ok(dispatcher, text, keyboard)
+    if delivered:
         record.state = STATE_ALERTED
         record.alert_count += 1
         record.ai_realert_count += 1
@@ -265,7 +385,8 @@ def _maybe_realert(record, gem, registry, dispatcher, execution_mode: str, now: 
         record.baseline_price = record.last_price or record.baseline_price
         record.milestones = []
         print(f"[worker re-alert] ⏭→🔁 {record.symbol} re-flagged after skip: {reasons}")
-    registry.upsert(record)
+    # A delivered re-alert syncs immediately so a restart cannot re-fire it.
+    registry.upsert(record, sync=delivered)
 
 
 def _drain_telegram_callbacks(dispatcher, registry, offset_box: list[int]) -> None:
@@ -395,6 +516,18 @@ def run_continuous_meme_worker(
             print(f"[worker sync] startup pull merged {pulled} record(s) from Neon.")
     except Exception as pull_err:
         print(f"[worker sync] startup pull skipped: {pull_err}")
+
+    # Discovery flood control + durable-history seed (survives restarts).
+    discovery_cooldown = parse_discovery_cooldown(os.getenv(DISCOVERY_COOLDOWN_ENV))
+    discovery_per_hour = parse_discovery_alerts_per_hour(os.getenv(DISCOVERY_PER_HOUR_ENV))
+    discovery_alert_times = _seed_discovery_alert_times(registry)
+    print(f"[worker throttle] discovery cards: min gap {discovery_cooldown}s · max {discovery_per_hour}/hour "
+          f"(seeded {len(discovery_alert_times)} recent send(s) from registry).")
+    if not getattr(neon, "is_configured", False):
+        print("[worker warning] DATABASE_URL/NEON_DATABASE_URL is not configured: meme-token "
+              "deduplication is local-file only and will be forgotten on every restart/redeploy. "
+              "Set DATABASE_URL on this service (Neon) to make suppression durable.")
+
     next_sync_at = time.time() + sync_interval
     cycle_count = 0
 
@@ -445,7 +578,26 @@ def run_continuous_meme_worker(
                                 record.touch_from_report(gem, now=now_epoch)
                                 registry.upsert(record)
                             continue
-                        # alerted/starred: silent refresh — never a 2nd card.
+                        if int(getattr(record, "alert_count", 1) or 0) == 0:
+                            # Pending discovery delivery: held by the
+                            # throttle, or a previous Telegram send failed.
+                            # Refresh silently; retry only after the pending
+                            # delay AND with the discovery gate open — never
+                            # re-carded every poll cycle.
+                            record.touch_from_report(gem, now=now_epoch)
+                            try:
+                                last_attempt_f = float(record.last_realert_attempt_at) if record.last_realert_attempt_at else None
+                            except (TypeError, ValueError):
+                                last_attempt_f = None
+                            due = last_attempt_f is None or (now_epoch - last_attempt_f) >= PENDING_ALERT_RETRY_SECONDS
+                            if due and _discovery_gate_open(discovery_alert_times, now_epoch, discovery_cooldown, discovery_per_hour):
+                                if _attempt_discovery_delivery(record, gem, registry, dispatcher, neon, execution_mode, now_epoch, persist_audit=False):
+                                    discovery_alert_times.append(now_epoch)
+                                    print(f"[worker alert] [{now_str}] Pending gem delivered: {gem.name} (${gem.symbol})")
+                            else:
+                                registry.upsert(record)
+                            continue
+                        # alerted/starred (delivered): silent refresh — never a 2nd card.
                         # (Starred milestones come from the tracking pass,
                         # which re-audits on its own cadence.)
                         record.touch_from_report(gem, now=now_epoch)
@@ -455,23 +607,24 @@ def run_continuous_meme_worker(
                     safety_pct = max(0, min(100, 100 - int(gem.risk_score)))
                     print(f"[worker alert] [{now_str}] Verified Gem Discovered: {gem.name} (${gem.symbol}) — Safety: {safety_pct}%")
 
-                    # 1. Persist to Neon audit table (checked, audit B2)
-                    persisted = _persist_audit(neon, gem, execution_mode)
-
-                    # 2. Dispatch Telegram card with ⭐ Star / ⏭ Skip (checked, audit B2)
-                    alerted = True
-                    if settings.telegram_bot_token and settings.telegram_chat_id:
-                        tg_text, keyboard = build_meme_card(gem, execution_mode)
-                        alerted = _telegram_ok(dispatcher, tg_text, keyboard)
-
-                    if persisted and alerted:
-                        # Only now is the token registered: a failed
-                        # persist/alert is retried next cycle (audit B2),
-                        # and a registered token is never carded twice —
-                        # even across restarts (persistent registry).
-                        registry.upsert(MemeTokenRecord.create_from_report(gem, now=now_epoch))
-                    else:
-                        print(f"[worker retry] {address}: persisted={persisted} alerted={alerted} — will retry next cycle.")
+                    # Brand-new token. Create the pending record FIRST so
+                    # suppression is durable before any card can be sent:
+                    # _attempt_discovery_delivery marks it delivered and
+                    # syncs it to Neon before touching Telegram, and the
+                    # token_audits persist no longer gates registration
+                    # (its failure previously caused the same card to be
+                    # resent every cycle).
+                    record = MemeTokenRecord.create_from_report(gem, now=now_epoch)
+                    record.alert_count = 0
+                    record.last_alert_at = None
+                    record.last_realert_attempt_at = now_epoch
+                    if not _discovery_gate_open(discovery_alert_times, now_epoch, discovery_cooldown, discovery_per_hour):
+                        registry.upsert(record)
+                        print(f"[worker suppress] {gem.symbol} ({address}) held pending — discovery throttle "
+                              f"active (max {discovery_per_hour}/hour, min gap {discovery_cooldown}s).")
+                        continue
+                    if _attempt_discovery_delivery(record, gem, registry, dispatcher, neon, execution_mode, now_epoch, persist_audit=True):
+                        discovery_alert_times.append(now_epoch)
                 except Exception as gem_err:
                     # One bad gem must not abort the rest of the cycle, and
                     # it is not registered (audit B2/B9).
