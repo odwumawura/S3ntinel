@@ -1,0 +1,52 @@
+name: Crypto alerts
+
+on:
+  schedule:
+    # 15 minutes. See agent/SETUP.md for the GitHub-minutes math —
+    # switch to '0 * * * *' (hourly) if your repo is PRIVATE.
+    - cron: '*/15 * * * *'
+  workflow_dispatch:        # manual "Run workflow" button
+
+# never let two runs overlap and fight over the state file
+concurrency:
+  group: crypto-alerts
+  cancel-in-progress: false
+
+permissions:
+  contents: write           # needed to commit state back
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: Install deps
+        run: pip install -r agent/requirements.txt
+
+      - name: Check and alert
+        env:
+          TELEGRAM_TOKEN:   ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python agent/run_alerts.py --notify
+
+      - name: Persist state
+        if: always()
+        run: |
+          set -e
+          git config user.name  "crypto-alert-bot"
+          git config user.email "actions@github.com"
+          git add agent/state agent/journal 2>/dev/null || true
+          if git diff --staged --quiet; then
+            echo "no state change"
+          else
+            git commit -m "state: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            git pull --rebase --autostash origin ${GITHUB_REF_NAME} || true
+            git push || echo "push failed (non-fatal)"
+          fi

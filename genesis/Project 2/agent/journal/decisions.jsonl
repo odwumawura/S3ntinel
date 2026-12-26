@@ -1,0 +1,1 @@
+{"ts": "2026-09-28T13:09:14+00:00", "decision": "Test entry: no position change", "reasoning": "Verifying journal writes correctly.", "confidence_1_10": null, "invalidation_condition": null, "context": {"price": 83358.04, "drawdown": -33.2, "regime": "recovery / contested", "alerts": ["Macro headwind active", "Historical base rate for this state"]}}

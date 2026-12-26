@@ -1,0 +1,353 @@
+{
+ "taken_at": "2026-09-28T13:09:14+00:00",
+ "evidence": [
+  {
+   "key": "onchain.hashrate",
+   "label": "Hash rate (network security)",
+   "value": {
+    "current": 963510927.7965306,
+    "chg30d": 16.716303365721497,
+    "chg365d": -17.473832234499575
+   },
+   "display": "964 EH/s  (+16.7% 30d, -17.5% 1y)",
+   "source": "https://api.blockchain.info/charts/hash-rate?timespan=1year&format=json",
+   "as_of": "2026-09-27T00:00:00+00:00",
+   "family": "onchain",
+   "confidence": "high",
+   "note": "Miners expanding \u2014 bearish capitulation unlikely",
+   "stale": false
+  },
+  {
+   "key": "onchain.active_addresses",
+   "label": "Active addresses (demand proxy)",
+   "value": {
+    "current": 416118.0,
+    "chg30d": -19.713133020380525,
+    "chg365d": -9.250943762444475
+   },
+   "display": "416,118  (-19.7% 30d, -9.3% 1y)",
+   "source": "https://api.blockchain.info/charts/n-unique-addresses?timespan=1year&format=json",
+   "as_of": "2026-09-27T00:00:00+00:00",
+   "family": "onchain",
+   "confidence": "high",
+   "note": "Usage contracting \u2014 weak organic demand",
+   "stale": false
+  },
+  {
+   "key": "onchain.tx_volume",
+   "label": "On-chain transfer volume",
+   "value": {
+    "current": 2919727552.6012173,
+    "chg30d": -76.34011308451016,
+    "chg365d": -35.599211696971054
+   },
+   "display": "$2.92B/day  (-76.3% 30d, -35.6% 1y)",
+   "source": "https://api.blockchain.info/charts/estimated-transaction-volume-usd?timespan=1year&format=json",
+   "as_of": "2026-09-27T00:00:00+00:00",
+   "family": "onchain",
+   "confidence": "medium",
+   "note": "Settlement demand falling  [data caveat: blockchain.info's USD volume estimate is noisy month-to-month; treat large swings as indicative only]",
+   "stale": false
+  },
+  {
+   "key": "onchain.miners_revenue",
+   "label": "Miner revenue",
+   "value": {
+    "current": 40876415.46446575,
+    "chg30d": 7.968355715662501,
+    "chg365d": -29.149793680133563
+   },
+   "display": "$40.9M/day  (+8.0% 30d, -29.1% 1y)",
+   "source": "https://api.blockchain.info/charts/miners-revenue?timespan=1year&format=json",
+   "as_of": "2026-09-27T00:00:00+00:00",
+   "family": "onchain",
+   "confidence": "high",
+   "note": "Miner economics improving",
+   "stale": false
+  },
+  {
+   "key": "onchain.mempool",
+   "label": "Mempool backlog",
+   "value": {
+    "current": 37679416.0,
+    "chg30d": -4.686631956345799,
+    "chg365d": 1895.8211053407847
+   },
+   "display": "37.7 MB  (-4.7% 30d, +1895.8% 1y)",
+   "source": "https://api.blockchain.info/charts/mempool-size?timespan=1year&format=json",
+   "as_of": "2026-09-28T04:45:00+00:00",
+   "family": "onchain",
+   "confidence": "high",
+   "note": "Normal",
+   "stale": false
+  },
+  {
+   "key": "onchain.fees",
+   "label": "Recommended fee",
+   "value": {
+    "fastestFee": 1,
+    "halfHourFee": 1,
+    "hourFee": 1,
+    "economyFee": 1,
+    "minimumFee": 1
+   },
+   "display": "1 sat/vB (fastest)",
+   "source": "https://mempool.space/api/v1/fees/recommended",
+   "as_of": "2026-09-28T13:09:13+00:00",
+   "family": "onchain",
+   "confidence": "high",
+   "note": "Cheap blockspace = low urgency",
+   "stale": false
+  },
+  {
+   "key": "onchain.difficulty",
+   "label": "Difficulty adjustment",
+   "value": {
+    "progressPercent": 65.47619047619048,
+    "difficultyChange": -0.8266944608843585,
+    "estimatedRetargetDate": 1791022351464,
+    "remainingBlocks": 696,
+    "remainingTime": 421399464,
+    "previousRetarget": 4.163398081310405,
+    "previousTime": 1789801745,
+    "nextRetargetHeight": 969696,
+    "timeAvg": 605459,
+    "adjustedTimeAvg": 605459,
+    "timeOffset": 0,
+    "expectedBlocks": 1332.0116666666668
+   },
+   "display": "-0.83% at next retarget (65% through epoch)",
+   "source": "https://mempool.space/api/v1/difficulty-adjustment",
+   "as_of": "2026-09-28T13:09:14+00:00",
+   "family": "onchain",
+   "confidence": "high",
+   "note": "Hashrate stable or growing",
+   "stale": false
+  },
+  {
+   "key": "market.btc_usd",
+   "label": "BTC/USD",
+   "value": 83358.04,
+   "display": "$83,358",
+   "source": "https://www.bitstamp.net/api/v2/ticker/btcusd/",
+   "as_of": "2026-09-28T13:09:14+00:00",
+   "family": "market",
+   "confidence": "high",
+   "note": "Bitstamp spot",
+   "stale": false
+  },
+  {
+   "key": "market.total_mcap",
+   "label": "Total crypto market cap",
+   "value": 2875352559287.1274,
+   "display": "$2.88T  (-4.02% 24h)",
+   "source": "https://api.coingecko.com/api/v3/global",
+   "as_of": "2026-09-28T13:09:14+00:00",
+   "family": "market",
+   "confidence": "high",
+   "note": "BTC dominance 58.1%",
+   "stale": false
+  },
+  {
+   "key": "market.btc_dominance",
+   "label": "BTC dominance",
+   "value": 58.1146503736347,
+   "display": "58.1%",
+   "source": "https://api.coingecko.com/api/v3/global",
+   "as_of": "2026-09-28T13:09:14+00:00",
+   "family": "market",
+   "confidence": "high",
+   "note": "Rising dominance = flight to quality within crypto",
+   "stale": false
+  },
+  {
+   "key": "market.tvl",
+   "label": "DeFi total value locked",
+   "value": 94362269895,
+   "display": "$94.4B  (+0.3% 7d, +9.3% 30d)",
+   "source": "https://api.llama.fi/v2/historicalChainTvl",
+   "as_of": "2026-09-28T13:09:14+00:00",
+   "family": "market",
+   "confidence": "high",
+   "note": "Capital returning on-chain",
+   "stale": false
+  },
+  {
+   "key": "sentiment.fng",
+   "label": "Fear & Greed index",
+   "value": 74,
+   "display": "74 (Greed)  \u2014  7d 70, 30d 69",
+   "source": "https://api.alternative.me/fng/",
+   "as_of": "2026-09-28T13:09:14+00:00",
+   "family": "sentiment",
+   "confidence": "high",
+   "note": "Greed \u2014 complacency risk",
+   "stale": false
+  },
+  {
+   "key": "derivative.funding",
+   "label": "BTC perp funding rate (OKX)",
+   "value": 0.00619132547103,
+   "display": "+0.0062% per 8h  (~+7% annualised)",
+   "source": "https://www.okx.com/api/v5/public/funding-rate?instId=BTC-USD-SWAP",
+   "as_of": "2026-09-28T13:09:14+00:00",
+   "family": "derivative",
+   "confidence": "high",
+   "note": "Balanced positioning",
+   "stale": false
+  },
+  {
+   "key": "macro.dxy",
+   "label": "US Dollar Index",
+   "value": 101.1719970703125,
+   "display": "101.17  (+2.0% 30d)",
+   "source": "https://finance.yahoo.com/quote/DX-Y.NYB",
+   "as_of": "2026-09-28T13:09:14+00:00",
+   "family": "macro",
+   "confidence": "high",
+   "note": "Strong dollar usually pressures crypto",
+   "stale": false
+  },
+  {
+   "key": "macro.ust10y",
+   "label": "US 10-year yield",
+   "value": 5.213000297546387,
+   "display": "5.213%  (+11.6% 30d)",
+   "source": "https://finance.yahoo.com/quote/%5ETNX",
+   "as_of": "2026-09-28T13:09:14+00:00",
+   "family": "macro",
+   "confidence": "high",
+   "note": "Rising yields raise the bar for non-yielding assets",
+   "stale": false
+  },
+  {
+   "key": "macro.spy",
+   "label": "S&P 500 (SPY)",
+   "value": 771.3499755859375,
+   "display": "$771.35  (+0.7% 30d)",
+   "source": "https://finance.yahoo.com/quote/SPY",
+   "as_of": "2026-09-28T13:09:14+00:00",
+   "family": "macro",
+   "confidence": "high",
+   "note": "Risk-asset beta check",
+   "stale": false
+  },
+  {
+   "key": "macro.gold",
+   "label": "Gold (GLD)",
+   "value": 393.4100036621094,
+   "display": "$393.41  (-6.6% 30d)",
+   "source": "https://finance.yahoo.com/quote/GLD",
+   "as_of": "2026-09-28T13:09:14+00:00",
+   "family": "macro",
+   "confidence": "high",
+   "note": "Safe-haven comparison",
+   "stale": false
+  },
+  {
+   "key": "news.digest",
+   "label": "News flow",
+   "value": {
+    "total": 122,
+    "by_topic": {
+     "regulation": 37,
+     "hack/exploit": 21,
+     "macro/rates": 12,
+     "whale/large holder": 11,
+     "ETF/flows": 6,
+     "exchange/venue": 6,
+     "protocol/upgrade": 4
+    }
+   },
+   "display": "regulation: 37 \u00b7 hack/exploit: 21 \u00b7 macro/rates: 12 \u00b7 whale/large holder: 11 \u00b7 ETF/flows: 6 \u00b7 exchange/venue: 6 \u00b7 protocol/upgrade: 4",
+   "source": "CoinDesk + Cointelegraph + The Block + Decrypt + Bitcoin Magazine",
+   "as_of": "2026-09-28T13:09:14+00:00",
+   "family": "news",
+   "confidence": "high",
+   "note": "122 headlines scanned across 5 feeds",
+   "stale": false
+  }
+ ],
+ "signals": {
+  "price": 83358.04,
+  "ath": 124728.0,
+  "drawdown_pct": -33.2,
+  "above_200dma_pct": 17.6,
+  "above_200wma_pct": 27.1,
+  "ma200": 70854.0,
+  "ma1400": 65608.0,
+  "gain_to_ath_pct": 49.6,
+  "vol_30d_ann": 43.9,
+  "vol_90d_ann": 39.5,
+  "cycle_peak_date": "2025-10-06",
+  "cycle_peak_price": 124728.0,
+  "days_since_peak": 357,
+  "cycle_low_price": 58526.17,
+  "cycle_low_date": "2026-06-30",
+  "above_cycle_low_pct": 42.4,
+  "base_n": 29,
+  "base_median_further_dd": -20.1,
+  "base_pct_fell_20_more": 52.0,
+  "base_median_12m": 88.6,
+  "base_pct_negative_12m": 38.0,
+  "base_pct_new_ath_12m": 69.0,
+  "_source_health": {
+   "sources_total": 18,
+   "sources_ok": 18,
+   "failed": [],
+   "status": "healthy"
+  }
+ },
+ "regime": {
+  "name": "recovery / contested",
+  "confidence": "medium",
+  "why": "Still deeply below the peak but back above the 200-day average \u2014 a repair phase.",
+  "below_200wma": false,
+  "days_since_peak": 357
+ },
+ "alerts": [
+  {
+   "severity": "watch",
+   "title": "Macro headwind active",
+   "detail": "US 10-year yield at 5.213% is above the ~5.01% level flagged in earlier analysis as a BTC headwind threshold.",
+   "evidence_keys": [
+    "macro.ust10y"
+   ]
+  },
+  {
+   "severity": "info",
+   "title": "Historical base rate for this state",
+   "detail": "BTC has been in a similar drawdown band (roughly -33%) on 29 independent past occasions. Median further drawdown was -20.1%, 52% fell another 20%+, and 38% were still below entry 12 months later.",
+   "evidence_keys": [
+    "market.btc_usd"
+   ]
+  }
+ ],
+ "changes": [
+  {
+   "type": "no_change",
+   "detail": "Nothing material changed since the last snapshot."
+  }
+ ],
+ "contradictions": [
+  {
+   "pair": "sentiment.fng vs market.drawdown",
+   "conflict": "Fear & Greed reads 74 (greed) while BTC sits -33.2% below its all-time high.",
+   "why_it_matters": "Greed in a deep drawdown usually means leverage is rebuilding \u2014 that is the precondition for the next liquidation cascade, not a bullish confirmation.",
+   "resolution": "Weight positioning data over the sentiment survey. Watch funding and open interest."
+  },
+  {
+   "pair": "onchain.active_addresses vs price",
+   "conflict": "Active addresses are down -19.7% over 30 days while price is above its 200-day average.",
+   "why_it_matters": "Rallies without network usage have historically been driven by financial flows (ETF, leverage) rather than organic demand \u2014 more fragile to a flow reversal.",
+   "resolution": "Check ETF flows; if the rally is flow-driven, monitor flow data as the primary risk gauge."
+  },
+  {
+   "pair": "macro.ust10y vs risk assets",
+   "conflict": "US 10-year yield at 5.213% is above the ~5.01% level flagged in earlier analysis as a BTC headwind threshold.",
+   "why_it_matters": "Bitcoin pays no yield, so rising risk-free rates compete directly for capital. In Sep 2026 this level coincided with a BTC pullback.",
+   "resolution": "Treat a sustained move above ~5.0-5.2% as an active headwind until it reverses."
+  }
+ ],
+ "brief": "TRADER'S COMPANION BRIEFING \u2014 2026-09-28T13:09:14+00:00\n==============================================================================\n\nBTC $83,358   |   -33.2% from ATH ($124,728)   |   +42.4% off the 2026-06-30 low\nRegime: RECOVERY / CONTESTED  (medium confidence)\nWhy: Still deeply below the peak but back above the 200-day average \u2014 a repair phase.\n\nWHAT CHANGED SINCE LAST SNAPSHOT\n------------------------------------------------------------------------------\n  \u2022 Nothing material changed since the last snapshot.\n\nWATCH\n------------------------------------------------------------------------------\n  [watch] Macro headwind active\n        US 10-year yield at 5.213% is above the ~5.01% level flagged in earlier analysis as a BTC\n        headwind threshold.\n\nINFO\n------------------------------------------------------------------------------\n  [info] Historical base rate for this state\n        BTC has been in a similar drawdown band (roughly -33%) on 29 independent past occasions.\n        Median further drawdown was -20.1%, 52% fell another 20%+, and 38% were still below entry 12\n        months later.\n\nKEY LEVELS\n------------------------------------------------------------------------------\n  200-week MA (cycle-bottom line)     $   65,608   price is +27.1% vs this\n  200-day MA  (trend filter)          $   70,854   price is +17.6% vs this\n  June 2026 cycle low                 $   58,526   price is +42.4% vs this\n  Breakout confirmation               $   87,500\n  Full recovery (ATH)                 $  124,728   needs +49.6%\n\nWHERE THE EVIDENCE CONFLICTS  (read this before acting on anything above)\n------------------------------------------------------------------------------\n  ! sentiment.fng vs market.drawdown\n      Fear & Greed reads 74 (greed) while BTC sits -33.2% below its all-time high.\n      Why it matters: Greed in a deep drawdown usually means leverage is rebuilding \u2014 that is\n      the precondition for the next liquidation cascade, not a bullish confirmation.\n      Resolution: Weight positioning data over the sentiment survey. Watch funding and open\n      interest.\n\n  ! onchain.active_addresses vs price\n      Active addresses are down -19.7% over 30 days while price is above its 200-day average.\n      Why it matters: Rallies without network usage have historically been driven by financial\n      flows (ETF, leverage) rather than organic demand \u2014 more fragile to a flow reversal.\n      Resolution: Check ETF flows; if the rally is flow-driven, monitor flow data as the primary\n      risk gauge.\n\n  ! macro.ust10y vs risk assets\n      US 10-year yield at 5.213% is above the ~5.01% level flagged in earlier analysis as a BTC\n      headwind threshold.\n      Why it matters: Bitcoin pays no yield, so rising risk-free rates compete directly for\n      capital. In Sep 2026 this level coincided with a BTC pullback.\n      Resolution: Treat a sustained move above ~5.0-5.2% as an active headwind until it\n      reverses.\n\nHISTORICAL BASE RATES FOR THIS STATE\n------------------------------------------------------------------------------\n  Comparable historical episodes: 29  (drawdown band ~-33%)\n  Median further drawdown from here:  -20.1%\n  Fell another 20%+:                  52% of the time\n  Below entry after 12 months:        38% of the time\n  Made a new ATH within 12 months:    69% of the time\n  Median 12-month return:             +88.6%\n\n  NOTE: these are frequency statistics from a small number of independent episodes.\n  They describe the distribution, not the outcome. Bimodal, not bell-shaped.\n\nEVIDENCE TABLE  (every row carries its source)\n------------------------------------------------------------------------------\n  MARKET\n    \u2013 BTC/USD: $83,358\n        Bitstamp spot\n    \u2013 Total crypto market cap: $2.88T  (-4.02% 24h)\n        BTC dominance 58.1%\n    \u2013 BTC dominance: 58.1%\n        Rising dominance = flight to quality within crypto\n    \u2013 DeFi total value locked: $94.4B  (+0.3% 7d, +9.3% 30d)\n        Capital returning on-chain\n\n  ON-CHAIN\n    \u2013 Hash rate (network security): 964 EH/s  (+16.7% 30d, -17.5% 1y)\n        Miners expanding \u2014 bearish capitulation unlikely\n    \u2013 Active addresses (demand proxy): 416,118  (-19.7% 30d, -9.3% 1y)\n        Usage contracting \u2014 weak organic demand\n    \u2013 On-chain transfer volume: $2.92B/day  (-76.3% 30d, -35.6% 1y)\n        Settlement demand falling  [data caveat: blockchain.info's USD volume estimate is noisy month-to-month; treat large swings as indicative only]\n    \u2013 Miner revenue: $40.9M/day  (+8.0% 30d, -29.1% 1y)\n        Miner economics improving\n    \u2013 Mempool backlog: 37.7 MB  (-4.7% 30d, +1895.8% 1y)\n        Normal\n    \u2013 Recommended fee: 1 sat/vB (fastest)\n        Cheap blockspace = low urgency\n    \u2013 Difficulty adjustment: -0.83% at next retarget (65% through epoch)\n        Hashrate stable or growing\n\n  DERIVATIVES\n    \u2013 BTC perp funding rate (OKX): +0.0062% per 8h  (~+7% annualised)\n        Balanced positioning\n\n  SENTIMENT\n    \u2013 Fear & Greed index: 74 (Greed)  \u2014  7d 70, 30d 69\n        Greed \u2014 complacency risk\n\n  MACRO\n    \u2013 US Dollar Index: 101.17  (+2.0% 30d)\n        Strong dollar usually pressures crypto\n    \u2013 US 10-year yield: 5.213%  (+11.6% 30d)\n        Rising yields raise the bar for non-yielding assets\n    \u2013 S&P 500 (SPY): $771.35  (+0.7% 30d)\n        Risk-asset beta check\n    \u2013 Gold (GLD): $393.41  (-6.6% 30d)\n        Safe-haven comparison\n\n  NEWS\n    \u2013 News flow: regulation: 37 \u00b7 hack/exploit: 21 \u00b7 macro/rates: 12 \u00b7 whale/large holder: 11 \u00b7 ETF/flows: 6 \u00b7 exchange/venue: 6 \u00b7 protocol/upgrade: 4\n        122 headlines scanned across 5 feeds\n\n\nSOURCE HEALTH: 18/18 live  |  all sources responding\n\n==============================================================================\nDEFAULT RECOMMENDATION: NO ACTION.\nThis agent surfaces evidence and conflicts. It does not issue buy/sell signals,\nand it will tell you 'nothing changed' whenever that is the truth.\n=============================================================================="
+}

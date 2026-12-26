@@ -1,0 +1,7 @@
+# ephemeral API response cache — never commit, it just bloats the repo
+agent/state/cache/
+
+__pycache__/
+*.pyc
+.venv/
+.DS_Store

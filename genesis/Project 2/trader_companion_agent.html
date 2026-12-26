@@ -1,0 +1,1875 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>A trader's companion agent — design, working build, and honest limits</title>
+<style>
+:root{--bg:#0b0f18;--panel:#141b29;--panel2:#1a2334;--line:#243149;--fg:#e8edf7;--mut:#94a1b8;
+--red:#ff4d5e;--orange:#ff9f43;--green:#25c685;--blue:#4d9fff;--pur:#b07cff;--yel:#ffd93d}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);
+font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;line-height:1.65}
+.wrap{max-width:1120px;margin:0 auto;padding:34px 22px 90px}
+h1{font-size:clamp(25px,4vw,38px);line-height:1.16;margin:0 0 10px;letter-spacing:-.6px}
+h2{font-size:clamp(19px,2.5vw,26px);margin:58px 0 6px;letter-spacing:-.3px;line-height:1.25}
+h3{font-size:16.5px;margin:28px 0 8px}
+.kicker{color:var(--pur);font-weight:700;letter-spacing:2.2px;font-size:11.5px;text-transform:uppercase}
+.sub{color:var(--mut);font-size:15px;margin:0 0 24px}
+p{margin:13px 0} li{margin:8px 0} b{color:#fff}
+code{background:#1d2740;padding:2px 6px;border-radius:5px;font-size:13px;color:#cfe0ff;
+font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+pre{background:#0d1420;border:1px solid var(--line);border-radius:10px;padding:15px 17px;overflow-x:auto;
+font-size:12.2px;line-height:1.5;color:#cfe0ff;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+white-space:pre-wrap;word-break:break-word}
+.answer{background:linear-gradient(180deg,#16203180,#141b2900);border:1px solid var(--line);
+border-left:3px solid var(--pur);border-radius:12px;padding:20px 22px;margin:24px 0}
+.answer h3{margin:0 0 6px}
+.answer p{color:#dfe6f3;font-size:15px;margin:9px 0}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px;margin:22px 0;overflow:hidden}
+.chart{width:100%;height:auto;display:block}
+.cap{color:var(--mut);font-size:12.8px;margin:10px 2px 0}
+table{width:100%;border-collapse:collapse;margin:16px 0;font-size:13.6px}
+th{text-align:left;background:var(--panel2);color:#cdd7e8;font-weight:700;padding:11px 12px;
+border-bottom:1px solid var(--line);font-size:11.5px;text-transform:uppercase;letter-spacing:.7px}
+td{padding:11px 12px;border-bottom:1px solid #1d2740;vertical-align:top}
+tr:hover td{background:#16203180}
+.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;font-weight:700}
+.scroll{overflow-x:auto}
+.pill{display:inline-block;padding:2px 9px;border-radius:99px;font-size:11px;font-weight:700;white-space:nowrap}
+.p-red{background:#ff4d5e22;color:var(--red);border:1px solid #ff4d5e44}
+.p-or{background:#ff9f4322;color:var(--orange);border:1px solid #ff9f4344}
+.p-gr{background:#25c68522;color:var(--green);border:1px solid #25c68544}
+.p-bl{background:#4d9fff22;color:var(--blue);border:1px solid #4d9fff44}
+.note{background:#1a233480;border:1px solid var(--line);border-radius:12px;padding:15px 17px;
+font-size:13.6px;color:var(--mut);margin:20px 0}
+.warn{border-left:3px solid var(--orange)} .bad{border-left:3px solid var(--red)} .good{border-left:3px solid var(--green)}
+.tag{font-size:11.5px;color:var(--mut);font-weight:600}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+@media(max-width:760px){.two{grid-template-columns:1fr}}
+.foot{margin-top:64px;padding-top:22px;border-top:1px solid var(--line);color:var(--mut);font-size:12.4px}
+.steps{list-style:none;padding:0;counter-reset:s}
+.steps li{counter-increment:s;position:relative;padding-left:46px;margin:18px 0;color:#dfe6f3}
+.steps li::before{content:counter(s);position:absolute;left:0;top:-1px;width:31px;height:31px;
+background:var(--panel2);border:1px solid var(--line);border-radius:9px;color:var(--pur);
+font-weight:800;display:flex;align-items:center;justify-content:center;font-size:13.5px}
+.live{background:#0d1420;border:1px solid #25c68544;border-left:3px solid var(--green);border-radius:10px;
+padding:16px 18px;overflow-x:auto}
+.live pre{background:none;border:0;padding:0;font-size:11.6px;line-height:1.62;color:#bfe8d4}
+</style></head><body><div class="wrap">
+
+<div class="kicker">System design + working build · 28 Sep 2026</div>
+<h1>A trader's companion agent<br><span style="color:var(--mut);font-weight:400;font-size:.72em">that does the heavy lifting instead of making the decision</span></h1>
+<p class="sub">You're right that autonomy isn't the valuable part. I built the version that is:
+<code>agent/</code> in this workspace, collecting <b>18 live sources</b> on every run, and it produced the
+briefing at the bottom of this page. It also caught a real error in my own earlier analysis on its
+<b>first run</b> — which turned out to be the best possible argument for building it.</p>
+
+<div class="answer">
+<h3>The design decision that matters most</h3>
+<p><b>This agent is read-only, by choice.</b> It collects, normalises, synthesises, and hands you a briefing.
+It never places an order, never holds keys, never issues a buy/sell signal, and never predicts price.
+The default output is literally the sentence <i>"DEFAULT RECOMMENDATION: NO ACTION."</i></p>
+<p>That's not timidity — it's the correct boundary. Everything from the earlier studies says the
+prediction layer is where this fails: signals are weak, backtests overfit, and position sizing decides
+survival. But the <b>awareness</b> layer is where it succeeds. A human trader's real edge is attention,
+and no human can watch 18 sources across on-chain, derivatives, macro, news and prediction markets
+simultaneously. That's the gap worth closing.</p>
+<p><b>Where I'd stop on the autonomy ladder:</b> L1 (briefing) and L2 (alerting). Going further is only
+justified after a long paper-trading record, and the last rung — live execution — is where the earlier
+tests show the money actually gets lost.</p>
+</div>
+
+<h2>1 · The autonomy ladder</h2>
+<p>"Build an agent" is underspecified. Here's the ladder, with an honest verdict on each rung. The key
+insight: <b>the first three rungs add capability without adding new ways to lose money.</b></p>
+
+<div class="scroll"><table>
+<tr><th>Rung</th><th>What it does</th><th>Risk</th><th>What it buys you</th><th>Verdict</th></tr>
+<tr><td><b>L0 · Observer</b></td><td>Collects and displays data; you interpret</td><td>None — read-only</td><td>Saves 30–60 min/day of tab-checking</td><td><span class="pill p-gr">Build it</span></td></tr>
+<tr><td><b>L1 · Briefer</b></td><td>Adds synthesis: signals, regime, base rates, conflicts</td><td>None — read-only</td><td>Turns data into situational awareness</td><td><span class="pill p-gr">Build it — this page</span></td></tr>
+<tr><td><b>L2 · Alerter</b></td><td>Pushes notifications only on threshold crossings</td><td>Low — could cause over-trading if noisy</td><td>Removes the need to watch at all</td><td><span class="pill p-bl">Best value-per-hour</span></td></tr>
+<tr><td><b>L3 · Paper trader</b></td><td>Logs signals and simulates fills, zero real money</td><td>None financially</td><td><b>The only honest way to test an idea</b></td><td><span class="pill p-or">Essential before L4</span></td></tr>
+<tr><td><b>L4 · Live execution</b></td><td>Places real orders at real size</td><td>Severe — ruin is permanent</td><td>Execution speed you don't need on daily bars</td><td><span class="pill p-red">Where it breaks</span></td></tr>
+</table></div>
+
+<div class="note warn"><b>Why L4 is where it breaks.</b> From the bot feasibility study: a strategy with a
+genuine 55% edge, bet at 5× the optimal size, was wiped out in <b>100% of 20,000 simulations</b>. The signal
+was fine. The sizing killed it. An autonomous agent has no better information about position sizing than
+you do — and it has no fear, which is exactly the wrong trait when leverage is involved. L4 doesn't fail
+because agents can't trade. It fails because <b>execution is not the bottleneck</b> for anyone trading
+on daily bars.</div>
+
+<h2>2 · How it's actually wired</h2>
+<div class="card"><svg class="chart" preserveAspectRatio="xMidYMid meet" xmlns:xlink="http://www.w3.org/1999/xlink"  viewBox="0 0 823.5 624.960544" xmlns="http://www.w3.org/2000/svg" version="1.1">
+ <metadata>
+  <rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+   <cc:Work>
+    <dc:type rdf:resource="http://purl.org/dc/dcmitype/StillImage"/>
+    <dc:date>2026-09-28T13:08:33.632166</dc:date>
+    <dc:format>image/svg+xml</dc:format>
+    <dc:creator>
+     <cc:Agent>
+      <dc:title>Matplotlib v3.10.9, https://matplotlib.org/</dc:title>
+     </cc:Agent>
+    </dc:creator>
+   </cc:Work>
+  </rdf:RDF>
+ </metadata>
+ <defs>
+  <style type="text/css">*{stroke-linejoin: round; stroke-linecap: butt}</style>
+ </defs>
+ <g id="figure_1">
+  <g id="patch_1">
+   <path d="M 0 624.960544 
+L 823.5 624.960544 
+L 823.5 0 
+L 0 0 
+z
+" style="fill: #0f1420"/>
+  </g>
+  <g id="axes_1">
+   <g id="patch_2">
+    <path d="M 27.02295 230.817064 
+L 258.42555 230.817064 
+Q 270.56205 230.817064 270.56205 221.669464 
+L 270.56205 65.550424 
+Q 270.56205 56.402824 258.42555 56.402824 
+L 27.02295 56.402824 
+Q 14.88645 56.402824 14.88645 65.550424 
+L 14.88645 221.669464 
+Q 14.88645 230.817064 27.02295 230.817064 
+z
+" clip-path="url(#p17459120b7)" style="fill: #182031; fill-opacity: 0.501961; stroke: #4d9fff; stroke-width: 1.6; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_3">
+    <path d="M 296.0487 230.817064 
+L 527.4513 230.817064 
+Q 539.5878 230.817064 539.5878 221.669464 
+L 539.5878 65.550424 
+Q 539.5878 56.402824 527.4513 56.402824 
+L 296.0487 56.402824 
+Q 283.9122 56.402824 283.9122 65.550424 
+L 283.9122 221.669464 
+Q 283.9122 230.817064 296.0487 230.817064 
+z
+" clip-path="url(#p17459120b7)" style="fill: #182031; fill-opacity: 0.501961; stroke: #b07cff; stroke-width: 1.6; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_4">
+    <path d="M 565.07445 230.817064 
+L 796.47705 230.817064 
+Q 808.61355 230.817064 808.61355 221.669464 
+L 808.61355 65.550424 
+Q 808.61355 56.402824 796.47705 56.402824 
+L 565.07445 56.402824 
+Q 552.93795 56.402824 552.93795 65.550424 
+L 552.93795 221.669464 
+Q 552.93795 230.817064 565.07445 230.817064 
+z
+" clip-path="url(#p17459120b7)" style="fill: #182031; fill-opacity: 0.501961; stroke: #25c685; stroke-width: 1.6; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_5">
+    <path d="M 27.02295 413.769064 
+L 258.42555 413.769064 
+Q 270.56205 413.769064 270.56205 404.621464 
+L 270.56205 248.502424 
+Q 270.56205 239.354824 258.42555 239.354824 
+L 27.02295 239.354824 
+Q 14.88645 239.354824 14.88645 248.502424 
+L 14.88645 404.621464 
+Q 14.88645 413.769064 27.02295 413.769064 
+z
+" clip-path="url(#p17459120b7)" style="fill: #182031; fill-opacity: 0.501961; stroke: #ff9f43; stroke-width: 1.6; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_6">
+    <path d="M 296.0487 413.769064 
+L 527.4513 413.769064 
+Q 539.5878 413.769064 539.5878 404.621464 
+L 539.5878 248.502424 
+Q 539.5878 239.354824 527.4513 239.354824 
+L 296.0487 239.354824 
+Q 283.9122 239.354824 283.9122 248.502424 
+L 283.9122 404.621464 
+Q 283.9122 413.769064 296.0487 413.769064 
+z
+" clip-path="url(#p17459120b7)" style="fill: #182031; fill-opacity: 0.501961; stroke: #ffd93d; stroke-width: 1.6; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_7">
+    <path d="M 565.07445 413.769064 
+L 796.47705 413.769064 
+Q 808.61355 413.769064 808.61355 404.621464 
+L 808.61355 248.502424 
+Q 808.61355 239.354824 796.47705 239.354824 
+L 565.07445 239.354824 
+Q 552.93795 239.354824 552.93795 248.502424 
+L 552.93795 404.621464 
+Q 552.93795 413.769064 565.07445 413.769064 
+z
+" clip-path="url(#p17459120b7)" style="fill: #182031; fill-opacity: 0.501961; stroke: #ff4d5e; stroke-width: 1.6; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_8">
+    <path d="M 19.3365 499.451584 
+L 169.8291 499.451584 
+L 169.8291 457.982464 
+L 19.3365 457.982464 
+z
+" clip-path="url(#p17459120b7)" style="fill: #182031; fill-opacity: 0.501961; stroke: #25c685; stroke-width: 1.5; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_9">
+    <path d="M 178.7292 499.451584 
+L 329.2218 499.451584 
+L 329.2218 457.982464 
+L 178.7292 457.982464 
+z
+" clip-path="url(#p17459120b7)" style="fill: #182031; fill-opacity: 0.501961; stroke: #25c685; stroke-width: 1.5; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_10">
+    <path d="M 338.1219 499.451584 
+L 488.6145 499.451584 
+L 488.6145 457.982464 
+L 338.1219 457.982464 
+z
+" clip-path="url(#p17459120b7)" style="fill: #182031; fill-opacity: 0.501961; stroke: #4d9fff; stroke-width: 1.5; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_11">
+    <path d="M 497.5146 499.451584 
+L 648.0072 499.451584 
+L 648.0072 457.982464 
+L 497.5146 457.982464 
+z
+" clip-path="url(#p17459120b7)" style="fill: #182031; fill-opacity: 0.501961; stroke: #ff9f43; stroke-width: 1.5; stroke-linejoin: miter"/>
+   </g>
+   <g id="patch_12">
+    <path d="M 656.9073 499.451584 
+L 807.3999 499.451584 
+L 807.3999 457.982464 
+L 656.9073 457.982464 
+z
+" clip-path="url(#p17459120b7)" style="fill: #182031; fill-opacity: 0.501961; stroke: #ff4d5e; stroke-width: 1.5; stroke-linejoin: miter"/>
+   </g>
+   <g id="text_1">
+    <text style="font-weight: 700; font-size: 17px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #e8edf7" x="411.75" y="20.117344" transform="rotate(-0 411.75 20.117344)">How the agent is wired</text>
+   </g>
+   <g id="text_2">
+    <text style="font-size: 10.8px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #8b97ad" x="411.75" y="39.022384" transform="rotate(-0 411.75 39.022384)">five layers, each one only allowed to do one job</text>
+   </g>
+   <g id="text_3">
+    <text style="font-weight: 700; font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #4d9fff" x="33.9003" y="86.410425" transform="rotate(-0 33.9003 86.410425)">1 · COLLECT</text>
+   </g>
+   <g id="text_4">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="33.9003" y="108.216626" transform="rotate(-0 33.9003 108.216626)">18 public sources, no paid feed:</text>
+   </g>
+   <g id="text_5">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="33.9003" y="122.242946" transform="rotate(-0 33.9003 122.242946)">  • on-chain: blockchain.info, mempool.space</text>
+   </g>
+   <g id="text_6">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="33.9003" y="136.269266" transform="rotate(-0 33.9003 136.269266)">  • market: Bitstamp, CoinGecko, DefiLlama</text>
+   </g>
+   <g id="text_7">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="33.9003" y="150.295586" transform="rotate(-0 33.9003 150.295586)">  • derivatives: OKX funding rate</text>
+   </g>
+   <g id="text_8">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="33.9003" y="164.321906" transform="rotate(-0 33.9003 164.321906)">  • sentiment: Fear &amp; Greed, Polymarket odds</text>
+   </g>
+   <g id="text_9">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="33.9003" y="178.348226" transform="rotate(-0 33.9003 178.348226)">  • macro: DXY, 10y yield, SPY, gold</text>
+   </g>
+   <g id="text_10">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="33.9003" y="192.374546" transform="rotate(-0 33.9003 192.374546)">  • news: 5 RSS feeds, ~122 headlines / run</text>
+   </g>
+   <g id="text_11">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="33.9003" y="206.400866" transform="rotate(-0 33.9003 206.400866)">  • prediction markets: live implied odds</text>
+   </g>
+   <g id="text_12">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="33.9003" y="220.427186" transform="rotate(-0 33.9003 220.427186)">TTL cache · retry · fallback provider</text>
+   </g>
+   <g id="text_13">
+    <text style="font-weight: 700; font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #b07cff" x="302.92605" y="86.410425" transform="rotate(-0 302.92605 86.410425)">2 · NORMALISE</text>
+   </g>
+   <g id="text_14">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="302.92605" y="108.216626" transform="rotate(-0 302.92605 108.216626)">Every fact becomes an Evidence object:</text>
+   </g>
+   <g id="text_15">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="302.92605" y="136.269266" transform="rotate(-0 302.92605 136.269266)">   key  ·  label  ·  value  ·  display</text>
+   </g>
+   <g id="text_16">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="302.92605" y="150.295586" transform="rotate(-0 302.92605 150.295586)">   source URL  ·  timestamp</text>
+   </g>
+   <g id="text_17">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="302.92605" y="164.321906" transform="rotate(-0 302.92605 164.321906)">   family  ·  confidence  ·  note</text>
+   </g>
+   <g id="text_18">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="302.92605" y="192.374546" transform="rotate(-0 302.92605 192.374546)">No fact enters without provenance.</text>
+   </g>
+   <g id="text_19">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="302.92605" y="206.400866" transform="rotate(-0 302.92605 206.400866)">A claim you cannot trace is a claim</text>
+   </g>
+   <g id="text_20">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="302.92605" y="220.427186" transform="rotate(-0 302.92605 220.427186)">you cannot check. Provenance is</text>
+   </g>
+   <g id="text_21">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="302.92605" y="234.453506" transform="rotate(-0 302.92605 234.453506)">the whole point of this layer.</text>
+   </g>
+   <g id="text_22">
+    <text style="font-weight: 700; font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #25c685" x="571.9518" y="86.410425" transform="rotate(-0 571.9518 86.410425)">3 · SYNTHESISE</text>
+   </g>
+   <g id="text_23">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="571.9518" y="108.216626" transform="rotate(-0 571.9518 108.216626)">  • signals: drawdown, distance to 200d and</text>
+   </g>
+   <g id="text_24">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="571.9518" y="122.242946" transform="rotate(-0 571.9518 122.242946)">     200w MA, realised vol, cycle position</text>
+   </g>
+   <g id="text_25">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="571.9518" y="136.269266" transform="rotate(-0 571.9518 136.269266)">  • regime classifier (4 states)</text>
+   </g>
+   <g id="text_26">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="571.9518" y="150.295586" transform="rotate(-0 571.9518 150.295586)">  • base rates recomputed on 5,516 days</text>
+   </g>
+   <g id="text_27">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="571.9518" y="164.321906" transform="rotate(-0 571.9518 164.321906)">  • CONTRADICTION ENGINE — flags where</text>
+   </g>
+   <g id="text_28">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="571.9518" y="178.348226" transform="rotate(-0 571.9518 178.348226)">     two sources disagree with each other</text>
+   </g>
+   <g id="text_29">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="571.9518" y="192.374546" transform="rotate(-0 571.9518 192.374546)">  • change detection vs the last run</text>
+   </g>
+   <g id="text_30">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="571.9518" y="206.400866" transform="rotate(-0 571.9518 206.400866)">  • severity-ranked alerts (act/watch/info)</text>
+   </g>
+   <g id="text_31">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="571.9518" y="220.427186" transform="rotate(-0 571.9518 220.427186)">  • source-health check on every run</text>
+   </g>
+   <g id="text_32">
+    <text style="font-weight: 700; font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #ff9f43" x="33.9003" y="269.362425" transform="rotate(-0 33.9003 269.362425)">4 · BRIEF</text>
+   </g>
+   <g id="text_33">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="33.9003" y="291.168626" transform="rotate(-0 33.9003 291.168626)">One page, fixed structure:</text>
+   </g>
+   <g id="text_34">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="33.9003" y="305.194946" transform="rotate(-0 33.9003 305.194946)">  • headline state</text>
+   </g>
+   <g id="text_35">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="33.9003" y="319.221266" transform="rotate(-0 33.9003 319.221266)">  • what changed since last run</text>
+   </g>
+   <g id="text_36">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="33.9003" y="333.247586" transform="rotate(-0 33.9003 333.247586)">  • alerts by severity</text>
+   </g>
+   <g id="text_37">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="33.9003" y="347.273906" transform="rotate(-0 33.9003 347.273906)">  • key levels (computed live)</text>
+   </g>
+   <g id="text_38">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="33.9003" y="361.300226" transform="rotate(-0 33.9003 361.300226)">  • conflicts + proposed resolution</text>
+   </g>
+   <g id="text_39">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="33.9003" y="375.326546" transform="rotate(-0 33.9003 375.326546)">  • base rates for this exact state</text>
+   </g>
+   <g id="text_40">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="33.9003" y="389.352866" transform="rotate(-0 33.9003 389.352866)">  • evidence table with sources</text>
+   </g>
+   <g id="text_41">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="33.9003" y="403.379186" transform="rotate(-0 33.9003 403.379186)">DEFAULT OUTPUT: "NO ACTION."</text>
+   </g>
+   <g id="text_42">
+    <text style="font-weight: 700; font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #ffd93d" x="302.92605" y="269.362425" transform="rotate(-0 302.92605 269.362425)">5 · HUMAN</text>
+   </g>
+   <g id="text_43">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="302.92605" y="291.168626" transform="rotate(-0 302.92605 291.168626)">The trader decides. Always.</text>
+   </g>
+   <g id="text_44">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="302.92605" y="319.221266" transform="rotate(-0 302.92605 319.221266)">The agent never:</text>
+   </g>
+   <g id="text_45">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="302.92605" y="333.247586" transform="rotate(-0 302.92605 333.247586)">   ✗ places an order</text>
+   </g>
+   <g id="text_46">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="302.92605" y="347.273906" transform="rotate(-0 302.92605 347.273906)">   ✗ holds keys or funds</text>
+   </g>
+   <g id="text_47">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="302.92605" y="361.300226" transform="rotate(-0 302.92605 361.300226)">   ✗ issues buy / sell signals</text>
+   </g>
+   <g id="text_48">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="302.92605" y="375.326546" transform="rotate(-0 302.92605 375.326546)">   ✗ predicts price</text>
+   </g>
+   <g id="text_49">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="302.92605" y="403.379186" transform="rotate(-0 302.92605 403.379186)">It prepares the ground. You decide.</text>
+   </g>
+   <g id="text_50">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="302.92605" y="417.405506" transform="rotate(-0 302.92605 417.405506)">That boundary is the design.</text>
+   </g>
+   <g id="text_51">
+    <text style="font-weight: 700; font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #ff4d5e" x="571.9518" y="269.362425" transform="rotate(-0 571.9518 269.362425)">THE JOURNAL</text>
+   </g>
+   <g id="text_52">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="571.9518" y="291.168626" transform="rotate(-0 571.9518 291.168626)">Every decision written down BEFORE</text>
+   </g>
+   <g id="text_53">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="571.9518" y="305.194946" transform="rotate(-0 571.9518 305.194946)">it is acted on:</text>
+   </g>
+   <g id="text_54">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="571.9518" y="319.221266" transform="rotate(-0 571.9518 319.221266)">   • the decision</text>
+   </g>
+   <g id="text_55">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="571.9518" y="333.247586" transform="rotate(-0 571.9518 333.247586)">   • the reasoning</text>
+   </g>
+   <g id="text_56">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="571.9518" y="347.273906" transform="rotate(-0 571.9518 347.273906)">   • confidence (1–10)</text>
+   </g>
+   <g id="text_57">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="571.9518" y="361.300226" transform="rotate(-0 571.9518 361.300226)">   • the invalidation condition</text>
+   </g>
+   <g id="text_58">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="571.9518" y="375.326546" transform="rotate(-0 571.9518 375.326546)">   • the snapshot it was based on</text>
+   </g>
+   <g id="text_59">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="571.9518" y="403.379186" transform="rotate(-0 571.9518 403.379186)">Scored later against what happened.</text>
+   </g>
+   <g id="text_60">
+    <text style="font-size: 9.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="571.9518" y="417.405506" transform="rotate(-0 571.9518 417.405506)">This is the part that compounds.</text>
+   </g>
+   <g id="text_61">
+    <text style="font-weight: 700; font-size: 13.5px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #ff4d5e" x="411.75" y="447.615184" transform="rotate(-0 411.75 447.615184)">THE AUTONOMY LADDER — and where to stop</text>
+   </g>
+   <g id="text_62">
+    <text style="font-weight: 700; font-size: 9.6px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #25c685" x="26.6184" y="470.789104" transform="rotate(-0 26.6184 470.789104)">L0 · Observer</text>
+   </g>
+   <g id="text_63">
+    <text style="font-size: 8.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="26.6184" y="485.425264" transform="rotate(-0 26.6184 485.425264)">collects, displays</text>
+   </g>
+   <g id="text_64">
+    <text style="font-style: italic; font-size: 7.8px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #25c685" x="26.6184" y="496.402384" transform="rotate(-0 26.6184 496.402384)">no new failure modes</text>
+   </g>
+   <g id="text_65">
+    <text style="font-weight: 700; font-size: 9.6px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #25c685" x="186.0111" y="470.789104" transform="rotate(-0 186.0111 470.789104)">L1 · Briefer</text>
+   </g>
+   <g id="text_66">
+    <text style="font-size: 8.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="186.0111" y="485.425264" transform="rotate(-0 186.0111 485.425264)">adds synthesis + conflicts</text>
+   </g>
+   <g id="text_67">
+    <text style="font-style: italic; font-size: 7.8px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #25c685" x="186.0111" y="496.402384" transform="rotate(-0 186.0111 496.402384)">← BUILT HERE</text>
+   </g>
+   <g id="text_68">
+    <text style="font-weight: 700; font-size: 9.6px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #4d9fff" x="345.4038" y="470.789104" transform="rotate(-0 345.4038 470.789104)">L2 · Alerter</text>
+   </g>
+   <g id="text_69">
+    <text style="font-size: 8.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="345.4038" y="485.425264" transform="rotate(-0 345.4038 485.425264)">pushes crossings only</text>
+   </g>
+   <g id="text_70">
+    <text style="font-style: italic; font-size: 7.8px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #4d9fff" x="345.4038" y="496.402384" transform="rotate(-0 345.4038 496.402384)">best value per hour</text>
+   </g>
+   <g id="text_71">
+    <text style="font-weight: 700; font-size: 9.6px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #ff9f43" x="504.7965" y="470.789104" transform="rotate(-0 504.7965 470.789104)">L3 · Paper trader</text>
+   </g>
+   <g id="text_72">
+    <text style="font-size: 8.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="504.7965" y="485.425264" transform="rotate(-0 504.7965 485.425264)">signals logged, no money</text>
+   </g>
+   <g id="text_73">
+    <text style="font-style: italic; font-size: 7.8px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #ff9f43" x="504.7965" y="496.402384" transform="rotate(-0 504.7965 496.402384)">the only honest test</text>
+   </g>
+   <g id="text_74">
+    <text style="font-weight: 700; font-size: 9.6px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #ff4d5e" x="664.1892" y="470.789104" transform="rotate(-0 664.1892 470.789104)">L4 · Live execution</text>
+   </g>
+   <g id="text_75">
+    <text style="font-size: 8.2px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #c9d5e8" x="664.1892" y="485.425264" transform="rotate(-0 664.1892 485.425264)">real size, real ruin</text>
+   </g>
+   <g id="text_76">
+    <text style="font-style: italic; font-size: 7.8px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #ff4d5e" x="664.1892" y="496.402384" transform="rotate(-0 664.1892 496.402384)">where it actually breaks</text>
+   </g>
+   <g id="text_77">
+    <text style="font-size: 9.5px; font-family: 'DejaVu Sans'; fill: #8b97ad" transform="translate(100.164102 516.194232)">L0–L2 make you faster and better informed without introducing new ways to lose money. L3 is the only honest way to test an idea.</text>
+    <text style="font-size: 9.5px; font-family: 'DejaVu Sans'; fill: #8b97ad" transform="translate(79.991445 531.163264)">L4 is where position sizing, slippage and fat tails decide the outcome — not signal quality. Build backwards from L1, never forward from L4.</text>
+   </g>
+   <g id="text_78">
+    <text style="font-size: 9.6px; font-family: 'DejaVu Sans'; fill: #25c685" transform="translate(125.56725 556.286104)">Everything above L0 was built and run in this project. The L1 briefing collected all 18 sources live — and it found a real</text>
+    <text style="font-size: 9.6px; font-family: 'DejaVu Sans'; fill: #25c685" transform="translate(195.522 571.412704)">error in my own earlier analysis on its first run. That is the actual argument for building it.</text>
+   </g>
+   <g id="patch_13">
+    <path d="M 268.113762 143.609944 
+Q 277.236952 143.609944 284.794894 143.609944 
+" clip-path="url(#p17459120b7)" style="fill: none; stroke: #8b97ad; stroke-width: 1.4; stroke-linecap: round"/>
+    <path d="M 279.194894 140.809944 
+L 284.794894 143.609944 
+L 279.194894 146.409944 
+z
+" clip-path="url(#p17459120b7)" style="fill: #8b97ad; stroke: #8b97ad; stroke-width: 1.4; stroke-linecap: round"/>
+   </g>
+   <g id="patch_14">
+    <path d="M 537.139512 143.609944 
+Q 546.262702 143.609944 553.820644 143.609944 
+" clip-path="url(#p17459120b7)" style="fill: none; stroke: #8b97ad; stroke-width: 1.4; stroke-linecap: round"/>
+    <path d="M 548.220644 140.809944 
+L 553.820644 143.609944 
+L 548.220644 146.409944 
+z
+" clip-path="url(#p17459120b7)" style="fill: #8b97ad; stroke: #8b97ad; stroke-width: 1.4; stroke-linecap: round"/>
+   </g>
+   <g id="patch_15">
+    <path d="M 268.113762 326.561944 
+Q 277.236952 326.561944 284.794894 326.561944 
+" clip-path="url(#p17459120b7)" style="fill: none; stroke: #8b97ad; stroke-width: 1.4; stroke-linecap: round"/>
+    <path d="M 279.194894 323.761944 
+L 284.794894 326.561944 
+L 279.194894 329.361944 
+z
+" clip-path="url(#p17459120b7)" style="fill: #8b97ad; stroke: #8b97ad; stroke-width: 1.4; stroke-linecap: round"/>
+   </g>
+   <g id="patch_16">
+    <path d="M 537.139512 326.561944 
+Q 546.262702 326.561944 553.820644 326.561944 
+" clip-path="url(#p17459120b7)" style="fill: none; stroke: #8b97ad; stroke-width: 1.4; stroke-linecap: round"/>
+    <path d="M 548.220644 323.761944 
+L 553.820644 326.561944 
+L 548.220644 329.361944 
+z
+" clip-path="url(#p17459120b7)" style="fill: #8b97ad; stroke: #8b97ad; stroke-width: 1.4; stroke-linecap: round"/>
+   </g>
+   <g id="patch_17">
+    <path d="M 678.753 225.464884 
+Q 678.753 221.363975 678.753 218.828313 
+" clip-path="url(#p17459120b7)" style="fill: none; stroke: #25c685; stroke-width: 1.4; stroke-linecap: round"/>
+    <path d="M 675.953 224.428313 
+L 678.753 218.828313 
+L 681.553 224.428313 
+z
+" clip-path="url(#p17459120b7)" style="fill: #25c685; stroke: #25c685; stroke-width: 1.4; stroke-linecap: round"/>
+   </g>
+   <g id="patch_18">
+    <path d="M 140.7015 225.464884 
+Q 140.7015 221.363975 140.7015 218.828313 
+" clip-path="url(#p17459120b7)" style="fill: none; stroke: #ff9f43; stroke-width: 1.4; stroke-linecap: round"/>
+    <path d="M 137.9015 224.428313 
+L 140.7015 218.828313 
+L 143.5015 224.428313 
+z
+" clip-path="url(#p17459120b7)" style="fill: #ff9f43; stroke: #ff9f43; stroke-width: 1.4; stroke-linecap: round"/>
+   </g>
+  </g>
+ </g>
+ <defs>
+  <clipPath id="p17459120b7">
+   <rect x="7.2" y="7.920544" width="809.1" height="609.84"/>
+  </clipPath>
+ </defs>
+</svg>
+
+<p class="cap">The five layers, the human boundary, and the autonomy ladder. Red boxes are things the
+agent is explicitly forbidden to do.</p></div>
+
+<h3>The five layers</h3>
+<ol class="steps">
+<li><b>Collect.</b> 18 sources, all free and public — no paid feed required. On-chain (blockchain.info
+charts, mempool.space fees and difficulty), market structure (Bitstamp, CoinGecko, Coinpaprika, DefiLlama
+TVL), derivatives (OKX perpetual funding), sentiment (Fear &amp; Greed, Polymarket implied odds), macro
+(DXY, 10-year yield, SPY, gold), and news (5 RSS feeds, ~122 headlines per run, auto-classified into
+7 themes).</li>
+<li><b>Normalise into Evidence objects.</b> Every fact carries: a machine key, a human label, the raw value,
+a formatted display, <b>the source URL</b>, a timestamp, a family, a confidence level, and a plain-English
+note. <b>No fact enters the system without provenance.</b> This is the layer that makes the whole thing
+auditable — you can always ask "where did that number come from?" and get an answer.</li>
+<li><b>Synthesise.</b> Signals recomputed live (drawdown, distance to 200-day and 200-week MAs, realised
+vol, cycle position). A regime classifier. Base rates recomputed against 5,516 days. The two pieces I'd
+call the actual product: the <b>contradiction engine</b> and <b>change detection</b>.</li>
+<li><b>Brief.</b> One page, fixed structure, always ending in a source-health check.</li>
+<li><b>Human.</b> You decide. The journal records why.</li>
+</ol>
+
+<h2>3 · The two features that justify the whole thing</h2>
+
+<h3>The contradiction engine</h3>
+<p>An agent that only aggregates data gives you <i>more</i> to read. An agent that tells you which
+signals <b>disagree with each other</b> gives you less. This is the part I'd defend hardest.</p>
+<p>On the very first live run it flagged three genuine conflicts:</p>
+<div class="live">
+<pre>! sentiment.fng vs market.drawdown
+    Fear &amp; Greed reads 74 (greed) while BTC sits -33.2% below its all-time high.
+    Why it matters: Greed in a deep drawdown usually means leverage is rebuilding — that is
+    the precondition for the next liquidation cascade, not a bullish confirmation.
+    Resolution: Weight positioning data over the sentiment survey. Watch funding and open interest.
+
+! onchain.active_addresses vs price
+    Active addresses are down -19.7% over 30 days while price is above its 200-day average.
+    Why it matters: Rallies without network usage have historically been driven by financial
+    flows (ETF, leverage) rather than organic demand — more fragile to a flow reversal.
+    Resolution: Check ETF flows; if the rally is flow-driven, monitor flow data as the primary risk gauge.
+
+! macro.ust10y vs risk assets
+    US 10-year yield at 5.215% is above the ~5.01% level flagged in earlier analysis as a BTC
+    headwind threshold.
+    Why it matters: Bitcoin pays no yield, so rising risk-free rates compete directly for capital.
+    Resolution: Treat a sustained move above ~5.0-5.2% as an active headwind until it reverses.</pre>
+</div>
+<p>Those three contradictions are more useful than any single metric in the evidence table. Notice what
+they have in common: <b>each one describes a rally that isn't supported by what's underneath it.</b> Price
+is up 42% off the June low, but network usage is falling, sentiment is already greedy, and the risk-free
+rate is at a level that historically pulled capital out. Any one of those alone is noise. Together, they
+are a coherent picture — and that picture is <i>not</i> the one the price chart is telling.</p>
+
+<h3>Change detection</h3>
+<p>The agent stores every snapshot and diffs against the previous run. On the second run it reported
+<code>Price: $83,362 -> $83,345</code>. Boring — and that's correct. The value isn't in reporting movement,
+it's in <b>not</b> reporting it: sub-0.5% price moves are suppressed, so when the feed says
+<i>"nothing material changed,"</i> that's a real finding worth acting on. And when something crosses a
+threshold, it says exactly what crossed and by how much.</p>
+
+<h2>4 · It found a real error in my earlier analysis</h2>
+<p>This is the part I didn't expect, and it's the honest case for the whole project.</p>
+<p>In the first report I wrote that the next bottom would be <b>"$50,000–$55,000, the 200-week moving
+average, a zone that has not been tested this cycle."</b> When the agent computed the 200-week MA live
+it returned <b>$65,608</b> — nowhere near $50–55k. So I went back to the raw data:</p>
+
+<div class="scroll"><table>
+<tr><th>Date</th><th class="num">BTC price</th><th class="num">200-week MA</th><th class="num">Price vs the line</th></tr>
+<tr><td>6 Oct 2025 <span class="tag">cycle peak</span></td><td class="num">$124,728</td><td class="num">$53,450</td><td class="num pos">+133.4%</td></tr>
+<tr><td>31 Dec 2025</td><td class="num">$87,496</td><td class="num">$56,829</td><td class="num pos">+54.0%</td></tr>
+<tr><td>31 Mar 2026</td><td class="num">$68,215</td><td class="num">$59,293</td><td class="num pos">+15.0%</td></tr>
+<tr><td><b>30 Jun 2026 <span class="tag">cycle low</span></b></td><td class="num">$58,526</td><td class="num">$62,470</td><td class="num neg"><b>−6.3%</b></td></tr>
+<tr><td>31 Aug 2026</td><td class="num">$78,571</td><td class="num">$64,549</td><td class="num pos">+21.7%</td></tr>
+<tr><td><b>today</b></td><td class="num">$83,358</td><td class="num">$65,608</td><td class="num pos">+27.1%</td></tr>
+</table></div>
+
+<div class="note bad"><b>Two corrections to my earlier work.</b>
+<br><br><b>1. The line is rising, and analysts were quoting stale levels.</b> The 200-week MA sits at
+$65.6k today. It passed through $50–55k in <i>early 2025</i>. The analysts I quoted in the first report —
+"bottom $50,000–$55,000, aligns with the 200-week moving average" — were repeating a level that had
+already moved up by $10–15k. <b>I passed that through without checking it against the data.</b> That's a
+citation failure, and it's exactly the kind of thing a live-computing agent catches and a static report
+cannot.
+<br><br><b>2. The zone was not untested — and my thesis was weaker than I presented it.</b> Price <b>broke
+below</b> the 200-week MA on 24 June 2026 and stayed below it for weeks. I said it "has not been tested."
+It was tested, it broke, and then price <b>reclaimed</b> it in mid-August. That changes the read
+materially: a failed breakdown that recovers is a classic bear-market-ending signal, and it makes the
+bull case stronger than I described, not weaker.</div>
+
+<div class="card"><svg class="chart" preserveAspectRatio="xMidYMid meet" xmlns:xlink="http://www.w3.org/1999/xlink"  viewBox="0 0 836.964688 422.58775" xmlns="http://www.w3.org/2000/svg" version="1.1">
+ <metadata>
+  <rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+   <cc:Work>
+    <dc:type rdf:resource="http://purl.org/dc/dcmitype/StillImage"/>
+    <dc:date>2026-09-28T13:07:50.681495</dc:date>
+    <dc:format>image/svg+xml</dc:format>
+    <dc:creator>
+     <cc:Agent>
+      <dc:title>Matplotlib v3.10.9, https://matplotlib.org/</dc:title>
+     </cc:Agent>
+    </dc:creator>
+   </cc:Work>
+  </rdf:RDF>
+ </metadata>
+ <defs>
+  <style type="text/css">*{stroke-linejoin: round; stroke-linecap: butt}</style>
+ </defs>
+ <g id="figure_1">
+  <g id="patch_1">
+   <path d="M 0 422.58775 
+L 836.964688 422.58775 
+L 836.964688 0 
+L 0 0 
+z
+" style="fill: #0f1420"/>
+  </g>
+  <g id="axes_1">
+   <g id="patch_2">
+    <path d="M 48.564688 397.741812 
+L 829.764688 397.741812 
+L 829.764688 31.837812 
+L 48.564688 31.837812 
+z
+" style="fill: #0f1420"/>
+   </g>
+   <g id="patch_3">
+    <path d="M 659.335877 397.741812 
+L 739.398128 397.741812 
+L 739.398128 31.837812 
+L 659.335877 31.837812 
+z
+" clip-path="url(#p396db470e2)" style="fill: #ff4d5e; opacity: 0.1; stroke: #ff4d5e; stroke-linejoin: miter"/>
+   </g>
+   <g id="matplotlib.axis_1">
+    <g id="xtick_1">
+     <g id="line2d_1">
+      <path d="M 128.552807 397.741812 
+L 128.552807 31.837812 
+" clip-path="url(#p396db470e2)" style="fill: none; stroke: #232c40; stroke-opacity: 0.3; stroke-width: 0.6; stroke-linecap: square"/>
+     </g>
+     <g id="line2d_2">
+      <defs>
+       <path id="m7986cf640c" d="M 0 0 
+L 0 3.5 
+" style="stroke: #8b97ad; stroke-width: 0.8"/>
+      </defs>
+      <g>
+       <use xlink:href="#m7986cf640c" x="128.552807" y="397.741812" style="fill: #8b97ad; stroke: #8b97ad; stroke-width: 0.8"/>
+      </g>
+     </g>
+     <g id="text_1">
+      <text style="font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #8b97ad" x="128.552807" y="413.100094" transform="rotate(-0 128.552807 413.100094)">2025-07</text>
+     </g>
+    </g>
+    <g id="xtick_2">
+     <g id="line2d_3">
+      <path d="M 220.476132 397.741812 
+L 220.476132 31.837812 
+" clip-path="url(#p396db470e2)" style="fill: none; stroke: #232c40; stroke-opacity: 0.3; stroke-width: 0.6; stroke-linecap: square"/>
+     </g>
+     <g id="line2d_4">
+      <g>
+       <use xlink:href="#m7986cf640c" x="220.476132" y="397.741812" style="fill: #8b97ad; stroke: #8b97ad; stroke-width: 0.8"/>
+      </g>
+     </g>
+     <g id="text_2">
+      <text style="font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #8b97ad" x="220.476132" y="413.100094" transform="rotate(-0 220.476132 413.100094)">2025-09</text>
+     </g>
+    </g>
+    <g id="xtick_3">
+     <g id="line2d_5">
+      <path d="M 310.916823 397.741812 
+L 310.916823 31.837812 
+" clip-path="url(#p396db470e2)" style="fill: none; stroke: #232c40; stroke-opacity: 0.3; stroke-width: 0.6; stroke-linecap: square"/>
+     </g>
+     <g id="line2d_6">
+      <g>
+       <use xlink:href="#m7986cf640c" x="310.916823" y="397.741812" style="fill: #8b97ad; stroke: #8b97ad; stroke-width: 0.8"/>
+      </g>
+     </g>
+     <g id="text_3">
+      <text style="font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #8b97ad" x="310.916823" y="413.100094" transform="rotate(-0 310.916823 413.100094)">2025-11</text>
+     </g>
+    </g>
+    <g id="xtick_4">
+     <g id="line2d_7">
+      <path d="M 401.357513 397.741812 
+L 401.357513 31.837812 
+" clip-path="url(#p396db470e2)" style="fill: none; stroke: #232c40; stroke-opacity: 0.3; stroke-width: 0.6; stroke-linecap: square"/>
+     </g>
+     <g id="line2d_8">
+      <g>
+       <use xlink:href="#m7986cf640c" x="401.357513" y="397.741812" style="fill: #8b97ad; stroke: #8b97ad; stroke-width: 0.8"/>
+      </g>
+     </g>
+     <g id="text_4">
+      <text style="font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #8b97ad" x="401.357513" y="413.100094" transform="rotate(-0 401.357513 413.100094)">2026-01</text>
+     </g>
+    </g>
+    <g id="xtick_5">
+     <g id="line2d_9">
+      <path d="M 488.832936 397.741812 
+L 488.832936 31.837812 
+" clip-path="url(#p396db470e2)" style="fill: none; stroke: #232c40; stroke-opacity: 0.3; stroke-width: 0.6; stroke-linecap: square"/>
+     </g>
+     <g id="line2d_10">
+      <g>
+       <use xlink:href="#m7986cf640c" x="488.832936" y="397.741812" style="fill: #8b97ad; stroke: #8b97ad; stroke-width: 0.8"/>
+      </g>
+     </g>
+     <g id="text_5">
+      <text style="font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #8b97ad" x="488.832936" y="413.100094" transform="rotate(-0 488.832936 413.100094)">2026-03</text>
+     </g>
+    </g>
+    <g id="xtick_6">
+     <g id="line2d_11">
+      <path d="M 579.273627 397.741812 
+L 579.273627 31.837812 
+" clip-path="url(#p396db470e2)" style="fill: none; stroke: #232c40; stroke-opacity: 0.3; stroke-width: 0.6; stroke-linecap: square"/>
+     </g>
+     <g id="line2d_12">
+      <g>
+       <use xlink:href="#m7986cf640c" x="579.273627" y="397.741812" style="fill: #8b97ad; stroke: #8b97ad; stroke-width: 0.8"/>
+      </g>
+     </g>
+     <g id="text_6">
+      <text style="font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #8b97ad" x="579.273627" y="413.100094" transform="rotate(-0 579.273627 413.100094)">2026-05</text>
+     </g>
+    </g>
+    <g id="xtick_7">
+     <g id="line2d_13">
+      <path d="M 669.714317 397.741812 
+L 669.714317 31.837812 
+" clip-path="url(#p396db470e2)" style="fill: none; stroke: #232c40; stroke-opacity: 0.3; stroke-width: 0.6; stroke-linecap: square"/>
+     </g>
+     <g id="line2d_14">
+      <g>
+       <use xlink:href="#m7986cf640c" x="669.714317" y="397.741812" style="fill: #8b97ad; stroke: #8b97ad; stroke-width: 0.8"/>
+      </g>
+     </g>
+     <g id="text_7">
+      <text style="font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #8b97ad" x="669.714317" y="413.100094" transform="rotate(-0 669.714317 413.100094)">2026-07</text>
+     </g>
+    </g>
+    <g id="xtick_8">
+     <g id="line2d_15">
+      <path d="M 761.637643 397.741812 
+L 761.637643 31.837812 
+" clip-path="url(#p396db470e2)" style="fill: none; stroke: #232c40; stroke-opacity: 0.3; stroke-width: 0.6; stroke-linecap: square"/>
+     </g>
+     <g id="line2d_16">
+      <g>
+       <use xlink:href="#m7986cf640c" x="761.637643" y="397.741812" style="fill: #8b97ad; stroke: #8b97ad; stroke-width: 0.8"/>
+      </g>
+     </g>
+     <g id="text_8">
+      <text style="font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #8b97ad" x="761.637643" y="413.100094" transform="rotate(-0 761.637643 413.100094)">2026-09</text>
+     </g>
+    </g>
+   </g>
+   <g id="matplotlib.axis_2">
+    <g id="ytick_1">
+     <g id="line2d_17">
+      <path d="M 48.564688 361.151412 
+L 829.764688 361.151412 
+" clip-path="url(#p396db470e2)" style="fill: none; stroke: #232c40; stroke-opacity: 0.3; stroke-width: 0.6; stroke-linecap: square"/>
+     </g>
+     <g id="line2d_18">
+      <defs>
+       <path id="mee31750c33" d="M 0 0 
+L -3.5 0 
+" style="stroke: #8b97ad; stroke-width: 0.8"/>
+      </defs>
+      <g>
+       <use xlink:href="#mee31750c33" x="48.564688" y="361.151412" style="fill: #8b97ad; stroke: #8b97ad; stroke-width: 0.8"/>
+      </g>
+     </g>
+     <g id="text_9">
+      <text style="font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: end; fill: #8b97ad" x="41.564688" y="365.330553" transform="rotate(-0 41.564688 365.330553)">$60k</text>
+     </g>
+    </g>
+    <g id="ytick_2">
+     <g id="line2d_19">
+      <path d="M 48.564688 315.413412 
+L 829.764688 315.413412 
+" clip-path="url(#p396db470e2)" style="fill: none; stroke: #232c40; stroke-opacity: 0.3; stroke-width: 0.6; stroke-linecap: square"/>
+     </g>
+     <g id="line2d_20">
+      <g>
+       <use xlink:href="#mee31750c33" x="48.564688" y="315.413412" style="fill: #8b97ad; stroke: #8b97ad; stroke-width: 0.8"/>
+      </g>
+     </g>
+     <g id="text_10">
+      <text style="font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: end; fill: #8b97ad" x="41.564688" y="319.592553" transform="rotate(-0 41.564688 319.592553)">$70k</text>
+     </g>
+    </g>
+    <g id="ytick_3">
+     <g id="line2d_21">
+      <path d="M 48.564688 269.675412 
+L 829.764688 269.675412 
+" clip-path="url(#p396db470e2)" style="fill: none; stroke: #232c40; stroke-opacity: 0.3; stroke-width: 0.6; stroke-linecap: square"/>
+     </g>
+     <g id="line2d_22">
+      <g>
+       <use xlink:href="#mee31750c33" x="48.564688" y="269.675412" style="fill: #8b97ad; stroke: #8b97ad; stroke-width: 0.8"/>
+      </g>
+     </g>
+     <g id="text_11">
+      <text style="font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: end; fill: #8b97ad" x="41.564688" y="273.854553" transform="rotate(-0 41.564688 273.854553)">$80k</text>
+     </g>
+    </g>
+    <g id="ytick_4">
+     <g id="line2d_23">
+      <path d="M 48.564688 223.937412 
+L 829.764688 223.937412 
+" clip-path="url(#p396db470e2)" style="fill: none; stroke: #232c40; stroke-opacity: 0.3; stroke-width: 0.6; stroke-linecap: square"/>
+     </g>
+     <g id="line2d_24">
+      <g>
+       <use xlink:href="#mee31750c33" x="48.564688" y="223.937412" style="fill: #8b97ad; stroke: #8b97ad; stroke-width: 0.8"/>
+      </g>
+     </g>
+     <g id="text_12">
+      <text style="font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: end; fill: #8b97ad" x="41.564688" y="228.116553" transform="rotate(-0 41.564688 228.116553)">$90k</text>
+     </g>
+    </g>
+    <g id="ytick_5">
+     <g id="line2d_25">
+      <path d="M 48.564688 178.199412 
+L 829.764688 178.199412 
+" clip-path="url(#p396db470e2)" style="fill: none; stroke: #232c40; stroke-opacity: 0.3; stroke-width: 0.6; stroke-linecap: square"/>
+     </g>
+     <g id="line2d_26">
+      <g>
+       <use xlink:href="#mee31750c33" x="48.564688" y="178.199412" style="fill: #8b97ad; stroke: #8b97ad; stroke-width: 0.8"/>
+      </g>
+     </g>
+     <g id="text_13">
+      <text style="font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: end; fill: #8b97ad" x="41.564688" y="182.378553" transform="rotate(-0 41.564688 182.378553)">$100k</text>
+     </g>
+    </g>
+    <g id="ytick_6">
+     <g id="line2d_27">
+      <path d="M 48.564688 132.461412 
+L 829.764688 132.461412 
+" clip-path="url(#p396db470e2)" style="fill: none; stroke: #232c40; stroke-opacity: 0.3; stroke-width: 0.6; stroke-linecap: square"/>
+     </g>
+     <g id="line2d_28">
+      <g>
+       <use xlink:href="#mee31750c33" x="48.564688" y="132.461412" style="fill: #8b97ad; stroke: #8b97ad; stroke-width: 0.8"/>
+      </g>
+     </g>
+     <g id="text_14">
+      <text style="font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: end; fill: #8b97ad" x="41.564688" y="136.640553" transform="rotate(-0 41.564688 136.640553)">$110k</text>
+     </g>
+    </g>
+    <g id="ytick_7">
+     <g id="line2d_29">
+      <path d="M 48.564688 86.723412 
+L 829.764688 86.723412 
+" clip-path="url(#p396db470e2)" style="fill: none; stroke: #232c40; stroke-opacity: 0.3; stroke-width: 0.6; stroke-linecap: square"/>
+     </g>
+     <g id="line2d_30">
+      <g>
+       <use xlink:href="#mee31750c33" x="48.564688" y="86.723412" style="fill: #8b97ad; stroke: #8b97ad; stroke-width: 0.8"/>
+      </g>
+     </g>
+     <g id="text_15">
+      <text style="font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: end; fill: #8b97ad" x="41.564688" y="90.902553" transform="rotate(-0 41.564688 90.902553)">$120k</text>
+     </g>
+    </g>
+    <g id="ytick_8">
+     <g id="line2d_31">
+      <path d="M 48.564688 40.985412 
+L 829.764688 40.985412 
+" clip-path="url(#p396db470e2)" style="fill: none; stroke: #232c40; stroke-opacity: 0.3; stroke-width: 0.6; stroke-linecap: square"/>
+     </g>
+     <g id="line2d_32">
+      <g>
+       <use xlink:href="#mee31750c33" x="48.564688" y="40.985412" style="fill: #8b97ad; stroke: #8b97ad; stroke-width: 0.8"/>
+      </g>
+     </g>
+     <g id="text_16">
+      <text style="font-size: 11px; font-family: 'DejaVu Sans'; text-anchor: end; fill: #8b97ad" x="41.564688" y="45.164553" transform="rotate(-0 41.564688 45.164553)">$130k</text>
+     </g>
+    </g>
+   </g>
+   <g id="line2d_33">
+    <path d="M 48.564688 65.098486 
+L 829.764688 65.098486 
+" clip-path="url(#p396db470e2)" style="fill: none; stroke-dasharray: 1.2,1.98; stroke-dashoffset: 0; stroke: #b07cff; stroke-opacity: 0.85; stroke-width: 1.2"/>
+   </g>
+   <g id="line2d_34">
+    <path d="M 48.564688 235.371912 
+L 829.764688 235.371912 
+" clip-path="url(#p396db470e2)" style="fill: none; stroke-dasharray: 1.2,1.98; stroke-dashoffset: 0; stroke: #ffd93d; stroke-opacity: 0.85; stroke-width: 1.2"/>
+   </g>
+   <g id="line2d_35">
+    <path d="M 48.564688 367.893194 
+L 829.764688 367.893194 
+" clip-path="url(#p396db470e2)" style="fill: none; stroke-dasharray: 1.2,1.98; stroke-dashoffset: 0; stroke: #ff4d5e; stroke-opacity: 0.85; stroke-width: 1.2"/>
+   </g>
+   <g id="patch_4">
+    <path d="M 48.564688 397.741812 
+L 48.564688 31.837812 
+" style="fill: none; stroke: #232c40; stroke-width: 0.8; stroke-linejoin: miter; stroke-linecap: square"/>
+   </g>
+   <g id="patch_5">
+    <path d="M 829.764688 397.741812 
+L 829.764688 31.837812 
+" style="fill: none; stroke: #232c40; stroke-width: 0.8; stroke-linejoin: miter; stroke-linecap: square"/>
+   </g>
+   <g id="patch_6">
+    <path d="M 48.564687 397.741812 
+L 829.764687 397.741812 
+" style="fill: none; stroke: #232c40; stroke-width: 0.8; stroke-linejoin: miter; stroke-linecap: square"/>
+   </g>
+   <g id="patch_7">
+    <path d="M 48.564687 31.837812 
+L 829.764687 31.837812 
+" style="fill: none; stroke: #232c40; stroke-width: 0.8; stroke-linejoin: miter; stroke-linecap: square"/>
+   </g>
+   <g id="line2d_36">
+    <path d="M 84.073778 201.887489 
+L 88.521681 200.810519 
+L 110.761195 197.098171 
+L 131.518075 194.914982 
+L 135.965978 194.615558 
+L 140.413881 193.788272 
+L 152.274955 189.683721 
+L 159.688126 187.0472 
+L 178.962372 181.142516 
+L 186.375543 179.729989 
+L 214.545595 173.20201 
+L 224.924035 171.155898 
+L 235.302475 168.643555 
+L 239.750377 166.740168 
+L 248.646183 162.746761 
+L 259.024623 158.489125 
+L 264.95516 155.600907 
+L 278.298869 148.02658 
+L 282.746771 146.207328 
+L 288.677308 143.767663 
+L 294.607846 141.476166 
+L 297.573114 140.198773 
+L 307.951554 135.333416 
+L 315.364725 132.671281 
+L 319.812628 131.512921 
+L 330.191068 130.316392 
+L 336.121605 130.480751 
+L 340.569508 130.981491 
+L 353.913217 133.69149 
+L 358.361119 134.592277 
+L 364.291657 136.137627 
+L 368.739559 137.315175 
+L 379.117999 140.239685 
+L 385.048536 141.870108 
+L 389.496439 142.967911 
+L 407.288051 147.798347 
+L 414.701222 149.196947 
+L 420.631759 150.443193 
+L 429.527565 152.435426 
+L 436.940736 154.768224 
+L 442.871273 157.492585 
+L 448.80181 161.090382 
+L 453.249713 164.333663 
+L 462.145519 171.062043 
+L 468.076056 175.62848 
+L 482.902399 186.620556 
+L 496.246107 196.99334 
+L 508.107181 205.060105 
+L 525.898793 215.871813 
+L 537.759867 224.57237 
+L 545.173038 229.916947 
+L 551.103575 233.685484 
+L 559.999381 238.661115 
+L 574.825724 248.763016 
+L 585.204164 254.054536 
+L 594.099969 257.857765 
+L 601.513141 261.659828 
+L 611.891581 266.650747 
+L 625.235289 272.499204 
+L 643.0269 279.861204 
+L 654.887975 284.642681 
+L 665.266415 289.439879 
+L 671.196952 292.209348 
+L 705.29754 305.064845 
+L 715.67598 309.491207 
+L 723.089151 313.079736 
+L 731.984957 316.573935 
+L 742.363397 319.997236 
+L 746.8113 320.06167 
+L 749.776568 319.583536 
+L 763.120277 317.66117 
+L 780.911888 314.535659 
+L 791.290328 312.739186 
+L 794.255597 311.90302 
+L 794.255597 311.90302 
+" clip-path="url(#p396db470e2)" style="fill: none; stroke-dasharray: 5.92,2.56; stroke-dashoffset: 0; stroke: #ff9f43; stroke-width: 1.6"/>
+   </g>
+   <g id="line2d_37">
+    <path d="M 84.073778 416.086091 
+L 110.761195 412.455197 
+L 140.413881 408.654084 
+L 201.201886 399.586037 
+L 250.128817 394.09003 
+L 273.850966 390.879797 
+L 290.159943 388.542627 
+L 337.60424 382.353129 
+L 362.809022 379.511965 
+L 451.767079 370.354038 
+L 468.076056 369.372703 
+L 508.107181 366.601679 
+L 565.929918 361.024304 
+L 629.683192 353.261584 
+L 677.127489 349.022034 
+L 751.259203 341.482136 
+L 794.255597 335.720268 
+L 794.255597 335.720268 
+" clip-path="url(#p396db470e2)" style="fill: none; stroke-dasharray: 6.66,2.88; stroke-dashoffset: 0; stroke: #25c685; stroke-width: 1.8"/>
+   </g>
+   <g id="text_17">
+    <text style="font-weight: 700; font-size: 8.8px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #b07cff" x="87.039047" y="58.252715" transform="rotate(-0 87.039047 58.252715)">Cycle peak $124,728</text>
+   </g>
+   <g id="text_18">
+    <text style="font-weight: 700; font-size: 8.8px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #ffd93d" x="87.039047" y="230.569422" transform="rotate(-0 87.039047 230.569422)">Breakout confirm $87,500</text>
+   </g>
+   <g id="text_19">
+    <text style="font-weight: 700; font-size: 8.8px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #ff4d5e" x="87.039047" y="364.680959" transform="rotate(-0 87.039047 364.680959)">June 2026 low $58,526</text>
+   </g>
+   <g id="patch_8">
+    <path d="M 589.93899 347.12118 
+Q 631.804557 353.974662 672.235773 360.593339 
+" style="fill: none; stroke: #ff4d5e; stroke-width: 1.3; stroke-linecap: round"/>
+    <path d="M 668.973855 358.235397 
+L 672.235773 360.593339 
+L 668.392269 361.788108 
+" style="fill: none; stroke: #ff4d5e; stroke-width: 1.3; stroke-linecap: round"/>
+   </g>
+   <g id="text_20">
+    <text style="font-weight: 700; font-size: 9px; font-family: 'DejaVu Sans'; fill: #ff4d5e" transform="translate(383.565902 322.70015)">price broke BELOW the 200-week MA</text>
+    <text style="font-weight: 700; font-size: 9px; font-family: 'DejaVu Sans'; fill: #ff4d5e" transform="translate(383.565902 332.778181)">in June 2026 — then reclaimed it.</text>
+    <text style="font-weight: 700; font-size: 9px; font-family: 'DejaVu Sans'; fill: #ff4d5e" transform="translate(383.565902 342.856212)">The 'untested bottom' thesis was wrong.</text>
+   </g>
+   <g id="patch_9">
+    <path d="M 763.176512 233.429023 
+Q 777.887102 243.315686 791.391374 252.391611 
+" style="fill: none; stroke: #25c685; stroke-width: 1.3; stroke-linecap: round"/>
+    <path d="M 789.27527 248.656092 
+L 791.391374 252.391611 
+L 787.133296 251.843183 
+" style="fill: none; stroke: #25c685; stroke-width: 1.3; stroke-linecap: round"/>
+   </g>
+   <g id="text_21">
+    <text style="font-weight: 700; font-size: 9.6px; font-family: 'DejaVu Sans'; fill: #25c685" transform="translate(698.255597 217.566692)">NOW  $83,358</text>
+    <text style="font-weight: 700; font-size: 9.6px; font-family: 'DejaVu Sans'; fill: #25c685" transform="translate(698.255597 228.316592)">-33.2% from ATH</text>
+   </g>
+   <g id="text_22">
+    <text style="font-weight: 700; font-size: 14px; font-family: 'DejaVu Sans'; text-anchor: middle; fill: #e8edf7" x="439.164688" y="17.837812" transform="rotate(-0 439.164688 17.837812)">The agent's instrument panel: price against the levels that actually changed the story</text>
+   </g>
+   <g id="line2d_38">
+    <path d="M 84.073778 152.105883 
+L 85.556413 151.191123 
+L 87.039047 153.253907 
+L 88.521681 156.496731 
+L 90.004316 171.068858 
+L 91.48695 158.106709 
+L 92.969584 152.49923 
+L 94.452218 151.707963 
+L 95.934853 131.057256 
+L 97.417487 131.125863 
+L 98.900121 138.507976 
+L 100.382755 151.986965 
+L 101.86539 150.216904 
+L 103.348024 153.208169 
+L 104.830658 152.508378 
+L 106.313293 146.964932 
+L 107.795927 157.233113 
+L 109.278561 155.687169 
+L 110.761195 156.757438 
+L 113.726464 168.416054 
+L 115.209098 173.557005 
+L 116.691732 153.208169 
+L 118.174367 150.157445 
+L 119.657001 144.270964 
+L 121.139635 146.164517 
+L 122.62227 145.725432 
+L 124.104904 144.59113 
+L 125.587538 139.852673 
+L 127.070172 145.364102 
+L 128.552807 152.087588 
+L 130.035441 137.561199 
+L 131.518075 134.07139 
+L 133.00071 141.458077 
+L 134.483344 140.5113 
+L 135.965978 135.969517 
+L 137.448612 140.296332 
+L 138.931247 137.277624 
+L 140.413881 126.574932 
+L 141.896515 104.876825 
+L 143.379149 97.796582 
+L 144.861784 98.322569 
+L 146.344418 90.679749 
+L 147.827052 87.276842 
+L 149.309687 96.92756 
+L 150.792321 92.587024 
+L 152.274955 90.039418 
+L 153.757589 95.770389 
+L 155.240224 96.255212 
+L 156.722858 98.894294 
+L 158.205492 98.446062 
+L 159.688126 86.673101 
+L 161.170761 92.152513 
+L 162.653395 94.283904 
+L 164.136029 97.458121 
+L 165.618664 96.044817 
+L 167.101298 89.1521 
+L 168.583932 95.637749 
+L 171.549201 96.630263 
+L 174.514469 117.628579 
+L 175.997104 120.926289 
+L 177.479738 113.132534 
+L 178.962372 109.359149 
+L 180.445006 113.557897 
+L 181.927641 109.455198 
+L 183.410275 98.089305 
+L 184.892909 101.931297 
+L 186.375543 102.754581 
+L 187.858178 89.879334 
+L 189.340812 92.614467 
+L 190.823446 86.234016 
+L 192.306081 71.355444 
+L 193.788715 94.068935 
+L 195.271349 98.404898 
+L 198.236618 98.20365 
+L 199.719252 103.806555 
+L 201.201886 119.334606 
+L 202.68452 112.963303 
+L 204.167155 121.154979 
+L 205.649789 100.943357 
+L 207.132423 107.799483 
+L 208.615058 116.553736 
+L 210.097692 131.839376 
+L 211.580326 124.283458 
+L 213.06296 126.638965 
+L 214.545595 120.656435 
+L 216.028229 139.953297 
+L 217.510863 137.82648 
+L 218.993498 140.37866 
+L 220.476132 135.919205 
+L 221.958766 126.799048 
+L 223.4414 124.416098 
+L 224.924035 129.044784 
+L 226.406669 129.40154 
+L 227.889303 131.441455 
+L 230.854572 122.86558 
+L 232.337206 125.458925 
+L 233.81984 114.221098 
+L 235.302475 107.154577 
+L 236.785109 104.524642 
+L 238.267743 105.105515 
+L 239.750377 108.028173 
+L 241.233012 107.822352 
+L 242.715646 101.190342 
+L 244.19828 102.83691 
+L 245.680914 99.873087 
+L 247.163549 106.381605 
+L 248.646183 106.120898 
+L 250.128817 108.256863 
+L 251.611452 119.924627 
+L 253.094086 123.199467 
+L 254.57672 117.189494 
+L 256.059354 136.939163 
+L 257.541989 133.851848 
+L 259.024623 133.929602 
+L 261.989892 112.432742 
+L 263.472526 113.868915 
+L 264.95516 92.815714 
+L 267.920429 76.167082 
+L 269.403063 75.558767 
+L 272.368331 65.098486 
+L 273.850966 80.342962 
+L 275.3336 71.424051 
+L 276.816234 78.970821 
+L 278.298869 118.758308 
+L 279.781503 128.967029 
+L 281.264137 109.18077 
+L 282.746771 108.380355 
+L 285.71204 128.784077 
+L 287.194674 140.66681 
+L 288.677308 148.579484 
+L 290.159943 145.176576 
+L 291.642577 138.480533 
+L 293.125211 129.808608 
+L 294.607846 139.907559 
+L 296.09048 143.461401 
+L 297.573114 131.953721 
+L 299.055748 127.709234 
+L 300.538383 124.832314 
+L 302.021017 111.646049 
+L 303.503651 113.704259 
+L 304.986286 119.083047 
+L 306.46892 132.287608 
+L 307.951554 140.20943 
+L 309.434188 134.501327 
+L 312.399457 130.037298 
+L 313.882091 148.25017 
+L 315.364725 171.494222 
+L 316.84736 160.521675 
+L 318.329994 172.326653 
+L 319.812628 163.220217 
+L 321.295263 167.743706 
+L 322.777897 156.679683 
+L 324.260531 150.884679 
+L 325.743165 164.409405 
+L 327.2258 170.721249 
+L 328.708434 179.946604 
+L 330.191068 203.314148 
+L 331.673702 198.603134 
+L 333.156337 204.786912 
+L 334.638971 214.323285 
+L 336.121605 210.623081 
+L 337.60424 217.195631 
+L 339.086874 239.82222 
+L 340.569508 246.531984 
+L 342.052142 248.274602 
+L 343.534777 238.559851 
+L 345.017411 231.81807 
+L 346.500045 236.144885 
+L 347.98268 221.75571 
+L 349.465314 217.877127 
+L 350.947948 219.761533 
+L 352.430582 220.132011 
+L 353.913217 222.190221 
+L 355.395851 240.901637 
+L 356.878485 217.991472 
+L 358.361119 208.057179 
+L 359.843754 214.318711 
+L 361.326388 226.91953 
+L 362.809022 227.372336 
+L 364.291657 222.085023 
+L 365.774291 220.969016 
+L 367.256925 211.611021 
+L 368.739559 214.625156 
+L 370.222194 212.361125 
+L 371.704828 222.679617 
+L 373.187462 222.729929 
+L 376.152731 240.348207 
+L 377.635365 233.803099 
+L 379.117999 241.249245 
+L 380.600634 244.702464 
+L 382.083268 232.650501 
+L 383.565902 231.603101 
+L 385.048536 230.176076 
+L 386.531171 230.619734 
+L 388.013805 235.724095 
+L 389.496439 234.891663 
+L 390.979074 236.872119 
+L 392.461708 236.304968 
+L 393.944342 233.954034 
+L 395.426976 233.679606 
+L 396.909611 237.11453 
+L 398.392245 231.30123 
+L 399.874879 235.390208 
+L 402.840148 224.156955 
+L 404.322782 221.23887 
+L 405.805416 217.072139 
+L 407.288051 206.209364 
+L 408.770685 206.959467 
+L 410.253319 218.114965 
+L 411.735953 219.221825 
+L 413.218588 221.604774 
+L 414.701222 222.190221 
+L 416.183856 219.949059 
+L 417.66649 218.471721 
+L 419.149125 199.394402 
+L 420.631759 192.186093 
+L 422.114393 198.42933 
+L 423.597028 198.685463 
+L 425.079662 200.551573 
+L 426.562296 207.307076 
+L 428.04493 212.228484 
+L 429.527565 231.639692 
+L 431.010199 226.800611 
+L 433.975468 226.256329 
+L 435.458102 228.104144 
+L 436.940736 239.639268 
+L 438.42337 231.955284 
+L 439.906005 227.893749 
+L 441.388639 227.742814 
+L 442.871273 248.956098 
+L 444.353907 250.785618 
+L 445.836542 275.918649 
+L 447.319176 283.909078 
+L 448.80181 275.776862 
+L 451.767079 301.692012 
+L 453.249713 348.367641 
+L 454.732347 312.984725 
+L 456.214982 318.862058 
+L 457.697616 314.119027 
+L 459.18025 314.983475 
+L 460.662885 320.892825 
+L 462.145519 328.892401 
+L 463.628153 332.761836 
+L 465.110787 320.847087 
+L 466.593422 316.369337 
+L 468.076056 320.938563 
+L 469.55869 320.595528 
+L 471.041324 326.994274 
+L 472.523959 331.764747 
+L 474.006593 329.258305 
+L 475.489227 324.597603 
+L 476.971862 324.716522 
+L 478.454496 326.335647 
+L 479.93713 339.974718 
+L 481.419764 342.586358 
+L 482.902399 324.588455 
+L 484.385033 326.902798 
+L 485.867667 334.312354 
+L 487.350301 329.203419 
+L 488.832936 334.756013 
+L 490.31557 320.805923 
+L 491.798204 323.024216 
+L 493.280839 303.105317 
+L 494.763473 311.315288 
+L 496.246107 324.039599 
+L 497.728741 327.90446 
+L 499.211376 333.822957 
+L 500.69401 322.489081 
+L 502.176644 315.582643 
+L 503.659279 314.516948 
+L 508.107181 309.842524 
+L 509.589816 302.464985 
+L 511.07245 293.111564 
+L 512.555084 297.447526 
+L 514.037718 309.654998 
+L 515.520353 315.774743 
+L 517.002987 313.117365 
+L 518.485621 320.398854 
+L 519.968256 325.201344 
+L 521.45089 311.374747 
+L 522.933524 313.03961 
+L 524.416158 309.462899 
+L 527.381427 332.066618 
+L 528.864061 332.240423 
+L 530.346695 333.919007 
+L 531.82933 330.365165 
+L 533.311964 323.577645 
+L 534.794598 324.094485 
+L 536.277233 329.63793 
+L 537.759867 329.390945 
+L 539.242501 327.80841 
+L 540.725135 319.991786 
+L 542.20777 320.641266 
+L 543.690404 306.54024 
+L 545.173038 310.336494 
+L 546.655673 307.125687 
+L 548.138307 301.783488 
+L 549.620941 301.367273 
+L 551.103575 312.001358 
+L 552.58621 295.073724 
+L 554.068844 296.276633 
+L 555.551478 293.376844 
+L 557.034112 291.730276 
+L 558.516747 282.902842 
+L 559.999381 289.173522 
+L 561.482015 297.918627 
+L 562.96465 288.565206 
+L 564.447284 286.392651 
+L 565.929918 277.871662 
+L 567.412552 277.59266 
+L 568.895187 281.265422 
+L 570.377821 280.474154 
+L 571.860455 275.804304 
+L 574.825724 286.493275 
+L 576.308358 289.136931 
+L 577.790992 286.552734 
+L 579.273627 277.761891 
+L 580.756261 275.66709 
+L 582.238895 276.238815 
+L 585.204164 265.499533 
+L 586.686798 263.057124 
+L 588.169432 269.597658 
+L 589.652067 268.765226 
+L 591.134701 266.633835 
+L 592.617335 259.645069 
+L 594.099969 261.735296 
+L 597.065238 272.950253 
+L 598.547872 264.758577 
+L 600.030506 273.965637 
+L 601.513141 278.283304 
+L 602.995775 281.512407 
+L 604.478409 283.630076 
+L 605.961044 284.508246 
+L 607.443678 281.24484 
+L 608.926312 280.862927 
+L 610.408946 290.481583 
+L 611.891581 284.970245 
+L 614.856849 282.230859 
+L 617.822118 295.606663 
+L 619.304752 299.317478 
+L 620.787386 299.984659 
+L 622.270021 298.206091 
+L 623.752655 299.09414 
+L 625.235289 309.40408 
+L 626.717923 330.65057 
+L 628.200558 342.647464 
+L 629.683192 343.70328 
+L 631.165826 356.384873 
+L 632.648461 357.224165 
+L 634.131095 345.985972 
+L 635.613729 347.147443 
+L 637.096363 353.442547 
+L 638.578998 354.489719 
+L 640.061632 344.876872 
+L 641.544266 345.001142 
+L 643.0269 340.84374 
+L 644.509535 335.02358 
+L 645.992169 332.418572 
+L 647.474803 335.479313 
+L 648.957438 340.828784 
+L 650.440072 347.933496 
+L 651.922706 345.201017 
+L 653.40534 341.732338 
+L 654.887975 346.345199 
+L 656.370609 343.089659 
+L 657.853243 349.024302 
+L 659.335877 356.637072 
+L 660.818512 362.540659 
+L 662.301146 361.062772 
+L 663.78378 361.42552 
+L 665.266415 363.560479 
+L 666.749049 360.40195 
+L 668.231683 367.892416 
+L 671.196952 354.386305 
+L 672.679586 349.614185 
+L 675.644855 344.744917 
+L 677.127489 342.855755 
+L 678.610123 346.006189 
+L 680.092757 350.91598 
+L 683.058026 342.333656 
+L 684.54066 343.862403 
+L 686.023294 344.029575 
+L 687.505929 350.829215 
+L 688.988563 338.393464 
+L 690.471197 339.591297 
+L 691.953832 343.825767 
+L 693.436466 343.350274 
+L 694.9191 339.232162 
+L 696.401734 339.738802 
+L 697.884369 337.310023 
+L 699.367003 331.336274 
+L 700.849637 333.33132 
+L 703.814906 342.460167 
+L 705.29754 341.447939 
+L 706.780174 336.732443 
+L 708.262809 344.238781 
+L 709.745443 343.539858 
+L 711.228077 343.339252 
+L 712.710711 339.577896 
+L 714.193346 348.262627 
+L 715.67598 348.528548 
+L 717.158614 345.143158 
+L 718.641249 345.326019 
+L 721.606517 340.110926 
+L 723.089151 341.687378 
+L 724.571786 338.841468 
+L 726.05442 338.699909 
+L 727.537054 338.935231 
+L 729.019688 343.262549 
+L 730.502323 344.947262 
+L 731.984957 345.57154 
+L 733.467591 345.517981 
+L 734.950226 347.539921 
+L 736.43286 347.311368 
+L 737.915494 348.199966 
+L 739.398128 340.639017 
+L 740.880763 339.718174 
+L 745.328665 277.336024 
+L 746.8113 283.096588 
+L 748.293934 280.119776 
+L 749.776568 274.312971 
+L 751.259203 276.37635 
+L 752.741837 274.14557 
+L 754.224471 268.399414 
+L 755.707105 279.576866 
+L 757.18974 277.748078 
+L 758.672374 280.187377 
+L 760.155008 276.210595 
+L 761.637643 281.579047 
+L 763.120277 282.016302 
+L 764.602911 263.889555 
+L 766.085545 271.154579 
+L 767.56818 270.451038 
+L 769.050814 268.124986 
+L 770.533448 273.835695 
+L 772.016082 276.769376 
+L 773.498717 277.534802 
+L 774.981351 285.552216 
+L 776.463985 282.424971 
+L 777.94662 282.165454 
+L 779.429254 284.271826 
+L 780.911888 277.976814 
+L 782.394522 289.904003 
+L 783.877157 287.336684 
+L 785.359791 286.347188 
+L 786.842425 265.656094 
+L 788.325059 264.026129 
+L 789.807694 264.407996 
+L 791.290328 239.549987 
+L 794.255597 243.39916 
+L 794.255597 243.39916 
+" clip-path="url(#p396db470e2)" style="fill: none; stroke: #4d9fff; stroke-width: 2.1; stroke-linecap: square"/>
+   </g>
+   <g id="legend_1">
+    <g id="patch_10">
+     <path d="M 55.214688 392.991812 
+L 193.524297 392.991812 
+Q 195.424297 392.991812 195.424297 391.091812 
+L 195.424297 350.209156 
+Q 195.424297 348.309156 193.524297 348.309156 
+L 55.214688 348.309156 
+Q 53.314688 348.309156 53.314688 350.209156 
+L 53.314688 391.091812 
+Q 53.314688 392.991812 55.214688 392.991812 
+L 55.214688 392.991812 
+z
+" style="fill: none; opacity: 0"/>
+    </g>
+    <g id="line2d_39">
+     <path d="M 57.114688 356.002672 
+L 66.614688 356.002672 
+L 76.114688 356.002672 
+" style="fill: none; stroke: #4d9fff; stroke-width: 2.1; stroke-linecap: square"/>
+    </g>
+    <g id="text_23">
+     <text style="font-size: 9.5px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #e8edf7" x="83.714687" y="359.327672" transform="rotate(-0 83.714687 359.327672)">BTC/USD</text>
+    </g>
+    <g id="line2d_40">
+     <path d="M 57.114688 369.946891 
+L 66.614688 369.946891 
+L 76.114688 369.946891 
+" style="fill: none; stroke-dasharray: 5.92,2.56; stroke-dashoffset: 0; stroke: #ff9f43; stroke-width: 1.6"/>
+    </g>
+    <g id="text_24">
+     <text style="font-size: 9.5px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #e8edf7" x="83.714687" y="373.271891" transform="rotate(-0 83.714687 373.271891)">200-day MA (70,768)</text>
+    </g>
+    <g id="line2d_41">
+     <path d="M 57.114688 383.891109 
+L 66.614688 383.891109 
+L 76.114688 383.891109 
+" style="fill: none; stroke-dasharray: 6.66,2.88; stroke-dashoffset: 0; stroke: #25c685; stroke-width: 1.8"/>
+    </g>
+    <g id="text_25">
+     <text style="font-size: 9.5px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #e8edf7" x="83.714687" y="387.216109" transform="rotate(-0 83.714687 387.216109)">200-week MA (65,560)</text>
+    </g>
+   </g>
+   <g id="PathCollection_1">
+    <defs>
+     <path id="m8038e56cf9" d="M 0 6.519202 
+C 1.728913 6.519202 3.387246 5.832298 4.609772 4.609772 
+C 5.832298 3.387246 6.519202 1.728913 6.519202 0 
+C 6.519202 -1.728913 5.832298 -3.387246 4.609772 -4.609772 
+C 3.387246 -5.832298 1.728913 -6.519202 0 -6.519202 
+C -1.728913 -6.519202 -3.387246 -5.832298 -4.609772 -4.609772 
+C -5.832298 -3.387246 -6.519202 -1.728913 -6.519202 0 
+C -6.519202 1.728913 -5.832298 3.387246 -4.609772 4.609772 
+C -3.387246 5.832298 -1.728913 6.519202 0 6.519202 
+z
+" style="stroke: #0f1420; stroke-width: 1.6"/>
+    </defs>
+    <g clip-path="url(#p396db470e2)">
+     <use xlink:href="#m8038e56cf9" x="794.255597" y="254.316592" style="fill: #25c685; stroke: #0f1420; stroke-width: 1.6"/>
+    </g>
+   </g>
+  </g>
+ </g>
+ <defs>
+  <clipPath id="p396db470e2">
+   <rect x="48.564688" y="31.837812" width="781.2" height="365.904"/>
+  </clipPath>
+ </defs>
+</svg>
+
+<p class="cap">The correction, visualised. Shaded red: the June 2026 period when price was below the
+200-week MA — the break and reclaim my first report missed.</p></div>
+
+<p>I'd rather show you this than quietly fix it. The error is instructive in three ways:
+<b>(a)</b> a static report decays — the numbers move even when the analysis doesn't;
+<b>(b)</b> citing an analyst's claimed level without verifying it against raw data is how errors propagate;
+<b>(c)</b> the fix is not "try harder next time," it's "compute it live every time." Which is the argument
+for the agent, made by the agent.</p>
+
+<h2>5 · The live briefing it produced</h2>
+<p>This is unedited output from the working build, run today. Not a mockup.</p>
+<div class="live"><pre>TRADER&#x27;S COMPANION BRIEFING — 2026-09-28T13:09:06+00:00
+==============================================================================
+
+BTC $83,358   |   -33.2% from ATH ($124,728)   |   +42.4% off the 2026-06-30 low
+Regime: RECOVERY / CONTESTED  (medium confidence)
+Why: Still deeply below the peak but back above the 200-day average — a repair phase.
+
+WHAT CHANGED SINCE LAST SNAPSHOT
+------------------------------------------------------------------------------
+  • Nothing material changed since the last snapshot.
+
+WATCH
+------------------------------------------------------------------------------
+  [watch] Macro headwind active
+        US 10-year yield at 5.213% is above the ~5.01% level flagged in earlier analysis as a BTC
+        headwind threshold.
+
+INFO
+------------------------------------------------------------------------------
+  [info] Historical base rate for this state
+        BTC has been in a similar drawdown band (roughly -33%) on 29 independent past occasions.
+        Median further drawdown was -20.1%, 52% fell another 20%+, and 38% were still below entry 12
+        months later.
+
+KEY LEVELS
+------------------------------------------------------------------------------
+  200-week MA (cycle-bottom line)     $   65,608   price is +27.1% vs this
+  200-day MA  (trend filter)          $   70,854   price is +17.6% vs this
+  June 2026 cycle low                 $   58,526   price is +42.4% vs this
+  Breakout confirmation               $   87,500
+  Full recovery (ATH)                 $  124,728   needs +49.6%
+
+WHERE THE EVIDENCE CONFLICTS  (read this before acting on anything above)
+------------------------------------------------------------------------------
+  ! sentiment.fng vs market.drawdown
+      Fear &amp; Greed reads 74 (greed) while BTC sits -33.2% below its all-time high.
+      Why it matters: Greed in a deep drawdown usually means leverage is rebuilding — that is
+      the precondition for the next liquidation cascade, not a bullish confirmation.
+      Resolution: Weight positioning data over the sentiment survey. Watch funding and open
+      interest.
+
+  ! onchain.active_addresses vs price
+      Active addresses are down -19.7% over 30 days while price is above its 200-day average.
+      Why it matters: Rallies without network usage have historically been driven by financial
+      flows (ETF, leverage) rather than organic demand — more fragile to a flow reversal.
+      Resolution: Check ETF flows; if the rally is flow-driven, monitor flow data as the primary
+      risk gauge.
+
+  ! macro.ust10y vs risk assets
+      US 10-year yield at 5.213% is above the ~5.01% level flagged in earlier analysis as a BTC
+      headwind threshold.
+      Why it matters: Bitcoin pays no yield, so rising risk-free rates compete directly for
+      capital. In Sep 2026 this level coincided with a BTC pullback.
+      Resolution: Treat a sustained move above ~5.0-5.2% as an active headwind until it
+      reverses.
+
+HISTORICAL BASE RATES FOR THIS STATE
+------------------------------------------------------------------------------
+  Comparable historical episodes: 29  (drawdown band ~-33%)
+  Median further drawdown from here:  -20.1%
+  Fell another 20%+:                  52% of the time
+  Below entry after 12 months:        38% of the time
+  Made a new ATH within 12 months:    69% of the time
+  Median 12-month return:             +88.6%
+
+  NOTE: these are frequency statistics from a small number of independent episodes.
+  They describe the distribution, not the outcome. Bimodal, not bell-shaped.
+
+EVIDENCE TABLE  (every row carries its source)
+------------------------------------------------------------------------------
+  MARKET
+    – BTC/USD: $83,358
+        Bitstamp spot
+    – Total crypto market cap: $2.88T  (-4.02% 24h)
+        BTC dominance 58.1%
+    – BTC dominance: 58.1%
+        Rising dominance = flight to quality within crypto
+    – DeFi total value locked: $94.4B  (+0.3% 7d, +9.3% 30d)
+        Capital returning on-chain
+
+  ON-CHAIN
+    – Hash rate (network security): 964 EH/s  (+16.7% 30d, -17.5% 1y)
+        Miners expanding — bearish capitulation unlikely
+    – Active addresses (demand proxy): 416,118  (-19.7% 30d, -9.3% 1y)
+        Usage contracting — weak organic demand
+    – On-chain transfer volume: $2.92B/day  (-76.3% 30d, -35.6% 1y)
+        Settlement demand falling  [data caveat: blockchain.info&#x27;s USD volume estimate is noisy month-to-month; treat large swings as indicative only]
+    – Miner revenue: $40.9M/day  (+8.0% 30d, -29.1% 1y)
+        Miner economics improving
+    – Mempool backlog: 37.7 MB  (-4.7% 30d, +1895.8% 1y)
+        Normal
+    – Recommended fee: 1 sat/vB (fastest)
+        Cheap blockspace = low urgency
+    – Difficulty adjustment: -0.81% at next retarget (65% through epoch)
+        Hashrate stable or growing
+
+  DERIVATIVES
+    – BTC perp funding rate (OKX): +0.0062% per 8h  (~+7% annualised)
+        Balanced positioning
+
+  SENTIMENT
+    – Fear &amp; Greed index: 74 (Greed)  —  7d 70, 30d 69
+        Greed — complacency risk
+
+  MACRO
+    – US Dollar Index: 101.17  (+2.0% 30d)
+        Strong dollar usually pressures crypto
+    – US 10-year yield: 5.213%  (+11.6% 30d)
+        Rising yields raise the bar for non-yielding assets
+    – S&amp;P 500 (SPY): $771.35  (+0.7% 30d)
+        Risk-asset beta check
+    – Gold (GLD): $393.41  (-6.6% 30d)
+        Safe-haven comparison
+
+  NEWS
+    – News flow: regulation: 39 · hack/exploit: 21 · macro/rates: 17 · whale/large holder: 13 · ETF/flows: 7 · exchange/venue: 7 · protocol/upgrade: 4
+        142 headlines scanned across 5 feeds
+
+
+SOURCE HEALTH: 18/18 live  |  all sources responding
+
+==============================================================================
+DEFAULT RECOMMENDATION: NO ACTION.
+This agent surfaces evidence and conflicts. It does not issue buy/sell signals,
+and it will tell you &#x27;nothing changed&#x27; whenever that is the truth.
+==============================================================================</pre></div>
+
+<h3>What's in that briefing and why</h3>
+<div class="scroll"><table>
+<tr><th>Section</th><th>Why it exists</th></tr>
+<tr><td>Headline state + regime</td><td>Answer "where are we?" in one line, before any detail.</td></tr>
+<tr><td>What changed since last run</td><td>The single most important section. Situational awareness is mostly about <i>deltas</i>, not levels.</td></tr>
+<tr><td>Alerts by severity</td><td>act / watch / info. Anything that isn't actionable is explicitly labelled as not actionable.</td></tr>
+<tr><td>Key levels, computed live</td><td>The 200-week MA, 200-day MA, cycle low and breakout level — all recomputed, never hardcoded. This is the section that caught my error.</td></tr>
+<tr><td>Contradictions</td><td>Where the evidence disagrees with itself, with a proposed resolution.</td></tr>
+<tr><td>Base rates for this state</td><td>29 comparable historical episodes. Frequency statistics, labelled as such, with the small-sample caveat attached.</td></tr>
+<tr><td>Evidence table with sources</td><td>Every number traceable. Includes data caveats — e.g. blockchain.info's USD volume estimate is flagged as noisy.</td></tr>
+<tr><td>Source health</td><td>Reports <code>18/18 live</code>. An agent that silently degrades is worse than no agent.</td></tr>
+<tr><td>Default: NO ACTION</td><td>Explicit anti-signal. Prevents the briefing from becoming a reason to trade.</td></tr>
+</table></div>
+
+<h2>6 · Engineering reality: the parts that actually took work</h2>
+<p>None of the difficulty was in the AI part. It was all plumbing, and anyone building this will hit
+the same four walls:</p>
+<div class="two">
+<div class="note warn"><b>Rate limits are the norm, not the exception.</b> CoinGecko's <code>/global</code>
+endpoint 429'd immediately. The fix wasn't retrying harder — it was a TTL cache per source, plus a
+<b>fallback provider</b> (Coinpaprika) so the metric survives when the primary fails. The agent now reports
+which provider answered and downgrades its confidence when using the fallback.</div>
+<div class="note warn"><b>Sources lie in different units.</b> blockchain.info returns hash rate in
+TH/s, not H/s or EH/s. My first run reported <i>"1 EH/s"</i> for a network running at 964 EH/s — a
+factor-of-1000 error that would have been invisible in a chart. Every collector now has an explicit
+unit assertion.</div>
+</div>
+<div class="two">
+<div class="note warn"><b>Some metrics are structurally noisy.</b> On-chain USD transfer volume swung
+-76% in 30 days — real, but the daily estimate from that provider is itself unreliable. Rather than
+suppress the metric, the agent flags <b>confidence: medium</b> and attaches the caveat inline. Hiding
+uncertainty is worse than showing it.</div>
+<div class="note warn"><b>Public APIs break for boring reasons.</b> Binance returns HTTP 451 (geo-blocked),
+Bybit 403. Two of the six derivatives sources I wanted are simply unavailable from this environment.
+The agent reports 18/18 live but the honest number is 18 of the 24 I originally targeted — and it says so.</div>
+</div>
+
+<div class="note good"><b>What took zero effort:</b> the analysis, the regime classification, the base
+rates. That logic already existed from the earlier studies and plugged straight in. If you take one
+engineering lesson: <b>build the data layer as if the analysis layer is free</b>, because it is.</div>
+
+<h2>7 · How to extend it (and where I'd stop)</h2>
+<div class="scroll"><table>
+<tr><th>Add this</th><th>Value</th><th>Effort</th><th>Notes</th></tr>
+<tr><td><b>L2 alerting</b> — push on threshold crossings</td><td><span class="pill p-gr">High</span></td><td>Low — the logic exists, it needs a delivery channel (Telegram, email, cron)</td><td>The natural next step. Alert on <i>crossings</i>, never on levels, or it becomes noise you ignore.</td></tr>
+<tr><td><b>Decision journal scoring</b></td><td><span class="pill p-gr">High</span></td><td>Low — the schema exists in <code>agent/journal.py</code></td><td>Record reasoning and confidence before acting, then review at 30/90 days. This is the only feedback loop that improves <i>you</i>.</td></tr>
+<tr><td><b>ETF flow data</b></td><td><span class="pill p-gr">High</span></td><td>Medium — needs a paid or scraped source</td><td>The contradiction engine explicitly asks for this. It's the biggest gap in the current build.</td></tr>
+<tr><td><b>Options skew / implied vol</b></td><td><span class="pill p-bl">Medium</span></td><td>Medium</td><td>Would sharpen the derivatidves read, which is currently one funding-rate datapoint.</td></tr>
+<tr><td><b>Exchange netflows / whale wallets</b></td><td><span class="pill p-bl">Medium</span></td><td>High — good sources are paid</td><td>The genuine upgrade to the on-chain layer. Glassnode and CryptoQuant charge for it.</td></tr>
+<tr><td><b>LLM layer for news</b></td><td><span class="pill p-or">Careful</span></td><td>Low to add, hard to trust</td><td>Currently news is classified by keyword rules — honest and transparent. An LLM would summarise better but introduces hallucination risk into a system whose whole premise is provenance. <b>Keep the keyword layer as ground truth.</b></td></tr>
+<tr><td><b>Automatic order execution</b></td><td><span class="pill p-red">Don't</span></td><td>—</td><td>Everything in the feasibility study argues against it. Execution isn't the bottleneck on daily bars, and it's where ruin lives.</td></tr>
+</table></div>
+
+<h2>8 · Honest limits of what I built</h2>
+<ul>
+<li><b>It is not a prediction system, and it isn't trying to be.</b> It tells you where you are and what
+changed. The base-rate section gives you a distribution from 29 episodes — which the earlier calibration
+work showed is worth far less than it looks.</li>
+<li><b>The regime classifier is rules-based, not learned.</b> Four states from moving-average relationships
+and drawdown depth. It's transparent and I can explain every call, which I'd take over a black box here.</li>
+<li><b>News classification is keyword-based and will mislabel things.</b> "Chainlink updates its bridge
+after a $292 million hack" tags as both protocol and hack. Deliberate tradeoff: crude but auditable.</li>
+<li><b>Sentiment data is a survey, not positioning.</b> Fear &amp; Greed is a composite of volatility,
+momentum and social stats. It said "greed" while the market was 33% below its high — that's a genuine
+limitation of the index, and the contradiction engine exists partly to catch exactly that.</li>
+<li><b>It can't see the thing that actually causes crashes.</b> Every crash in the first report started
+with leverage the data couldn't see, then a hidden counterparty failing. This agent monitors funding rates
+and can flag crowding — but FTX's balance sheet, or a Binance collateral loophole, is invisible
+until it breaks. <b>No data agent solves that problem.</b></li>
+<li><b>It runs on request, not continuously.</b> Right now you invoke it. A real deployment needs a
+scheduler; the cache TTLs are already set up for it.</li>
+</ul>
+
+<div class="answer" style="border-left-color:var(--green)">
+<h3>What I'd tell you to do with this</h3>
+<p><b>Run it.</b> <code>python3 agent/agent.py</code> — it works now, costs nothing, needs no API keys,
+and takes about 8 seconds. Run it daily. Read the <i>change</i> section first and the contradiction
+section second.</p>
+<p><b>Add alerting next (L2),</b> not execution. Crossing-based notifications on the levels it already
+computes — the 200-day MA, the 200-week MA, $87.5k, and funding-rate extremes. That's ~50 lines and it's
+where most of the practical value sits.</p>
+<p><b>Keep the journal honestly.</b> The only durable output of a system like this isn't better forecasts,
+it's a written record of your own reasoning that you can score later. Everything else in this project
+is analysis. That's the part that compounds.</p>
+<p><b>And keep it read-only.</b> The moment an agent can trade, it inherits every problem from the
+feasibility study — overfitting, sizing, fat tails — plus a machine's complete absence of fear. The
+companion role is the valuable one. The trader stays the trader.</p>
+</div>
+
+<p class="foot"><b>Build &amp; method.</b> The agent lives in <code>agent/</code>: <code>collectors.py</code>
+(data acquisition with TTL cache, retry and fallback providers), <code>evidence.py</code> (the provenance
+schema), <code>analysis.py</code> (signals, regime, base rates, contradiction engine, change detection,
+alerts), <code>agent.py</code> (orchestration and briefing), <code>journal.py</code> (decision log).
+<code>probe_sources.py</code> validates every source before it's trusted. All sources are free and public;
+no API keys are required. Base rates are recomputed on each run against the 5,516-day Bitstamp series in
+<code>data/</code>. The 200-week MA correction in section 4 is computed from that same series and
+supersedes the figures quoted from secondary sources in the first report.
+<br><br><b>Not investment advice.</b> The agent is a research and awareness tool that takes no positions
+and issues no recommendations. Its base-rate and regime outputs are descriptive statistics over a small
+number of independent historical episodes, and the calibration study showed clearly that such statistics
+have limited predictive value. Data can be wrong, delayed, or misreported by providers and downstream
+services. Do not treat any output as a reason to trade.</p>
+</div></body></html>

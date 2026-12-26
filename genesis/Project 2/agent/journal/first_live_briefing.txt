@@ -1,0 +1,126 @@
+TRADER'S COMPANION BRIEFING — 2026-09-28T13:09:06+00:00
+==============================================================================
+
+BTC $83,358   |   -33.2% from ATH ($124,728)   |   +42.4% off the 2026-06-30 low
+Regime: RECOVERY / CONTESTED  (medium confidence)
+Why: Still deeply below the peak but back above the 200-day average — a repair phase.
+
+WHAT CHANGED SINCE LAST SNAPSHOT
+------------------------------------------------------------------------------
+  • Nothing material changed since the last snapshot.
+
+WATCH
+------------------------------------------------------------------------------
+  [watch] Macro headwind active
+        US 10-year yield at 5.213% is above the ~5.01% level flagged in earlier analysis as a BTC
+        headwind threshold.
+
+INFO
+------------------------------------------------------------------------------
+  [info] Historical base rate for this state
+        BTC has been in a similar drawdown band (roughly -33%) on 29 independent past occasions.
+        Median further drawdown was -20.1%, 52% fell another 20%+, and 38% were still below entry 12
+        months later.
+
+KEY LEVELS
+------------------------------------------------------------------------------
+  200-week MA (cycle-bottom line)     $   65,608   price is +27.1% vs this
+  200-day MA  (trend filter)          $   70,854   price is +17.6% vs this
+  June 2026 cycle low                 $   58,526   price is +42.4% vs this
+  Breakout confirmation               $   87,500
+  Full recovery (ATH)                 $  124,728   needs +49.6%
+
+WHERE THE EVIDENCE CONFLICTS  (read this before acting on anything above)
+------------------------------------------------------------------------------
+  ! sentiment.fng vs market.drawdown
+      Fear & Greed reads 74 (greed) while BTC sits -33.2% below its all-time high.
+      Why it matters: Greed in a deep drawdown usually means leverage is rebuilding — that is
+      the precondition for the next liquidation cascade, not a bullish confirmation.
+      Resolution: Weight positioning data over the sentiment survey. Watch funding and open
+      interest.
+
+  ! onchain.active_addresses vs price
+      Active addresses are down -19.7% over 30 days while price is above its 200-day average.
+      Why it matters: Rallies without network usage have historically been driven by financial
+      flows (ETF, leverage) rather than organic demand — more fragile to a flow reversal.
+      Resolution: Check ETF flows; if the rally is flow-driven, monitor flow data as the primary
+      risk gauge.
+
+  ! macro.ust10y vs risk assets
+      US 10-year yield at 5.213% is above the ~5.01% level flagged in earlier analysis as a BTC
+      headwind threshold.
+      Why it matters: Bitcoin pays no yield, so rising risk-free rates compete directly for
+      capital. In Sep 2026 this level coincided with a BTC pullback.
+      Resolution: Treat a sustained move above ~5.0-5.2% as an active headwind until it
+      reverses.
+
+HISTORICAL BASE RATES FOR THIS STATE
+------------------------------------------------------------------------------
+  Comparable historical episodes: 29  (drawdown band ~-33%)
+  Median further drawdown from here:  -20.1%
+  Fell another 20%+:                  52% of the time
+  Below entry after 12 months:        38% of the time
+  Made a new ATH within 12 months:    69% of the time
+  Median 12-month return:             +88.6%
+
+  NOTE: these are frequency statistics from a small number of independent episodes.
+  They describe the distribution, not the outcome. Bimodal, not bell-shaped.
+
+EVIDENCE TABLE  (every row carries its source)
+------------------------------------------------------------------------------
+  MARKET
+    – BTC/USD: $83,358
+        Bitstamp spot
+    – Total crypto market cap: $2.88T  (-4.02% 24h)
+        BTC dominance 58.1%
+    – BTC dominance: 58.1%
+        Rising dominance = flight to quality within crypto
+    – DeFi total value locked: $94.4B  (+0.3% 7d, +9.3% 30d)
+        Capital returning on-chain
+
+  ON-CHAIN
+    – Hash rate (network security): 964 EH/s  (+16.7% 30d, -17.5% 1y)
+        Miners expanding — bearish capitulation unlikely
+    – Active addresses (demand proxy): 416,118  (-19.7% 30d, -9.3% 1y)
+        Usage contracting — weak organic demand
+    – On-chain transfer volume: $2.92B/day  (-76.3% 30d, -35.6% 1y)
+        Settlement demand falling  [data caveat: blockchain.info's USD volume estimate is noisy month-to-month; treat large swings as indicative only]
+    – Miner revenue: $40.9M/day  (+8.0% 30d, -29.1% 1y)
+        Miner economics improving
+    – Mempool backlog: 37.7 MB  (-4.7% 30d, +1895.8% 1y)
+        Normal
+    – Recommended fee: 1 sat/vB (fastest)
+        Cheap blockspace = low urgency
+    – Difficulty adjustment: -0.81% at next retarget (65% through epoch)
+        Hashrate stable or growing
+
+  DERIVATIVES
+    – BTC perp funding rate (OKX): +0.0062% per 8h  (~+7% annualised)
+        Balanced positioning
+
+  SENTIMENT
+    – Fear & Greed index: 74 (Greed)  —  7d 70, 30d 69
+        Greed — complacency risk
+
+  MACRO
+    – US Dollar Index: 101.17  (+2.0% 30d)
+        Strong dollar usually pressures crypto
+    – US 10-year yield: 5.213%  (+11.6% 30d)
+        Rising yields raise the bar for non-yielding assets
+    – S&P 500 (SPY): $771.35  (+0.7% 30d)
+        Risk-asset beta check
+    – Gold (GLD): $393.41  (-6.6% 30d)
+        Safe-haven comparison
+
+  NEWS
+    – News flow: regulation: 39 · hack/exploit: 21 · macro/rates: 17 · whale/large holder: 13 · ETF/flows: 7 · exchange/venue: 7 · protocol/upgrade: 4
+        142 headlines scanned across 5 feeds
+
+
+SOURCE HEALTH: 18/18 live  |  all sources responding
+
+==============================================================================
+DEFAULT RECOMMENDATION: NO ACTION.
+This agent surfaces evidence and conflicts. It does not issue buy/sell signals,
+and it will tell you 'nothing changed' whenever that is the truth.
+==============================================================================
