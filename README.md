@@ -113,18 +113,62 @@ npm run dev
 
 ---
 
-## 🔑 LLM Brain Configuration (env)
+## 🔑 Environment Variables
 
-The LLM brain (daemon copilot + meme re-alert gate) is **fully env-driven and model-agnostic** — any OpenAI-compatible endpoint works. Set these in `engine/.env` locally, and in your hosting dashboard (e.g. Render → Environment) for deployed services; env is read at process start, so restart/redeploy after changing it.
+Set each var **where its service runs**. Secrets belong only on the server-side engine (Render) — never in `VITE_*` vars (those are public and baked into the browser bundle) and never commit a real `.env` (no `.env.example` is shipped for the engine; values below are the contract).
 
-| Var | Required | Meaning |
+| Surface | Where to set | Timing |
 |---|---|---|
-| `LLM_API_KEY` | for a real LLM | API key. Unset/empty → deterministic mock brain. |
-| `LLM_PROVIDER` | no (default `deepseek`) | `mock` forces mock; `deepseek`/`openai` use presets below; **any other name** = custom endpoint (pure env). |
-| `LLM_BASE_URL` | only for custom providers | Chat-completions base URL. Unset → provider preset. |
-| `LLM_MODEL` | only for custom providers | Model name. Unset → provider preset. |
+| **Render** — engine (API + 24/7 meme worker) | Render dashboard → your service → **Environment** | Read at process start → **restart/redeploy** after changing |
+| **Vercel** — dashboard (static Vite app) | Vercel dashboard → project → Settings → **Environment Variables** | **Build-time** → **redeploy** after changing |
+| **Vercel** — `api/hunt.js` (serverless hunt function) | — | **Nothing to set** (proxies public DexScreener/RugCheck APIs; `PORT` is only for local `node` runs) |
+| Local dev | `engine/.env` (auto-loaded, gitignored) · optional `dashboard/.env.local` | Restart the dev processes |
 
-Presets when `LLM_BASE_URL`/`LLM_MODEL` are unset: `deepseek` → `https://api.deepseek.com/v1` + `deepseek-chat`; `openai` → `https://api.openai.com/v1` + `gpt-4o-mini`. Env values always win over presets. Exact values per deployment are operator-managed (no `.env.example` is shipped).
+### Render — engine service (root directory: `engine/`)
+
+The Render service's root directory is `engine/` (that's where the `Dockerfile` and `render_entry.py` live; it runs both the web/API server and the meme worker). Set:
+
+**Required / secrets**
+
+| Var | Required | Default | Purpose |
+|---|---|---|---|
+| `DATABASE_URL` (alias `NEON_DATABASE_URL`) | for persistence | — | Neon PostgreSQL (telemetry, journal, token registry). Without it the engine runs stateless with local-JSON fallback. 🔒 secret |
+| `TELEGRAM_BOT_TOKEN` | for Telegram | — | Bot token: meme alerts, ⭐/⏭ buttons, interactive bot. 🔒 secret |
+| `TELEGRAM_CHAT_ID` | for Telegram | — | Your chat: receives alerts; only this chat may press star/skip buttons. |
+| `LLM_API_KEY` | for a real LLM brain | `""` → mock | 🔒 secret. See LLM table below. |
+
+**LLM brain — model-agnostic** (daemon copilot + meme re-alert gate; any OpenAI-compatible endpoint)
+
+| Var | Required | Default | Meaning |
+|---|---|---|---|
+| `LLM_PROVIDER` | no | `deepseek` | `mock` forces the deterministic mock; `deepseek`/`openai` use presets; **any other name** = custom endpoint (pure env below). |
+| `LLM_BASE_URL` | custom providers only | provider preset | Chat-completions base URL. Presets: `deepseek` → `https://api.deepseek.com/v1`, `openai` → `https://api.openai.com/v1`. Env always wins over presets. |
+| `LLM_MODEL` | custom providers only | provider preset | Presets: `deepseek` → `deepseek-chat`, `openai` → `gpt-4o-mini`. |
+
+**Behavior**
+
+| Var | Default | Purpose |
+|---|---|---|
+| `EXECUTION_MODE` | `paper` | Mode ceiling. Keep `paper` (a live adapter does not exist yet — Phase 3). |
+| `MEME_POLL_INTERVAL` | `25` (clamped 5–3600) | Meme hunter poll interval, seconds. |
+| `MIN_ALERT_SEVERITY` | `info` | `act` \| `watch` \| `info` Telegram severity floor. |
+| `TELEGRAM_HEARTBEAT_INTERVAL_HOURS` | `24` | Heartbeat cadence. |
+| `PORT` | injected by Render (`10000` fallback) | API/health server port — **don't set manually**. |
+
+**Strategy tuning (all optional)** — `SYMBOL`=`BTCUSDT` · `WATCHLIST`=`BTCUSDT,ETHUSDT,SOLUSDT` · `TIMEFRAME`=`1h` · `MARKET_TYPE`=`futures` · `SPOT_ONLY`=`false` · `LEVERAGE`=`1.0` · `INITIAL_EQUITY`=`100.0` · `RISK_PER_TRADE_PCT`=`1.0` · `MAX_DAILY_LOSS_PCT`=`3.0` · `MAX_OPEN_POSITIONS`=`3` · `MAX_SYSTEM_EXPOSURE_PCT`=`20.0` · `MIN_NOTIONAL_USD`=`5.0` · `PORTFOLIO_MODE`=`multi` · `FEE_PCT`=`0.10` · `SLIPPAGE_PCT`=`0.05` · `STOP_ATR_MULT`=`2.0` · `BREAKEVEN_R_MULT`=`1.5` · `TRAILING_ATR_MULT`=`2.5`
+
+### Vercel — dashboard
+
+| Var | Required | Purpose |
+|---|---|---|
+| `VITE_API_URL` | **Yes, in production** | Base URL of the Render engine, e.g. `https://<your-service>.onrender.com`. Without it the app calls same-origin `/api/*` — fine locally (Vite dev proxy → `localhost:8000`), but in production that hits the Vercel hunt function, **not** the engine (dashboard shows OFFLINE). Public + build-time: set it in Vercel → Settings → Environment Variables (Production), then redeploy. Never put secrets in `VITE_*`. |
+
+(The root `vercel.json` wires the `dashboard` + `api` services and the `/api` rewrite to the hunt function — no env vars involved.)
+
+### Local development
+
+- **Engine:** create `engine/.env` with your values (auto-loaded via python-dotenv; gitignored). Everything except the secrets above has a sane default, so a minimal local `.env` only needs the keys you actually use.
+- **Dashboard:** leave `VITE_API_URL` unset (Vite proxies `/api` → `http://localhost:8000`), or set it in `dashboard/.env.local` to point at a non-local engine — see `dashboard/.env.example`.
 
 ---
 
