@@ -46,10 +46,18 @@ class Settings:
     trailing_atr_mult: float = float(os.getenv("TRAILING_ATR_MULT", "2.5"))  # 2.5x ATR trailing band
 
     # Brain / AI Provider
-    llm_provider: str = os.getenv("LLM_PROVIDER", "mock")  # mock | deepseek | openai
+    # Default deepseek (not mock): get_llm_provider() falls back to the
+    # MockProvider automatically when no API key is set, and an explicit
+    # LLM_PROVIDER=mock is still honored. Defaulting to "mock" here made
+    # a configured LLM_API_KEY silently ignored.
+    # Fully env-driven + model-agnostic: any provider name other than
+    # "mock" uses an OpenAI-compatible client; LLM_BASE_URL / LLM_MODEL
+    # from env win, unset values resolve from per-provider presets in
+    # brain/provider.py (deepseek / openai; custom names = pure env).
+    llm_provider: str = os.getenv("LLM_PROVIDER", "deepseek")  # mock | deepseek | openai | any custom name
     llm_api_key: str = os.getenv("LLM_API_KEY", "")
-    llm_base_url: str = os.getenv("LLM_BASE_URL", "https://api.deepseek.com/v1")
-    llm_model: str = os.getenv("LLM_MODEL", "deepseek-chat")
+    llm_base_url: str = os.getenv("LLM_BASE_URL", "")  # "" -> provider preset
+    llm_model: str = os.getenv("LLM_MODEL", "")  # "" -> provider preset
 
     # Alerts & Telegram
     telegram_bot_token: str = os.getenv("TELEGRAM_BOT_TOKEN", "")

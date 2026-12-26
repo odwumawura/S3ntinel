@@ -65,7 +65,9 @@ class InteractiveTelegramBot:
                 "• <b>/radar</b> — Ingest 18 feeds & check active contradictions\n"
                 "• <b>/pnl</b> — Journal performance, win rate & closed trades\n"
                 "• <b>/panic</b> — Emergency kill-switch: park 100% in USDT\n"
-                "• <b>/rearm</b> — Restore engine to active monitoring mode\n\n"
+                "• <b>/rearm</b> — Restore engine to active monitoring mode\n"
+                "• <b>/tracked</b> — ⭐ Starred tokens &amp; their progress (2x/3x/…)\n\n"
+                "💡 <i>Meme alerts carry ⭐ Star (track milestones) and ⏭ Skip (suppress) buttons.</i>\n"
                 "💡 <i>Tip: Paste any Solana or EVM token address directly into this chat to run an instant Anti-Rug Audit!</i>"
             )
             self._send(msg)
@@ -174,6 +176,38 @@ class InteractiveTelegramBot:
             journal.log("ENGINE_REARMED", {"source": "TELEGRAM_REARM_COMMAND"})
             self._send("🟢 <b>S3NTINEL RE-ARMED</b>\nRisk gate restored to active monitoring posture.")
 
+        # Command: /tracked — starred-token progress report
+        elif cmd == "/tracked":
+            try:
+                import html as _html
+                from s3ntinel.modes.sniper.tracking import (
+                    STATE_SKIPPED,
+                    STATE_STARRED,
+                    get_meme_registry,
+                )
+
+                registry = get_meme_registry()
+                starred = registry.list_by_state(STATE_STARRED)
+                skipped = registry.list_by_state(STATE_SKIPPED)
+                if starred:
+                    lines = ["⭐ <b>STARRED TOKENS</b>"]
+                    for rec in starred:
+                        mult = rec.multiple()
+                        mult_txt = f"{mult:.2f}x" if mult else "—"
+                        hits = ", ".join(rec.milestones) or "none yet"
+                        lines.append(
+                            f"• <b>{_html.escape(rec.symbol or 'TOKEN')}</b> "
+                            f"<code>{_html.escape(rec.address[:8])}…</code> — "
+                            f"{mult_txt} · milestones: {_html.escape(hits)}"
+                        )
+                    msg = "\n".join(lines)
+                else:
+                    msg = "⭐ No starred tokens yet. Press <b>⭐ Star &amp; Track</b> on any meme alert card."
+                msg += f"\n\n⏭ Skipped (suppressed): {len(skipped)}"
+            except Exception as e:
+                msg = f"✗ Tracking registry error: {e}"
+            self._send(msg)
+
         # If user pasted a token address (Solana base58 ~32-44 chars or EVM 0x... 42 chars)
         elif re.match(r"^(0x[a-fA-F0-9]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})$", text.strip()):
             addr = text.strip()
@@ -196,8 +230,27 @@ class InteractiveTelegramBot:
                 if rep.red_flags:
                     msg += f"\n⚠️ <b>Red Flags:</b>\n- " + "\n- ".join(rep.red_flags[:2])
 
+                # Register for the ⭐/⏭ lifecycle (worker stays silent on
+                # re-sightings; buttons work immediately).
+                buttons = []
+                try:
+                    from s3ntinel.modes.sniper.tracking import (
+                        MemeTokenRecord,
+                        get_meme_registry,
+                        meme_callback_data,
+                    )
+
+                    registry = get_meme_registry()
+                    if registry.get(addr) is None:
+                        registry.upsert(MemeTokenRecord.create_from_report(rep))
+                    buttons = [[
+                        {"text": "⭐ Star & Track", "callback_data": meme_callback_data("star", addr)},
+                        {"text": "⏭ Skip", "callback_data": meme_callback_data("skip", addr)},
+                    ]]
+                except Exception:
+                    buttons = []
                 keyboard = {
-                    "inline_keyboard": [
+                    "inline_keyboard": buttons + [
                         [{"text": f"🚀 Snipe $10 Into ${rep.symbol}", "url": f"https://s3ntinel.vercel.app/?snipe={addr}"}]
                     ]
                 }
@@ -216,6 +269,26 @@ class InteractiveTelegramBot:
 
             for update in data.get("result", []):
                 self.offset = update["update_id"] + 1
+
+                # ⭐/⏭ button presses (shared handler with the 24/7 worker)
+                callback = update.get("callback_query")
+                if callback:
+                    try:
+                        from s3ntinel.alerts.dispatcher import AlertDispatcher
+                        from s3ntinel.modes.sniper.tracking import (
+                            get_meme_registry,
+                            handle_meme_callback,
+                        )
+
+                        if getattr(self, "_dispatcher", None) is None:
+                            self._dispatcher = AlertDispatcher()
+                        if getattr(self, "_registry", None) is None:
+                            self._registry = get_meme_registry()
+                        handle_meme_callback(callback, self._registry, self._dispatcher)
+                    except Exception as e:
+                        print(f"[telegram_bot] callback error: {e}")
+                    continue
+
                 msg = update.get("message", {})
                 chat_id = str(msg.get("chat", {}).get("id", ""))
                 text = msg.get("text", "")

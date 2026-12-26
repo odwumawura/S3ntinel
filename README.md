@@ -113,6 +113,21 @@ npm run dev
 
 ---
 
+## 🔑 LLM Brain Configuration (env)
+
+The LLM brain (daemon copilot + meme re-alert gate) is **fully env-driven and model-agnostic** — any OpenAI-compatible endpoint works. Set these in `engine/.env` locally, and in your hosting dashboard (e.g. Render → Environment) for deployed services; env is read at process start, so restart/redeploy after changing it.
+
+| Var | Required | Meaning |
+|---|---|---|
+| `LLM_API_KEY` | for a real LLM | API key. Unset/empty → deterministic mock brain. |
+| `LLM_PROVIDER` | no (default `deepseek`) | `mock` forces mock; `deepseek`/`openai` use presets below; **any other name** = custom endpoint (pure env). |
+| `LLM_BASE_URL` | only for custom providers | Chat-completions base URL. Unset → provider preset. |
+| `LLM_MODEL` | only for custom providers | Model name. Unset → provider preset. |
+
+Presets when `LLM_BASE_URL`/`LLM_MODEL` are unset: `deepseek` → `https://api.deepseek.com/v1` + `deepseek-chat`; `openai` → `https://api.openai.com/v1` + `gpt-4o-mini`. Env values always win over presets. Exact values per deployment are operator-managed (no `.env.example` is shipped).
+
+---
+
 ## 🛡️ Key Pillars & Rules
 1. **Asymmetric 30–40% Win Rate:** Targets small mechanical cuts (-1R) and dynamic 2.5x ATR trailing stop captures (+3R to +8R).
 2. **Zero-Honeypot Security:** The central engine and frontend **never store user exchange API keys or private keys**. Signals are evaluated locally at the user's edge.

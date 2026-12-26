@@ -203,24 +203,87 @@ class AlertDispatcher:
         self.save_state(st)
         return fired_alerts
 
-    def send_telegram(self, text: str, reply_markup: dict | None = None) -> bool:
-        if not self.s.telegram_bot_token or not self.s.telegram_chat_id:
-            return False
+    def _telegram_post(self, method: str, payload: dict) -> dict | None:
+        """POST a Bot API method as JSON; returns the decoded body or None."""
+        if not self.s.telegram_bot_token:
+            return None
         try:
-            url = f"https://api.telegram.org/bot{self.s.telegram_bot_token}/sendMessage"
-            payload = {
-                "chat_id": self.s.telegram_chat_id,
-                "text": text,
-                "parse_mode": "HTML",
-            }
-            if reply_markup is not None:
-                payload["reply_markup"] = reply_markup
-
+            url = f"https://api.telegram.org/bot{self.s.telegram_bot_token}/{method}"
             data = json.dumps(payload).encode("utf-8")
             req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json", "User-Agent": "s3ntinel/1.0"})
             with urllib.request.urlopen(req, timeout=10) as resp:
-                res = json.loads(resp.read().decode("utf-8"))
-            return bool(res.get("ok", False))
+                return json.loads(resp.read().decode("utf-8"))
         except Exception as e:
-            print(f"[dispatcher] Telegram send error: {e}")
+            print(f"[dispatcher] Telegram {method} error: {e}")
+            return None
+
+    def send_telegram(self, text: str, reply_markup: dict | None = None) -> bool:
+        if not self.s.telegram_bot_token or not self.s.telegram_chat_id:
             return False
+        payload = {
+            "chat_id": self.s.telegram_chat_id,
+            "text": text,
+            "parse_mode": "HTML",
+        }
+        if reply_markup is not None:
+            payload["reply_markup"] = reply_markup
+        res = self._telegram_post("sendMessage", payload)
+        return bool(res and res.get("ok", False))
+
+    def get_updates(
+        self,
+        offset: int = 0,
+        timeout: int = 0,
+        allowed_updates: list[str] | None = None,
+    ) -> list[dict]:
+        """Fetch pending Telegram updates (GET semantics, like the bot).
+
+        With ``allowed_updates=["callback_query"]`` the worker can drain
+        button presses without consuming chat messages meant for the
+        interactive bot. Returns [] on any failure/unconfigured token.
+        """
+        if not self.s.telegram_bot_token:
+            return []
+        try:
+            params = {"offset": offset, "timeout": timeout}
+            if allowed_updates:
+                params["allowed_updates"] = json.dumps(allowed_updates)
+            query = urllib.parse.urlencode(params)
+            url = f"https://api.telegram.org/bot{self.s.telegram_bot_token}/getUpdates?{query}"
+            req = urllib.request.Request(url, headers={"User-Agent": "s3ntinel/1.0"})
+            with urllib.request.urlopen(req, timeout=timeout + 10) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            if data.get("ok"):
+                return data.get("result", []) or []
+            return []
+        except Exception as e:
+            print(f"[dispatcher] Telegram getUpdates error: {e}")
+            return []
+
+    def answer_callback_query(self, callback_query_id: str, text: str = "", show_alert: bool = False) -> bool:
+        """Acknowledge a button press (toast, or modal if show_alert)."""
+        res = self._telegram_post("answerCallbackQuery", {
+            "callback_query_id": callback_query_id,
+            "text": text[:200],
+            "show_alert": show_alert,
+        })
+        return bool(res and res.get("ok", False))
+
+    def edit_message_text(
+        self,
+        chat_id: str,
+        message_id: int,
+        text: str,
+        reply_markup: dict | None = None,
+    ) -> bool:
+        """Edit a sent message in place (e.g. stamp ⭐/⏭ decisions on it)."""
+        payload = {
+            "chat_id": chat_id,
+            "message_id": message_id,
+            "text": text,
+            "parse_mode": "HTML",
+        }
+        if reply_markup is not None:
+            payload["reply_markup"] = reply_markup
+        res = self._telegram_post("editMessageText", payload)
+        return bool(res and res.get("ok", False))
