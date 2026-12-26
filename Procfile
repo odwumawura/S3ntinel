@@ -1,1 +1,2 @@
-worker: cd engine && python -m s3ntinel.modes.sniper.worker
+web: cd engine && python render_entry.py
+worker: cd engine && python render_entry.py

@@ -1,7 +1,10 @@
 from __future__ import annotations
 import json
 import sys
-from http.server import BaseHTTPRequestHandler, HTTPServer
+import threading
+import time
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 # Add package root to sys.path
@@ -11,49 +14,103 @@ from s3ntinel.config import settings
 from s3ntinel.core.collectors import collect_all_evidence
 from s3ntinel.core.radar import classify_regime, compute_signals, find_contradictions
 from s3ntinel.execution.journal import ExecutionJournal
+from s3ntinel.execution.mode import (
+    get_effective_mode,
+    get_mode_payload,
+    live_adapter_available,
+    request_mode,
+)
 
 journal = ExecutionJournal()
 STATE_FILE = settings.state_dir / "engine_state.json"
+
+
+def _with_mode_fields(st: dict) -> dict:
+    """Stamp the effective execution mode onto a state dict (docs §5/§6).
+
+    The stored value is always the *effective* mode: env ceiling wins over
+    state memory, and paper is the fallback. Mutating responses echo this
+    via ``_mode_echo`` so clients can never guess the mode locally.
+    """
+    st["execution_mode"] = get_effective_mode()
+    return st
+
+
+def _signal_expired(sig: dict) -> bool:
+    """Enforce ``expires_in_seconds`` server-side (docs §8.5).
+
+    Signals carry ``issued_at`` (epoch float, or ISO-8601 UTC string) from
+    the daemon. Legacy signals without a timestamp cannot be aged, so they
+    are treated as not expired rather than bricking the approve path.
+    """
+    if not isinstance(sig, dict):
+        return False
+    try:
+        ttl = float(sig.get("expires_in_seconds"))
+    except Exception:
+        return False
+    issued = sig.get("issued_at")
+    issued_epoch: float | None = None
+    if isinstance(issued, bool):
+        issued_epoch = None  # bool is an int subclass — never a timestamp
+    elif isinstance(issued, (int, float)):
+        issued_epoch = float(issued)
+    elif isinstance(issued, str) and issued:
+        try:
+            issued_epoch = datetime.fromisoformat(issued.replace("Z", "+00:00")).timestamp()
+        except Exception:
+            issued_epoch = None
+    if issued_epoch is None:
+        return False
+    return (time.time() - issued_epoch) > ttl
+
+
+def _mode_echo() -> dict:
+    payload = get_mode_payload()
+    return {
+        "mode": payload["execution_mode"],
+        "execution_mode": payload["execution_mode"],
+        "simulated": payload["simulated"],
+        "live_allowed": payload["live_allowed"],
+        "live_block_reason": payload["live_block_reason"],
+    }
 
 
 def get_engine_state() -> dict:
     if STATE_FILE.exists():
         try:
             with open(STATE_FILE, "r", encoding="utf-8") as f:
-                return json.load(f)
+                loaded = json.load(f)
+            if isinstance(loaded, dict):
+                return _with_mode_fields(loaded)
         except Exception:
             pass
-    # Default initial state
-    return {
+    # Default initial state. No fabricated pending_signal (review #7): the
+    # Copilot card stays empty until the daemon produces a real signal.
+    return _with_mode_fields({
         "kill_switch": False,
         "wallet_balance": settings.initial_equity,
         "active_position": None,
-        "pending_signal": {
-            "id": "SIG-2026-1218-01",
-            "symbol": settings.symbol,
-            "strategy": "MomentumBreakout (20-bar + 1.2x Vol)",
-            "price": 44120.0,
-            "stop_loss": 43240.0,
-            "stop_distance_pct": 1.99,
-            "size_usd": 20.0,  # 20% system ceiling on $100 account
-            "risk_usd": 0.98,  # 1% equity risk
-            "timeframe": settings.timeframe,
-            "deepseek_decision": "APPROVE",
-            "deepseek_confidence": 0.78,
-            "deepseek_rationale": "Confirmed volume surge (+42%) breaking 20-bar high; OKX funding rates healthy (+0.0035%) with zero leverage flush risk.",
-            "contradiction_status": "ALL CLEAR",
-            "expires_in_seconds": 45,
-        }
-    }
+        "active_positions": [],
+        "pending_signal": None,
+    })
 
 
 def save_engine_state(st: dict) -> None:
+    _with_mode_fields(st)
     settings.state_dir.mkdir(parents=True, exist_ok=True)
+    # Atomic write (tmp + rename): concurrent GET /api/status readers on
+    # the threaded server never observe a half-written state file.
+    tmp_path = STATE_FILE.with_name(STATE_FILE.name + ".tmp")
     try:
-        with open(STATE_FILE, "w", encoding="utf-8") as f:
+        with open(tmp_path, "w", encoding="utf-8") as f:
             json.dump(st, f, indent=2)
+        tmp_path.replace(STATE_FILE)
     except Exception:
-        pass
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except Exception:
+            pass
 
 
 class S3ntinelAPIHandler(BaseHTTPRequestHandler):
@@ -79,6 +136,7 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
 
                 payload = {
                     "status": "online",
+                    **_mode_echo(),
                     "signals": sig,
                     "regime": regime,
                     "contradictions": contradictions,
@@ -94,7 +152,7 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
         elif self.path == "/api/status":
             state = get_engine_state()
             self._set_headers(200)
-            self.wfile.write(json.dumps(state).encode("utf-8"))
+            self.wfile.write(json.dumps({**state, **_mode_echo()}).encode("utf-8"))
 
         elif self.path == "/api/watchlist":
             try:
@@ -178,42 +236,84 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
         st = get_engine_state()
 
         if self.path == "/api/copilot/approve":
+            # Mode gate (docs §6): fills are simulated unless a real adapter
+            # backs live mode. live_adapter_available() is False until
+            # Phase 3, so the effective mode here is always paper today.
+            if get_effective_mode() == "live" and not live_adapter_available():
+                self._set_headers(403)
+                self.wfile.write(json.dumps({
+                    "status": "error",
+                    "error": "live_mode_unavailable",
+                    "message": "no exchange adapter configured",
+                    **_mode_echo(),
+                }).encode("utf-8"))
+                return
             sig = st.get("pending_signal")
-            if sig:
+            if sig and not isinstance(sig, dict):
+                # Corrupt state shape: refuse cleanly instead of crashing
+                # the handler on sig.get(...).
+                self._set_headers(400)
+                self.wfile.write(json.dumps({
+                    "status": "error",
+                    "message": "Pending signal is malformed; dismiss it and wait for a fresh signal.",
+                    **_mode_echo(),
+                }).encode("utf-8"))
+            elif sig and _signal_expired(sig):
+                st["pending_signal"] = None
+                save_engine_state(st)
+                journal.log("SIGNAL_EXPIRED", {"signal_id": sig.get("id"), "source": "COPILOT_CO_SIGNATURE"})
+                self._set_headers(400)
+                self.wfile.write(json.dumps({
+                    "status": "error",
+                    "message": "Signal expired before approval. A fresh signal is required.",
+                    "state": st,
+                    **_mode_echo(),
+                }).encode("utf-8"))
+            elif sig:
                 st["active_position"] = {
-                    "symbol": sig["symbol"],
-                    "strategy": sig["strategy"],
-                    "entry_price": sig["price"],
-                    "current_stop": sig["stop_loss"],
-                    "size_usd": sig["size_usd"],
-                    "risk_usd": sig["risk_usd"],
+                    "symbol": sig.get("symbol", settings.symbol),
+                    "strategy": sig.get("strategy", "MomentumBreakout"),
+                    "entry_price": sig.get("price"),
+                    "current_stop": sig.get("stop_loss"),
+                    "size_usd": sig.get("size_usd"),
+                    "risk_usd": sig.get("risk_usd"),
                     "side": "LONG",
                     "breakeven_active": False,
+                    "execution_mode": get_effective_mode(),
                 }
                 st["pending_signal"] = None
                 save_engine_state(st)
 
                 journal.log("POSITION_OPENED", {
-                    "strategy": sig["strategy"],
+                    "strategy": sig.get("strategy"),
                     "side": "LONG",
-                    "entry_price": sig["price"],
-                    "stop_price": sig["stop_loss"],
-                    "size_usd": sig["size_usd"],
-                    "risk_usd": sig["risk_usd"],
+                    "entry_price": sig.get("price"),
+                    "stop_price": sig.get("stop_loss"),
+                    "size_usd": sig.get("size_usd"),
+                    "risk_usd": sig.get("risk_usd"),
                     "source": "COPILOT_CO_SIGNATURE",
                 })
                 self._set_headers(200)
-                self.wfile.write(json.dumps({"status": "success", "message": "Position opened with 1% risk law.", "state": st}).encode("utf-8"))
+                self.wfile.write(json.dumps({
+                    "status": "success",
+                    "message": "Simulated position opened with 1% risk law (paper mode).",
+                    "state": st,
+                    **_mode_echo(),
+                }).encode("utf-8"))
             else:
                 self._set_headers(400)
-                self.wfile.write(json.dumps({"status": "error", "message": "No pending signal to approve."}).encode("utf-8"))
+                self.wfile.write(json.dumps({
+                    "status": "error",
+                    "message": "No pending signal to approve.",
+                    **_mode_echo(),
+                }).encode("utf-8"))
 
         elif self.path == "/api/copilot/dismiss":
             st["pending_signal"] = None
             save_engine_state(st)
             journal.log("SIGNAL_DISMISSED", {"reason": "Trader dismissed setup via Copilot Mode"})
             self._set_headers(200)
-            self.wfile.write(json.dumps({"status": "success", "message": "Signal dismissed.", "state": st}).encode("utf-8"))
+            self.wfile.write(json.dumps({"status": "success", "message": "Signal dismissed.", "state": st, **_mode_echo()}).encode("utf-8"))
 
         elif self.path == "/api/panic-exit":
             st["active_position"] = None
@@ -222,14 +322,44 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
             save_engine_state(st)
             journal.log("EMERGENCY_KILL_SWITCH", {"action": "ALL_POSITIONS_LIQUIDATED_TO_USDT"})
             self._set_headers(200)
-            self.wfile.write(json.dumps({"status": "success", "message": "All orders canceled. Capital parked in 100% USDT.", "state": st}).encode("utf-8"))
+            self.wfile.write(json.dumps({"status": "success", "message": "All orders canceled. Capital parked in 100% USDT.", "state": st, **_mode_echo()}).encode("utf-8"))
 
         elif self.path == "/api/rearm":
             st["kill_switch"] = False
             save_engine_state(st)
             journal.log("ENGINE_REARMED", {"action": "RISK_GATE_RESTORED"})
             self._set_headers(200)
-            self.wfile.write(json.dumps({"status": "success", "message": "S3ntinel re-armed in active monitoring mode.", "state": st}).encode("utf-8"))
+            self.wfile.write(json.dumps({"status": "success", "message": "S3ntinel re-armed in active monitoring mode.", "state": st, **_mode_echo()}).encode("utf-8"))
+
+        elif self.path == "/api/execution-mode":
+            # The only endpoint allowed to *request* a mode transition
+            # (docs §7.2). The UI never decides mode locally: it posts a
+            # request, then displays whatever the engine answers.
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+                body = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
+            except Exception:
+                self._set_headers(400)
+                self.wfile.write(json.dumps({
+                    "error": "invalid_mode",
+                    "reason": "request body must be JSON like {\"target\": \"paper\"}",
+                    **_mode_echo(),
+                }).encode("utf-8"))
+                return
+            result = request_mode(body.get("target"))
+            if result.get("ok"):
+                self._set_headers(200)
+                payload = {**result, "state": get_engine_state()}
+            elif result.get("error") == "invalid_mode":
+                self._set_headers(400)
+                payload = result
+            elif result.get("error") == "state_write_failed":
+                self._set_headers(500)
+                payload = result
+            else:  # live_mode_forbidden / live_mode_unavailable
+                self._set_headers(403)
+                payload = result
+            self.wfile.write(json.dumps(payload).encode("utf-8"))
 
         elif self.path == "/api/sniper/scan":
             try:
@@ -249,6 +379,17 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                 self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
 
         elif self.path == "/api/sniper/execute":
+            # Mode gate (docs §6): simulated fill only, unless a real
+            # adapter backs live mode (Phase 3 — none exists today).
+            if get_effective_mode() == "live" and not live_adapter_available():
+                self._set_headers(403)
+                self.wfile.write(json.dumps({
+                    "status": "error",
+                    "error": "live_mode_unavailable",
+                    "message": "no exchange adapter configured",
+                    **_mode_echo(),
+                }).encode("utf-8"))
+                return
             try:
                 length = int(self.headers.get("Content-Length", 0))
                 body = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
@@ -259,13 +400,19 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                 prep = ex.prepare_snipe(address, amount_usd)
                 if not prep.get("approved"):
                     self._set_headers(400)
-                    self.wfile.write(json.dumps({"status": "error", "message": prep.get("reason"), "report": prep.get("report")}).encode("utf-8"))
+                    self.wfile.write(json.dumps({"status": "error", "message": prep.get("reason"), "report": prep.get("report"), **_mode_echo()}).encode("utf-8"))
                     return
                 pos = ex.execute_snipe(prep)
                 st["active_moonbag"] = pos.to_dict()
                 save_engine_state(st)
+                journal.log("MOONBAG_SNIPE_OPENED", {
+                    "address": address,
+                    "amount_usd": amount_usd,
+                    "status": getattr(pos, "status", None),
+                    "source": "SNIPER_EXECUTE",
+                })
                 self._set_headers(200)
-                self.wfile.write(json.dumps({"status": "success", "position": pos.to_dict()}).encode("utf-8"))
+                self.wfile.write(json.dumps({"status": "success", "position": pos.to_dict(), **_mode_echo()}).encode("utf-8"))
             except Exception as e:
                 self._set_headers(500)
                 self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
@@ -412,7 +559,10 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
 
 
 def start_api_server(host: str = "0.0.0.0", port: int = 8000):
-    server = HTTPServer((host, port), S3ntinelAPIHandler)
+    # Threaded: a slow telemetry/scan GET must not block /api/status polls.
+    # Mutations stay serialized via _POST_LOCK; state writes are atomic.
+    server = ThreadingHTTPServer((host, port), S3ntinelAPIHandler)
+    server.daemon_threads = True
     print(f"[api] S3ntinel REST API live on http://{host}:{port}")
     try:
         server.serve_forever()

@@ -12,6 +12,21 @@ try:
 except ImportError:
     PSYCOPG2_AVAILABLE = False
 
+from s3ntinel.execution.mode import VALID_MODES, get_effective_mode
+
+
+def _resolve_execution_mode(explicit: str | None) -> str:
+    """Mode stamped on a Neon row (docs §9.2): the writer's explicit value
+    when valid (``paper``/``live``), otherwise the engine's effective mode
+    at write time. Historical rows default to ``paper`` in DDL, which is
+    truthful for everything written before execution mode existed."""
+    if isinstance(explicit, str) and explicit.strip().lower() in VALID_MODES:
+        return explicit.strip().lower()
+    try:
+        return get_effective_mode()
+    except Exception:
+        return "paper"
+
 
 class NeonClient:
     """
@@ -66,6 +81,7 @@ class NeonClient:
                 duration_seconds NUMERIC(6, 2) NOT NULL DEFAULT 0.0,
                 status VARCHAR(32) NOT NULL DEFAULT 'HEALTHY',
                 mode VARCHAR(32) NOT NULL DEFAULT 'ALL',
+                execution_mode VARCHAR(16) NOT NULL DEFAULT 'paper',
                 feeds_synced INTEGER NOT NULL DEFAULT 18,
                 btc_price NUMERIC(14, 2) NOT NULL DEFAULT 0.0,
                 active_positions INTEGER NOT NULL DEFAULT 0,
@@ -77,6 +93,7 @@ class NeonClient:
             CREATE TABLE IF NOT EXISTS radar_snapshots (
                 id SERIAL PRIMARY KEY,
                 timestamp_utc TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                mode VARCHAR(16) NOT NULL DEFAULT 'paper',
                 btc_price NUMERIC(14, 2),
                 eth_price NUMERIC(14, 2),
                 sol_price NUMERIC(14, 2),
@@ -93,6 +110,7 @@ class NeonClient:
             CREATE TABLE IF NOT EXISTS trade_journal (
                 id SERIAL PRIMARY KEY,
                 timestamp_utc TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                mode VARCHAR(16) NOT NULL DEFAULT 'paper',
                 event_type VARCHAR(64) NOT NULL,
                 symbol VARCHAR(32),
                 size_usd NUMERIC(14, 2),
@@ -107,6 +125,7 @@ class NeonClient:
             CREATE TABLE IF NOT EXISTS token_audits (
                 id SERIAL PRIMARY KEY,
                 timestamp_utc TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                mode VARCHAR(16) NOT NULL DEFAULT 'paper',
                 address VARCHAR(128) NOT NULL,
                 symbol VARCHAR(32),
                 name VARCHAR(128),
@@ -120,7 +139,15 @@ class NeonClient:
                 is_honeypot BOOLEAN DEFAULT FALSE,
                 audit_json JSONB
             );
-            """
+            """,
+            # Idempotent migrations for tables created before execution
+            # mode existed (docs §9.2). cron_telemetry.mode is the *run
+            # task* (ALL/lite/...), so its execution mode lives in
+            # execution_mode; the other tables take plain `mode`.
+            "ALTER TABLE cron_telemetry ADD COLUMN IF NOT EXISTS execution_mode VARCHAR(16) NOT NULL DEFAULT 'paper';",
+            "ALTER TABLE radar_snapshots ADD COLUMN IF NOT EXISTS mode VARCHAR(16) NOT NULL DEFAULT 'paper';",
+            "ALTER TABLE trade_journal ADD COLUMN IF NOT EXISTS mode VARCHAR(16) NOT NULL DEFAULT 'paper';",
+            "ALTER TABLE token_audits ADD COLUMN IF NOT EXISTS mode VARCHAR(16) NOT NULL DEFAULT 'paper';",
         ]
 
         try:
@@ -147,8 +174,13 @@ class NeonClient:
         active_positions: int,
         wallet_balance: float,
         summary: str,
+        execution_mode: str | None = None,
     ) -> bool:
-        """Records a completed 30-minute cloud runner cycle into Neon."""
+        """Records a completed 30-minute cloud runner cycle into Neon.
+
+        ``mode`` stores the run task (ALL/lite/...); ``execution_mode``
+        stores paper/live and defaults to the engine's effective mode.
+        """
         if not self.is_configured:
             return False
         try:
@@ -157,9 +189,9 @@ class NeonClient:
 
             query = """
             INSERT INTO cron_telemetry (
-                timestamp_utc, duration_seconds, status, mode,
+                timestamp_utc, duration_seconds, status, mode, execution_mode,
                 feeds_synced, btc_price, active_positions, wallet_balance, summary
-            ) VALUES (NOW(), %s, %s, %s, %s, %s, %s, %s, %s);
+            ) VALUES (NOW(), %s, %s, %s, %s, %s, %s, %s, %s, %s);
             """
             with self.connection() as conn:
                 if conn is None:
@@ -167,7 +199,7 @@ class NeonClient:
                 with conn.cursor() as cur:
                     cur.execute(
                         query,
-                        (duration_seconds, status, mode, feeds_synced, btc_price, active_positions, wallet_balance, summary)
+                        (duration_seconds, status, mode, _resolve_execution_mode(execution_mode), feeds_synced, btc_price, active_positions, wallet_balance, summary)
                     )
             return True
         except Exception as e:
@@ -186,6 +218,7 @@ class NeonClient:
         dxy_index: float,
         macro_alignment: str,
         all_metrics: dict[str, Any],
+        execution_mode: str | None = None,
     ) -> bool:
         """Stores an 18-feed multidimensional market radar snapshot."""
         if not self.is_configured:
@@ -196,10 +229,10 @@ class NeonClient:
 
             query = """
             INSERT INTO radar_snapshots (
-                timestamp_utc, btc_price, eth_price, sol_price,
+                timestamp_utc, mode, btc_price, eth_price, sol_price,
                 fng_value, fng_classification, funding_rate_pct,
                 ust10y_yield, dxy_index, macro_alignment, metrics_json
-            ) VALUES (NOW(), %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
+            ) VALUES (NOW(), %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
             """
             with self.connection() as conn:
                 if conn is None:
@@ -208,6 +241,7 @@ class NeonClient:
                     cur.execute(
                         query,
                         (
+                            _resolve_execution_mode(execution_mode),
                             btc_price, eth_price, sol_price,
                             fng_value, fng_classification, funding_rate_pct,
                             ust10y_yield, dxy_index, macro_alignment,
@@ -233,6 +267,7 @@ class NeonClient:
         risk_level: str,
         is_honeypot: bool,
         audit_details: dict[str, Any],
+        execution_mode: str | None = None,
     ) -> bool:
         """Stores an on-chain token audit record in Neon."""
         if not self.is_configured:
@@ -243,10 +278,10 @@ class NeonClient:
 
             query = """
             INSERT INTO token_audits (
-                timestamp_utc, address, symbol, name, chain, dex_id,
+                timestamp_utc, mode, address, symbol, name, chain, dex_id,
                 price_usd, liquidity_usd, volume_24h_usd, risk_score,
                 risk_level, is_honeypot, audit_json
-            ) VALUES (NOW(), %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
+            ) VALUES (NOW(), %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
             """
             with self.connection() as conn:
                 if conn is None:
@@ -255,6 +290,7 @@ class NeonClient:
                     cur.execute(
                         query,
                         (
+                            _resolve_execution_mode(execution_mode),
                             address, symbol, name, chain, dex_id,
                             price_usd, liquidity_usd, volume_24h_usd,
                             risk_score, risk_level, is_honeypot,
@@ -276,6 +312,7 @@ class NeonClient:
         pnl_usd: float | None = None,
         r_multiple: float | None = None,
         details: dict[str, Any] | None = None,
+        execution_mode: str | None = None,
     ) -> bool:
         """Stores an immutable trade execution receipt in Neon."""
         if not self.is_configured:
@@ -286,9 +323,9 @@ class NeonClient:
 
             query = """
             INSERT INTO trade_journal (
-                timestamp_utc, event_type, symbol, size_usd,
+                timestamp_utc, mode, event_type, symbol, size_usd,
                 entry_price, exit_price, pnl_usd, r_multiple, details
-            ) VALUES (NOW(), %s, %s, %s, %s, %s, %s, %s, %s);
+            ) VALUES (NOW(), %s, %s, %s, %s, %s, %s, %s, %s, %s);
             """
             with self.connection() as conn:
                 if conn is None:
@@ -296,7 +333,7 @@ class NeonClient:
                 with conn.cursor() as cur:
                     cur.execute(
                         query,
-                        (event_type, symbol, size_usd, entry_price, exit_price, pnl_usd, r_multiple, json.dumps(details or {}))
+                        (_resolve_execution_mode(execution_mode), event_type, symbol, size_usd, entry_price, exit_price, pnl_usd, r_multiple, json.dumps(details or {}))
                     )
             return True
         except Exception as e:
@@ -329,14 +366,17 @@ class NeonClient:
 
                     new_items = lines[existing_count:]
                     query = """
-                    INSERT INTO trade_journal (timestamp_utc, event_type, symbol, details)
-                    VALUES (NOW(), %s, %s, %s);
+                    INSERT INTO trade_journal (timestamp_utc, mode, event_type, symbol, details)
+                    VALUES (NOW(), %s, %s, %s, %s);
                     """
                     for item in new_items:
                         ev = item.get("event", "UNKNOWN")
                         data = item.get("data", {})
                         sym = data.get("symbol") or data.get("token") or "BTCUSDT"
-                        cur.execute(query, (ev, sym, json.dumps(data)))
+                        # Journal rows stamp mode at write time; rows from
+                        # before that field existed are implicitly paper.
+                        row_mode = item.get("mode") if item.get("mode") in VALID_MODES else "paper"
+                        cur.execute(query, (row_mode, ev, sym, json.dumps(data)))
             return len(new_items)
         except Exception as e:
             print(f"[neon error] Could not sync journal file: {e}")

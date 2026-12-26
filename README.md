@@ -2,6 +2,10 @@
 
 S3ntinel is an asymmetric quantitative crypto trading engine, multi-dimensional intelligence desk, and non-custodial trading terminal.
 
+> **Execution mode (read this first):** S3ntinel today runs in **paper mode only; live trading does not exist yet** — there is no exchange adapter and the engine stores no exchange credentials. Every fill is a simulation. The engine owns the truth via `execution_mode` in `engine_state.json` (ceiling: the `EXECUTION_MODE` env var; authority: `engine/s3ntinel/execution/mode.py`; design: `docs/EXECUTION_MODE_ARCHITECTURE.md`). The dashboard only *displays* what `GET /api/status` reports.
+>
+> Note the two different "modes": `python main.py --mode radar|backtest|paper|serve` picks **which script to run** (the *run task*), while *execution mode* (`paper|live`) governs what orders may touch. Journal entries and Neon rows are stamped with `mode` since 2026-12-25; rows written before that are implicitly paper (no backfill).
+
 ---
 
 ## 🌟 Architecture Overview
@@ -52,7 +56,7 @@ S3ntinel/
 │   ├── data/                 # Historical daily Bitcoin series for base-rate calibration
 │   └── tests/                # Automated unit and pipeline tests
 │
-├── dashboard/                # Next.js / Vite React Web Terminal
+├── dashboard/                # Vite React Web Terminal (not Next.js)
 │   ├── package.json
 │   ├── src/
 │   │   ├── App.jsx           # Dual-mode UI: Lite Mode ("Set & Sleep") vs. Expert Cockpit
