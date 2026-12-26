@@ -4,6 +4,11 @@ Implemented in `engine/s3ntinel/modes/sniper/tracking.py`, driven by
 `worker.py` (`run_continuous_meme_worker`) and shared with
 `alerts/telegram_bot.py` (`InteractiveTelegramBot`).
 
+> Env vars referenced here (`DATABASE_URL`, `TELEGRAM_*`, `LLM_*`,
+> `EXECUTION_MODE`, …) and where to set them (Render engine service,
+> root directory `engine/`; Vercel dashboard) are documented in
+> **README → Environment Variables**.
+
 ## Problem it fixes
 
 The worker previously deduplicated meme alerts with an in-memory set
