@@ -126,7 +126,9 @@ Set each var **where its service runs**. Secrets belong only on the server-side 
 
 ### Render — engine service (root directory: `engine/`)
 
-The Render service's root directory is `engine/` (that's where the `Dockerfile` and `render_entry.py` live; it runs both the web/API server and the meme worker). Set:
+The Render service's root directory is `engine/` (that's where the `Dockerfile` and `render_entry.py` live; it runs both the web/API server and the meme worker). **Branch vs root directory:** deploy *from* branch **`main`** with Root Directory **`engine/`** (Settings → Source: Branch = `main`, Root Directory = `engine`; Runtime = Docker picks up `engine/Dockerfile`). `engine/` is the in-repo folder that holds the app — it is not a branch. Equivalently, apply the repo-root **`render.yaml`** blueprint (New > Blueprint): it pins `branch: main` + Docker context `./engine`. Apply it only once and delete any pre-existing duplicate service first — two services running `render_entry.py` means two meme hunters.
+
+The entrypoint (`engine/render_entry.py`) serves the engine REST API (`/api/*`, incl. `/api/status`) **and** health (`/health`) on `$PORT`, with the meme worker in a thread. The dashboard reaches it only if Vercel has `VITE_API_URL=https://<your-render-service>.onrender.com` (**Production**, build-time → redeploy after setting); unset/wrong ⇒ the dashboard polls Vercel's own `/api/*` rewrite, gets 404, and shows **ENGINE OFFLINE** (snipe/approve disabled) even though token data still loads from DexScreener directly.
 
 **Required / secrets**
 

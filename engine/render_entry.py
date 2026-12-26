@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 # Ensure engine path is in sys.path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from s3ntinel.api import S3ntinelAPIHandler
 from s3ntinel.modes.sniper import worker as meme_worker
 from s3ntinel.modes.sniper.worker import parse_poll_interval, run_continuous_meme_worker
 
@@ -57,40 +58,56 @@ def get_health_payload(worker_thread=None, now: float | None = None) -> tuple[in
     return (200 if healthy else 503), payload
 
 
-class HealthHandler(BaseHTTPRequestHandler):
+class CombinedHandler(S3ntinelAPIHandler):
+    """Render entrypoint handler on $PORT: honest health on `/` and
+    `/health`, the real engine REST API (s3ntinel.api: /api/status,
+    /api/watchlist, /api/sniper/execute, ...) everywhere else.
+
+    Previously this server returned health JSON for *every* path and
+    never started the API, so the deployed dashboard (polling
+    `{VITE_API_URL}/api/status`) could never reach the engine and
+    always showed ENGINE OFFLINE with mutations disabled.
+    """
+
     # Set from main() before serve_forever; read by get_health_payload.
     worker_thread = None
 
-    def do_GET(self):
-        code, payload = get_health_payload(HealthHandler.worker_thread)
+    def _send_json(self, code, payload):
         body = json.dumps(payload).encode("utf-8")
-        self.send_response(code)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        self._set_headers(code)
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path in ("/", "/health"):
+            code, payload = get_health_payload(CombinedHandler.worker_thread)
+            self._send_json(code, payload)
+        else:
+            super().do_GET()
 
     def do_HEAD(self):
-        code, payload = get_health_payload(HealthHandler.worker_thread)
-        body = json.dumps(payload).encode("utf-8")
-        self.send_response(code)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
+        if self.path in ("/", "/health"):
+            code, payload = get_health_payload(CombinedHandler.worker_thread)
+            self._send_json(code, payload)
+        else:
+            self._set_headers(404)
 
     def log_message(self, format, *args):
         # Quiet logger for ping checks
         pass
 
 
+# Backwards-compatible alias (older code/tests referenced HealthHandler).
+HealthHandler = CombinedHandler
+
+
 def start_http_server(port: int):
     # ThreadingHTTPServer (audit B5): one slow client must not block
-    # every subsequent health check.
-    server = ThreadingHTTPServer(("0.0.0.0", port), HealthHandler)
+    # every subsequent health check. CombinedHandler serves health on
+    # / + /health and the engine REST API on /api/*, same port.
+    server = ThreadingHTTPServer(("0.0.0.0", port), CombinedHandler)
     server.daemon_threads = True
-    print(f"[render] HTTP Health server active on port {port}")
+    print(f"[render] HTTP API + health server active on port {port}")
     server.serve_forever()
 
 
@@ -110,11 +127,11 @@ def main():
         daemon=True,
         name="MemeHunterWorker"
     )
-    HealthHandler.worker_thread = worker_thread
+    CombinedHandler.worker_thread = worker_thread
     worker_thread.start()
     print("[render] Background meme hunter daemon started.")
 
-    # 2. Start HTTP server on main thread for Render health check
+    # 2. Start HTTP server (health + engine API) on main thread
     start_http_server(port)
 
 

@@ -13,6 +13,7 @@ ENV PYTHONPATH=.
 RUN useradd --create-home s3ntinel && chown -R s3ntinel:s3ntinel /app
 USER s3ntinel
 
-# Run as the health-serving entrypoint (audit B4): worker + HTTP health
-# server on $PORT. The bare worker module binds no port.
+# Run as the combined entrypoint (audit B4): meme worker thread + HTTP
+# API/health server on $PORT (engine/render_entry.py). The bare worker
+# module binds no port and serves no /api/* routes.
 CMD ["python", "render_entry.py"]
