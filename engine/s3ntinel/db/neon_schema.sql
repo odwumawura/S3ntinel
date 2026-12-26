@@ -93,6 +93,47 @@ CREATE TABLE IF NOT EXISTS token_audits (
     audit_json JSONB
 );
 
+-- ---------------------------------------------------------------------
+-- Meme-token tracking registry (Telegram star/skip lifecycle; see
+-- modes/sniper/tracking.py). address is the PRIMARY KEY so the app's
+-- upsert can ON CONFLICT (address) DO UPDATE. state moves
+-- alerted -> starred | skipped -> archived (see tracking.py).
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS meme_token_tracking (
+    address VARCHAR(128) PRIMARY KEY,
+    state VARCHAR(16) NOT NULL DEFAULT 'alerted',
+    name VARCHAR(128),
+    symbol VARCHAR(32),
+    chain VARCHAR(32),
+    dex_id VARCHAR(32),
+    pair_address VARCHAR(128),
+    first_seen_price NUMERIC(20, 10),
+    baseline_price NUMERIC(20, 10),
+    last_price NUMERIC(20, 10),
+    peak_price NUMERIC(20, 10),
+    first_liquidity_usd NUMERIC(16, 2),
+    last_liquidity_usd NUMERIC(16, 2),
+    first_risk_score INTEGER,
+    last_risk_score INTEGER,
+    skip_price NUMERIC(20, 10),
+    skip_liquidity_usd NUMERIC(16, 2),
+    skip_risk_score INTEGER,
+    alert_count INTEGER NOT NULL DEFAULT 1,
+    ai_realert_count INTEGER NOT NULL DEFAULT 0,
+    milestones JSONB,
+    first_seen_at TIMESTAMPTZ,
+    last_seen_at TIMESTAMPTZ,
+    last_alert_at TIMESTAMPTZ,
+    starred_at TIMESTAMPTZ,
+    skipped_at TIMESTAMPTZ,
+    archived_at TIMESTAMPTZ,
+    last_realert_attempt_at TIMESTAMPTZ,
+    execution_mode VARCHAR(16) NOT NULL DEFAULT 'paper',
+    audit_json JSONB
+);
+
+CREATE INDEX IF NOT EXISTS idx_meme_token_tracking_state ON meme_token_tracking (state);
+
 
 -- ---------------------------------------------------------------------
 -- 2) Migrations for tables created BEFORE execution mode existed
@@ -119,7 +160,9 @@ SELECT 'radar_snapshots' AS table_name, COUNT(*) AS rows FROM radar_snapshots
 UNION ALL
 SELECT 'trade_journal'   AS table_name, COUNT(*) AS rows FROM trade_journal
 UNION ALL
-SELECT 'token_audits'    AS table_name, COUNT(*) AS rows FROM token_audits;
+SELECT 'token_audits'    AS table_name, COUNT(*) AS rows FROM token_audits
+UNION ALL
+SELECT 'meme_token_tracking', COUNT(*) FROM meme_token_tracking;
 
 -- Execution-mode columns present with the right defaults:
 SELECT table_name, column_name, data_type, column_default

@@ -130,6 +130,7 @@ class TestNeonWriters(unittest.TestCase):
             "create table if not exists radar_snapshots",
             "create table if not exists trade_journal",
             "create table if not exists token_audits",
+            "create table if not exists meme_token_tracking",
             "alter table cron_telemetry add column if not exists execution_mode varchar(16) not null default 'paper'",
             "alter table radar_snapshots add column if not exists mode varchar(16) not null default 'paper'",
             "alter table trade_journal add column if not exists mode varchar(16) not null default 'paper'",

@@ -2,6 +2,7 @@
 .env
 .env.local
 *.env
+engine/.env.example
 
 # Dependencies
 node_modules/

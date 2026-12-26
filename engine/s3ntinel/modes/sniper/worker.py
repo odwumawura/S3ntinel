@@ -1,5 +1,6 @@
 from __future__ import annotations
 import html
+import json
 import os
 import time
 import urllib.parse
@@ -9,11 +10,28 @@ from s3ntinel.config import settings
 from s3ntinel.db.neon import get_neon_client
 from s3ntinel.execution.mode import get_effective_mode
 from s3ntinel.modes.sniper.hunter import hunt_safe_memecoins
+from s3ntinel.modes.sniper.scanner import scan_onchain_token
+from s3ntinel.modes.sniper.tracking import (
+    STATE_ALERTED,
+    STATE_ARCHIVED,
+    STATE_SKIPPED,
+    STATE_STARRED,
+    MemeTokenRecord,
+    build_meme_card,
+    build_tracking_card,
+    detect_milestones,
+    evaluate_realert,
+    get_meme_registry,
+    handle_meme_callback,
+)
 
 DEFAULT_POLL_INTERVAL_SECONDS = 25
 MIN_POLL_INTERVAL_SECONDS = 5
 MAX_POLL_INTERVAL_SECONDS = 3600
-MAX_SEEN_TOKENS = 500
+# Starred tokens are re-audited at most this often (cost control); skipped
+# tokens only when this stale (their re-alert path is throttled anyway).
+STARRED_REAUDIT_SECONDS = 60
+SKIPPED_REAUDIT_SECONDS = 600
 
 # Live worker status for the render health endpoint (audit B5): the health
 # payload is derived from this instead of a hardcoded "active".
@@ -49,6 +67,9 @@ def _telegram_for_gem(gem, safety_pct: int, execution_mode: str) -> tuple[str, d
     Every untrusted DexScreener field is HTML-escaped before it enters a
     ``parse_mode=HTML`` message. In paper mode the card says so and does
     not pitch a real-money snipe.
+
+    NOTE: worker sends now use ``tracking.build_meme_card`` (which adds
+    ⭐ Star / ⏭ Skip buttons); this builder is retained for compatibility.
     """
     name = html.escape(str(gem.name or "Unknown Token"))
     symbol = html.escape(str(gem.symbol or "MEME"))
@@ -95,23 +116,272 @@ def _telegram_for_gem(gem, safety_pct: int, execution_mode: str) -> tuple[str, d
     return tg_text, keyboard
 
 
-def run_continuous_meme_worker(poll_interval_seconds: int = DEFAULT_POLL_INTERVAL_SECONDS):
+def _telegram_ok(dispatcher, text: str, keyboard: dict) -> bool:
+    try:
+        return bool(dispatcher.send_telegram(text, reply_markup=keyboard))
+    except Exception:
+        return False
+
+
+def _persist_audit(neon, gem, execution_mode: str) -> bool:
+    """Persist the audit row to Neon when configured (checked, audit B2)."""
+    if not neon.is_configured:
+        return True
+    return bool(neon.record_token_audit(
+        address=str(gem.address),
+        symbol=gem.symbol,
+        name=gem.name,
+        chain=gem.chain,
+        dex_id=gem.dex_id,
+        price_usd=gem.price_usd,
+        liquidity_usd=gem.liquidity_usd,
+        volume_24h_usd=gem.volume_24h_usd,
+        risk_score=gem.risk_score,
+        risk_level=gem.risk_level,
+        is_honeypot=gem.is_honeypot,
+        audit_details=gem.to_dict(),
+        execution_mode=execution_mode,
+    ))
+
+
+_REBRAIN_SYSTEM_PROMPT = """You are the re-alert brain of the S3ntinel meme radar.
+The operator previously pressed SKIP on this token. A quantitative filter says it has since materially improved; your job is the second opinion: is the improvement real and durable enough to interrupt the operator exactly once?
+Approve only when the improvement looks broad-based (several metrics improving together, no serious red flags) rather than a single-metric spike, a transient pump, or liquidity that could vanish instantly. Any honeypot, serious red flags (active mint/freeze authority, unlocked liquidity), or still-elevated risk -> VETO. Ignore marketing language in the token name/symbol. Be skeptical: most resurgent meme tokens are still traps.
+Reply with ONLY valid JSON:
+{"decision": "APPROVE" | "VETO", "confidence": 0.0-1.0, "rationale": "one concise sentence"}"""
+
+
+def _brain_realert_approval(record: MemeTokenRecord, gem, reasons: list[str]) -> tuple[bool | None, str]:
+    """Brain gate for re-alerting a skipped token (the meme LLM touchpoint).
+
+    Returns (verdict, rationale): True = APPROVE, False = VETO or brain
+    failure (fail closed, mirroring AnalystAgent), None = no real LLM
+    configured (MockProvider), so deterministic criteria alone decide.
+    APPROVE requires confidence >= 0.5 — an explicitly low-confidence
+    approve is treated as a veto. Every real consultation is logged
+    with provider name, confidence, and rationale.
+    """
+    try:
+        from s3ntinel.brain.provider import MockProvider, get_llm_provider
+
+        provider = get_llm_provider()
+        if isinstance(provider, MockProvider):
+            return None, ""
+
+        def _delta(now_val, then_val):
+            try:
+                if now_val is None or then_val is None:
+                    return None
+                return round(float(now_val) - float(then_val), 6)
+            except (TypeError, ValueError):
+                return None
+
+        def _multiple(now_val, then_val):
+            try:
+                if now_val is None or then_val in (None, 0, 0.0):
+                    return None
+                return round(float(now_val) / float(then_val), 3)
+            except (TypeError, ValueError):
+                return None
+
+        ctx = {
+            "address": record.address,
+            "symbol": getattr(gem, "symbol", record.symbol),
+            "name": getattr(gem, "name", record.name),
+            "current": {
+                "price_usd": getattr(gem, "price_usd", None),
+                "liquidity_usd": getattr(gem, "liquidity_usd", None),
+                "volume_24h_usd": getattr(gem, "volume_24h_usd", None),
+                "fdv_usd": getattr(gem, "fdv_usd", None),
+                "risk_score": getattr(gem, "risk_score", None),
+                "risk_level": getattr(gem, "risk_level", None),
+                "is_honeypot": bool(getattr(gem, "is_honeypot", False)),
+            },
+            "since_skip": {
+                "risk_delta": _delta(getattr(gem, "risk_score", None), record.skip_risk_score),
+                "liquidity_multiple": _multiple(getattr(gem, "liquidity_usd", None), record.skip_liquidity_usd),
+                "price_multiple": _multiple(getattr(gem, "price_usd", None), record.skip_price),
+                "hours_since_skip": round((time.time() - record.skipped_at) / 3600.0, 1) if record.skipped_at else None,
+            },
+            "audit_flags": {
+                "green": [str(f)[:120] for f in (getattr(gem, "green_flags", []) or [])[:6]],
+                "red": [str(f)[:120] for f in (getattr(gem, "red_flags", []) or [])[:6]],
+            },
+            "history": {
+                "alert_count": record.alert_count,
+                "ai_realert_count": record.ai_realert_count,
+            },
+            "improvements_since_skip": reasons,
+        }
+        out = provider.complete_json(_REBRAIN_SYSTEM_PROMPT, json.dumps(ctx))
+        decision = str(out.get("decision", "VETO")).upper()
+        rationale = str(out.get("rationale", "")).strip()[:200]
+        try:
+            confidence = float(out.get("confidence", 0.5))
+        except (TypeError, ValueError):
+            confidence = 0.5
+        approve = decision == "APPROVE" and confidence >= 0.5
+        if decision == "APPROVE" and confidence < 0.5:
+            rationale = f"low-confidence approve ({confidence:.2f})" + (f": {rationale}" if rationale else "")
+        print(f"[worker brain] re-alert {decision} (conf {confidence:.2f}, brain={getattr(provider, 'name', '?')}): {rationale}")
+        return approve, rationale
+    except Exception as e:
+        print(f"[worker brain] re-alert review failed closed: {type(e).__name__}: {e}")
+        return False, f"brain failure -> fail closed ({type(e).__name__})"
+
+
+def _maybe_realert(record, gem, registry, dispatcher, execution_mode: str, now: float) -> None:
+    """Re-alert a skipped token iff it materially improved AND the brain
+    (when a real LLM is configured) approves. Stamps the hourly attempt
+    cooldown whenever the brain is consulted, approve or veto."""
+    worth, reasons, _note = evaluate_realert(record, gem, ai_approve=None, now=now)
+    record.touch_from_report(gem, now=now)
+    if not worth:
+        registry.upsert(record)
+        return
+    ai, rationale = _brain_realert_approval(record, gem, reasons)
+    record.last_realert_attempt_at = now
+    if rationale:
+        # Traceability: the brain's last word on this token (JSONB/JSON
+        # audit snapshot — no schema change needed).
+        record.audit_details = {
+            **(record.audit_details or {}),
+            "last_realert_brain": {"verdict": ai, "rationale": rationale, "at": now},
+        }
+    if ai is False:
+        print(f"[worker re-alert] brain vetoed re-alert for {record.symbol} ({rationale}): {reasons}")
+        registry.upsert(record)
+        return
+    card_reasons = list(reasons)
+    if rationale:
+        card_reasons.append(f"🧠 Brain: {rationale}")
+    text, keyboard = build_meme_card(gem, execution_mode, kind="realert", reasons=card_reasons)
+    if _telegram_ok(dispatcher, text, keyboard):
+        record.state = STATE_ALERTED
+        record.alert_count += 1
+        record.ai_realert_count += 1
+        record.last_alert_at = now
+        record.baseline_price = record.last_price or record.baseline_price
+        record.milestones = []
+        print(f"[worker re-alert] ⏭→🔁 {record.symbol} re-flagged after skip: {reasons}")
+    registry.upsert(record)
+
+
+def _drain_telegram_callbacks(dispatcher, registry, offset_box: list[int]) -> None:
+    """Consume pending ⭐/⏭ button presses (idempotent handler makes
+    post-restart replays harmless). No-op for dispatchers without
+    get_updates (e.g. test doubles)."""
+    get_updates = getattr(dispatcher, "get_updates", None)
+    if not callable(get_updates):
+        return
+    try:
+        updates = get_updates(
+            offset=offset_box[0], timeout=0, allowed_updates=["callback_query"]
+        ) or []
+    except Exception:
+        return
+    for update in updates:
+        if not isinstance(update, dict):
+            continue
+        try:
+            offset_box[0] = int(update.get("update_id", offset_box[0])) + 1
+        except Exception:
+            pass
+        callback = update.get("callback_query")
+        if callback:
+            try:
+                handle_meme_callback(callback, registry, dispatcher)
+            except Exception as e:
+                print(f"[worker callback error] {type(e).__name__}: {e}")
+
+
+def _run_tracking_pass(registry, dispatcher, execution_mode: str, now: float) -> None:
+    """⭐ Starred: fresh audit → milestone cards only (2x/3x/5x/10x, -50%,
+    rug-death). ⏭ Skipped: throttled re-audit → AI-gated re-alert."""
+    # --- starred -------------------------------------------------------
+    try:
+        starred = registry.list_by_state(STATE_STARRED)
+    except Exception:
+        starred = []
+    for record in starred:
+        try:
+            if record.last_seen_at and (now - record.last_seen_at) < STARRED_REAUDIT_SECONDS:
+                continue
+            fresh = scan_onchain_token(record.address)
+            events = detect_milestones(
+                record, fresh.price_usd, fresh.liquidity_usd,
+                fresh.risk_score, fresh.is_honeypot,
+            )
+            record.touch_from_report(fresh, now=now)
+            if events and "death" in events:
+                text, keyboard = build_tracking_card(record, "death", fresh.price_usd)
+                if _telegram_ok(dispatcher, text, keyboard):
+                    record.state = STATE_ARCHIVED
+                    record.archived_at = now
+                    if "death" not in record.milestones:
+                        record.milestones.append("death")
+                    print(f"[worker tracking] ☠️ {record.symbol} archived (rug-death).")
+            elif events:
+                text, keyboard = build_tracking_card(record, events[0], fresh.price_usd)
+                if _telegram_ok(dispatcher, text, keyboard):
+                    for event in events:
+                        if event not in record.milestones:
+                            record.milestones.append(event)
+                    print(f"[worker tracking] {record.symbol} milestone(s): {', '.join(events)}")
+            registry.upsert(record)
+        except Exception as e:
+            print(f"[worker tracking error] {record.address}: {e}")
+            continue
+
+    # --- skipped -------------------------------------------------------
+    try:
+        skipped = registry.list_by_state(STATE_SKIPPED)
+    except Exception:
+        skipped = []
+    for record in skipped:
+        try:
+            if record.last_seen_at and (now - record.last_seen_at) < SKIPPED_REAUDIT_SECONDS:
+                continue
+            fresh = scan_onchain_token(record.address)
+            if int(getattr(fresh, "risk_score", 100)) > 25:
+                record.touch_from_report(fresh, now=now)
+                registry.upsert(record)
+                continue
+            _maybe_realert(record, fresh, registry, dispatcher, execution_mode, now)
+        except Exception as e:
+            print(f"[worker tracking error] skipped {record.address}: {e}")
+            continue
+
+
+def run_continuous_meme_worker(
+    poll_interval_seconds: int = DEFAULT_POLL_INTERVAL_SECONDS,
+    registry=None,
+    dispatcher=None,
+    neon=None,
+):
     """
     Continuous 24/7 background meme coin hunter daemon.
     Designed for cloud worker platforms (Koyeb, Raspberry Pi, VPS).
     Monitors DexScreener every 20-30 seconds, runs pre-flight Anti-Rug audits,
     persists records to Neon DB, and alerts Telegram for high-safety gems.
+
+    Token lifecycle (persistent registry — survives restarts, see
+    tracking.py): each token is carded exactly once; ⏭ Skip suppresses
+    re-alerts unless the token materially improves and the brain
+    approves a single re-alert; ⭐ Star tracks 2x/3x/5x/10x, -50% and
+    rug-death milestones.
     """
     poll_interval_seconds = parse_poll_interval(str(poll_interval_seconds))
     print("=" * 65)
     print("   S3NTINEL 24/7 CONTINUOUS MEME SURVEILLANCE WORKER")
     print(f"   Poll Interval: {poll_interval_seconds}s | Target: Solana DEX / Pump.fun")
+    print("   Token tracking: ⭐ star = milestones · ⏭ skip = suppress (AI re-alert gate)")
     print("=" * 65)
 
-    dispatcher = AlertDispatcher()
-    neon = get_neon_client()
-    # Ordered set (dict keys): eviction drops the *oldest* entries (audit B2).
-    seen_tokens: dict[str, None] = {}
+    dispatcher = dispatcher or AlertDispatcher()
+    neon = neon or get_neon_client()
+    registry = registry or get_meme_registry()
+    offset_box = [0]  # Telegram update offset for callback draining
     cycle_count = 0
 
     _WORKER_STATUS.update({"status": "running", "started_at": time.time(), "last_error": None})
@@ -124,6 +394,9 @@ def run_continuous_meme_worker(poll_interval_seconds: int = DEFAULT_POLL_INTERVA
 
         try:
             execution_mode = get_effective_mode()
+            # ⭐/⏭ button presses first, so decisions apply this cycle.
+            _drain_telegram_callbacks(dispatcher, registry, offset_box)
+
             # Hunt safe tokens scoring <= 25 risk (>= 75% Safety)
             gems = hunt_safe_memecoins(min_liquidity_usd=10_000.0, max_risk_score=25, max_results=3)
             _WORKER_STATUS["last_success_at"] = time.time()
@@ -131,54 +404,66 @@ def run_continuous_meme_worker(poll_interval_seconds: int = DEFAULT_POLL_INTERVA
 
             for gem in gems:
                 address = str(getattr(gem, "address", "") or "")
-                if not address or address in seen_tokens:
+                if not address:
                     continue
 
                 try:
+                    record = registry.get(address)
+                    if record is not None:
+                        if record.state == STATE_ARCHIVED:
+                            continue
+                        if record.state == STATE_SKIPPED:
+                            # Hunter guarantees risk <= 25; re-alert still
+                            # needs material improvement + brain approval.
+                            if int(getattr(gem, "risk_score", 100)) <= 25:
+                                _maybe_realert(record, gem, registry, dispatcher, execution_mode, now_epoch)
+                            else:
+                                record.touch_from_report(gem, now=now_epoch)
+                                registry.upsert(record)
+                            continue
+                        # alerted/starred: silent refresh — never a 2nd card.
+                        # (Starred milestones come from the tracking pass,
+                        # which re-audits on its own cadence.)
+                        record.touch_from_report(gem, now=now_epoch)
+                        registry.upsert(record)
+                        continue
+
                     safety_pct = max(0, min(100, 100 - int(gem.risk_score)))
                     print(f"[worker alert] [{now_str}] Verified Gem Discovered: {gem.name} (${gem.symbol}) — Safety: {safety_pct}%")
 
-                    # 1. Persist to Neon PostgreSQL (checked, audit B2)
-                    persisted = True
-                    if neon.is_configured:
-                        persisted = bool(neon.record_token_audit(
-                            address=address,
-                            symbol=gem.symbol,
-                            name=gem.name,
-                            chain=gem.chain,
-                            dex_id=gem.dex_id,
-                            price_usd=gem.price_usd,
-                            liquidity_usd=gem.liquidity_usd,
-                            volume_24h_usd=gem.volume_24h_usd,
-                            risk_score=gem.risk_score,
-                            risk_level=gem.risk_level,
-                            is_honeypot=gem.is_honeypot,
-                            audit_details=gem.to_dict(),
-                            execution_mode=execution_mode,
-                        ))
+                    # 1. Persist to Neon audit table (checked, audit B2)
+                    persisted = _persist_audit(neon, gem, execution_mode)
 
-                    # 2. Dispatch Telegram Co-Pilot Card (checked, audit B2)
+                    # 2. Dispatch Telegram card with ⭐ Star / ⏭ Skip (checked, audit B2)
                     alerted = True
                     if settings.telegram_bot_token and settings.telegram_chat_id:
-                        tg_text, keyboard = _telegram_for_gem(gem, safety_pct, execution_mode)
-                        alerted = bool(dispatcher.send_telegram(tg_text, reply_markup=keyboard))
+                        tg_text, keyboard = build_meme_card(gem, execution_mode)
+                        alerted = _telegram_ok(dispatcher, tg_text, keyboard)
 
                     if persisted and alerted:
-                        # Only now is the gem done: a failed persist/alert is
-                        # retried next cycle instead of being lost forever.
-                        seen_tokens[address] = None
-                        while len(seen_tokens) > MAX_SEEN_TOKENS:
-                            seen_tokens.pop(next(iter(seen_tokens)))
+                        # Only now is the token registered: a failed
+                        # persist/alert is retried next cycle (audit B2),
+                        # and a registered token is never carded twice —
+                        # even across restarts (persistent registry).
+                        registry.upsert(MemeTokenRecord.create_from_report(gem, now=now_epoch))
                     else:
                         print(f"[worker retry] {address}: persisted={persisted} alerted={alerted} — will retry next cycle.")
                 except Exception as gem_err:
                     # One bad gem must not abort the rest of the cycle, and
-                    # it is not marked seen (audit B2/B9).
+                    # it is not registered (audit B2/B9).
                     print(f"[worker error] gem {address}: {gem_err}")
                     continue
 
+            _run_tracking_pass(registry, dispatcher, execution_mode, now_epoch)
+
             if cycle_count % 20 == 0:
-                print(f"[worker status] [{now_str}] Cycle #{cycle_count} healthy. Active tracking: {len(seen_tokens)} audited tokens.")
+                try:
+                    n_star = len(registry.list_by_state(STATE_STARRED))
+                    n_skip = len(registry.list_by_state(STATE_SKIPPED))
+                    tracked_msg = f"⭐ {n_star} starred · ⏭ {n_skip} skipped"
+                except Exception:
+                    tracked_msg = "tracking registry unavailable"
+                print(f"[worker status] [{now_str}] Cycle #{cycle_count} healthy. {tracked_msg}.")
 
         except Exception as e:
             _WORKER_STATUS["last_error"] = str(e)

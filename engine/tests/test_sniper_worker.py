@@ -10,12 +10,14 @@ import sys
 import time
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # engine/ (render_entry)
 
 from s3ntinel.modes.sniper import scanner, worker
+from s3ntinel.modes.sniper.tracking import MemeTokenRegistry
 
 
 class _FakeResp(io.BytesIO):
@@ -183,7 +185,13 @@ class TestWorkerRetryAndEscaping(unittest.TestCase):
             if sleeps["n"] >= 2:
                 raise KeyboardInterrupt  # stop after exactly 2 cycles
 
-        with mock.patch.object(worker, "AlertDispatcher", FakeDispatcher), \
+        # Real (tmp-file) registry: dedup must survive across cycles via
+        # the persistent store, not worker memory. Also proves the JSON
+        # fallback path end to end.
+        with TemporaryDirectory() as tmp, \
+             mock.patch.object(worker, "get_meme_registry",
+                               lambda: MemeTokenRegistry(local_path=Path(tmp) / "meme_tokens.json")), \
+             mock.patch.object(worker, "AlertDispatcher", FakeDispatcher), \
              mock.patch.object(worker, "get_neon_client", lambda: fake_neon), \
              mock.patch.object(worker, "hunt_safe_memecoins", fake_hunt), \
              mock.patch.object(worker.settings, "telegram_bot_token", "x"), \
