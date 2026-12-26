@@ -174,7 +174,12 @@ jobs:
                   f'• <b>Timestamp:</b> {now_str}\n'
                   f'• <b>Run Mode:</b> {mode.upper()}\n'
                   f'• <b>Execution Mode:</b> {execution_mode.upper()} (simulated)\n'
-                  f'• <b>Capital Shield:</b> ${(wallet_balance or 0.0):,.2f} (100% Safe in USDT)\n'
+                  # NOTE: the dollar sign on the next line is escaped —
+                  # this code runs inside a bash double-quoted string, and
+                  # a bare dollar-brace would trigger bash parameter
+                  # expansion ('bad substitution'), killing the step
+                  # before Python even starts.
+                  f'• <b>Capital Shield:</b> \${(wallet_balance or 0.0):,.2f} (100% Safe in USDT)\n'
                   f'• <b>Routine Scans:</b> Running silently in cloud every 30m'
               )
               keyboard = {
