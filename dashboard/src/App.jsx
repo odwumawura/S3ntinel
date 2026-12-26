@@ -58,7 +58,13 @@ export default function App() {
     } catch (e) { return 'active'; }
   });
 
-  const [executionMode, setExecutionMode] = useState('paper'); // 'paper' | 'live'
+  // Execution mode is engine-owned (docs/EXECUTION_MODE_ARCHITECTURE.md §8):
+  // populated ONLY from GET /api/status. null = unknown/offline — the UI
+  // never guesses a mode locally.
+  const [serverMode, setServerMode] = useState(null); // { execution_mode, live_allowed, live_block_reason } | null
+  const [engineOnline, setEngineOnline] = useState(false);
+  const executionMode = serverMode?.execution_mode ?? null;
+  const liveAllowed = Boolean(serverMode?.live_allowed);
   const [simPriceMult, setSimPriceMult] = useState(1.0); // 0.5x to 3.5x for interactive walkthrough
   const [showWalkthrough, setShowWalkthrough] = useState(false);
 
@@ -103,23 +109,21 @@ export default function App() {
   const [showSniperFaq, setShowSniperFaq] = useState(false);
   const [addressCopied, setAddressCopied] = useState(false);
 
-  // Copilot interactive state
-  const [copilotPendingSignal, setCopilotPendingSignal] = useState({
-    id: 'SIG-2026-1218-01',
-    symbol: 'BTCUSDT',
-    strategy: 'MomentumBreakout (20-bar + 1.4x Vol)',
-    price: 44120,
-    stopLoss: 43240,
-    stopDistancePct: 1.99,
-    sizeUsd: 48.74,
-    riskUsd: 0.97,
-    timeframe: '1h',
-    deepseekDecision: 'APPROVE',
-    deepseekConfidence: 0.78,
-    deepseekRationale: 'Confirmed volume surge (+42%) breaking 20-bar high; OKX funding rates healthy (+0.0035%) with zero leverage flush risk.',
-    contradictionStatus: 'ALL CLEAR',
-    expiresInSeconds: 42,
-  });
+  // Copilot interactive state. Seeded null (review #7): the card appears
+  // only when the engine produces a real pending_signal via /api/status.
+  const [copilotPendingSignal, setCopilotPendingSignal] = useState(null);
+
+  // Real signal countdown (docs §8.5): ticks down locally from the
+  // server-supplied remaining TTL; the server enforces expiry at approve.
+  useEffect(() => {
+    if (!copilotPendingSignal || copilotPendingSignal.expiresInSeconds == null) return;
+    const t = setInterval(() => {
+      setCopilotPendingSignal(prev =>
+        prev ? { ...prev, expiresInSeconds: Math.max(0, (prev.expiresInSeconds ?? 0) - 1) } : prev
+      );
+    }, 1000);
+    return () => clearInterval(t);
+  }, [copilotPendingSignal?.id]);
 
   const [riskProfile, setRiskProfile] = useState({
     risk_per_trade_pct: 1.0,
@@ -268,14 +272,26 @@ export default function App() {
   ]);
   const [selectedAsset, setSelectedAsset] = useState('BTCUSDT');
 
-  const API_URL = 'http://localhost:8000';
+  // Configurable API base (review #8): VITE_API_URL when the engine is
+  // hosted separately; otherwise relative same-origin requests (Vite dev
+  // proxy in development, the Vercel /api service rewrite in production).
+  const API_URL = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
 
   useEffect(() => {
     const fetchLiveState = async () => {
+      let statusOk = false;
       try {
         const stRes = await fetch(`${API_URL}/api/status`);
         if (stRes.ok) {
+          statusOk = true;
           const st = await stRes.json();
+          setEngineOnline(true);
+          // Mode comes exclusively from the engine (docs §8.1).
+          setServerMode({
+            execution_mode: st.execution_mode ?? st.mode ?? null,
+            live_allowed: Boolean(st.live_allowed),
+            live_block_reason: st.live_block_reason ?? null,
+          });
           setKillSwitchActive(Boolean(st.kill_switch));
           if (st.active_position) {
             setCopilotActivePosition(st.active_position);
@@ -283,13 +299,44 @@ export default function App() {
             setCopilotActivePosition(null);
           }
           if (st.pending_signal) {
-            setCopilotPendingSignal(st.pending_signal);
+            // Map the server's snake_case signal to the UI shape, with a
+            // real remaining TTL derived from issued_at when present.
+            const s = st.pending_signal;
+            let remaining = s.expires_in_seconds ?? null;
+            const issuedEpoch = typeof s.issued_at === 'number'
+              ? s.issued_at
+              : (typeof s.issued_at === 'string' ? Date.parse(s.issued_at) / 1000 : NaN);
+            if (Number.isFinite(issuedEpoch) && s.expires_in_seconds != null) {
+              remaining = Math.max(0, Math.round(s.expires_in_seconds - (Date.now() / 1000 - issuedEpoch)));
+            }
+            setCopilotPendingSignal(prev => ({
+              id: s.id,
+              symbol: s.symbol,
+              strategy: s.strategy,
+              price: s.price,
+              stopLoss: s.stop_loss,
+              stopDistancePct: s.stop_distance_pct,
+              sizeUsd: s.size_usd,
+              riskUsd: s.risk_usd,
+              timeframe: s.timeframe,
+              deepseekDecision: s.deepseek_decision,
+              deepseekConfidence: s.deepseek_confidence,
+              deepseekRationale: s.deepseek_rationale,
+              contradictionStatus: s.contradiction_status,
+              // Keep the locally ticking countdown monotonic across polls
+              // when the server only sends a static TTL.
+              expiresInSeconds: prev && prev.id === s.id && prev.expiresInSeconds != null
+                ? Math.min(prev.expiresInSeconds, remaining ?? prev.expiresInSeconds)
+                : remaining,
+            }));
           } else {
             setCopilotPendingSignal(null);
           }
           if (st.wallet_balance) {
             setTelemetry(prev => ({ ...prev, walletBalance: st.wallet_balance }));
           }
+        } else {
+          setEngineOnline(false);
         }
 
         const wRes = await fetch(`${API_URL}/api/watchlist`);
@@ -329,6 +376,11 @@ export default function App() {
           }
         }
       } catch (e) {
+        // Engine unreachable: show OFFLINE, keep last-known mode visible,
+        // and let the banner disable mutating actions (docs §8.2). A
+        // secondary fetch (watchlist/journal/...) failing after /api/status
+        // already succeeded must NOT flip the engine offline.
+        if (!statusOk) setEngineOnline(false);
         // Local Python backend is offline (e.g. user viewing on Vercel from phone).
         // Primary: Bitget Institutional Spot Ticker (Ultra-fast, zero rate limits, CORS enabled)
         try {
@@ -466,8 +518,54 @@ export default function App() {
     setTimeout(() => setAlertNotif(null), 3500);
   };
 
+  // Mode transitions are *requests* (docs §7.2/§8.3): the engine decides,
+  // clamped by its env ceiling; on refusal its reason is shown verbatim
+  // and the badge keeps displaying the server's current mode.
+  const requestExecutionMode = async (target) => {
+    if (!engineOnline) {
+      setAlertNotif('ENGINE OFFLINE — cannot request a mode change from an unreachable engine.');
+      setTimeout(() => setAlertNotif(null), 5000);
+      return;
+    }
+    try {
+      const res = await fetch(`${API_URL}/api/execution-mode`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ target }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setServerMode(prev => ({
+          ...prev,
+          execution_mode: data.execution_mode ?? target,
+          live_allowed: Boolean(data.live_allowed),
+          live_block_reason: data.live_block_reason ?? null,
+        }));
+        setAlertNotif(target === 'paper'
+          ? 'Switched to paper simulation. Zero real money at risk.'
+          : 'Live mode enabled by the engine.');
+      } else {
+        setAlertNotif(`Mode change refused by engine: ${data.reason || data.error || `HTTP ${res.status}`}`);
+      }
+    } catch (e) {
+      setEngineOnline(false);
+      setAlertNotif('ENGINE OFFLINE — mode request failed.');
+    }
+    setTimeout(() => setAlertNotif(null), 6000);
+  };
+
   const approveCopilotSignal = async () => {
     if (!copilotPendingSignal) return;
+    if (!engineOnline) {
+      setAlertNotif('ENGINE OFFLINE — approvals are disabled until the engine is reachable.');
+      setTimeout(() => setAlertNotif(null), 5000);
+      return;
+    }
+    if (copilotPendingSignal.expiresInSeconds === 0) {
+      setAlertNotif('Signal expired — awaiting a fresh setup from the engine.');
+      setTimeout(() => setAlertNotif(null), 5000);
+      return;
+    }
     const targetSig = copilotPendingSignal;
 
     // Optimistic UI state update: clear pending card and show active managed trade immediately
@@ -492,6 +590,10 @@ export default function App() {
         if (data.state?.active_position) {
           setCopilotActivePosition(data.state.active_position);
         }
+      } else {
+        const err = await res.json().catch(() => ({}));
+        setCopilotActivePosition(null);
+        setAlertNotif(`APPROVAL REJECTED BY ENGINE: ${err.message || err.reason || `HTTP ${res.status}`}`);
       }
     } catch (e) {
       console.log('Backend sync skipped (running client simulation).');
@@ -585,6 +687,11 @@ export default function App() {
 
   const handleExecuteSnipe = async () => {
     if (!sniperReport) return;
+    if (!engineOnline) {
+      setAlertNotif('ENGINE OFFLINE — snipe execution is disabled until the engine is reachable.');
+      setTimeout(() => setAlertNotif(null), 5000);
+      return;
+    }
     try {
       const res = await fetch(`${API_URL}/api/sniper/execute`, {
         method: 'POST',
@@ -602,24 +709,11 @@ export default function App() {
         return;
       }
     } catch (e) {
-      // Local engine offline; engage client-side moonbag position tracking
-      const simulatedMoonbag = {
-        token_address: sniperReport.address,
-        name: sniperReport.name,
-        symbol: sniperReport.symbol,
-        entry_price_usd: sniperReport.price_usd,
-        current_price_usd: sniperReport.price_usd,
-        initial_amount_usd: snipeAmountUsd,
-        tokens_total: sniperReport.price_usd > 0 ? (snipeAmountUsd / sniperReport.price_usd) : 0,
-        tokens_remaining: sniperReport.price_usd > 0 ? (snipeAmountUsd / sniperReport.price_usd) : 0,
-        capital_recovered: false,
-        highest_price_usd: sniperReport.price_usd,
-        trailing_stop_usd: sniperReport.price_usd * 0.8,
-        entry_time: new Date().toISOString().replace('T', ' ').slice(0, 19) + ' UTC',
-        status: 'ACTIVE',
-      };
-      setActiveMoonbag(simulatedMoonbag);
-      setAlertNotif(`PAPER SNIPER ACTIVE: $${snipeAmountUsd} into ${sniperReport.symbol}! 2x Moonbag Law Armed.`);
+      // Engine died between poll and click (or the request failed):
+      // never fake a client-side execution — mark offline and report
+      // honestly that nothing was executed (docs §8).
+      setEngineOnline(false);
+      setAlertNotif(`ENGINE OFFLINE — snipe into ${sniperReport.symbol} was NOT executed.`);
     } finally {
       setTimeout(() => setAlertNotif(null), 5000);
     }
@@ -768,16 +862,22 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#070a12] text-slate-100 flex flex-col font-sans selection:bg-purple-500 selection:text-white overflow-x-hidden">
-      {/* PERSISTENT EXECUTION ENVIRONMENT WATERMARK */}
-      {executionMode === 'paper' ? (
+      {/* PERSISTENT EXECUTION ENVIRONMENT WATERMARK — display only; the
+          mode always comes from GET /api/status (docs §8.2). */}
+      {!engineOnline || executionMode === null ? (
+        <div className="bg-slate-800/60 border-b border-slate-700/60 px-3 py-1.5 text-center text-[10px] sm:text-xs font-mono font-bold text-slate-400 flex items-center justify-center gap-2 tracking-wide">
+          <span className="w-1.5 h-1.5 rounded-full bg-slate-500 shrink-0"></span>
+          <span>ENGINE OFFLINE · LAST KNOWN MODE: {executionMode ? executionMode.toUpperCase() : 'UNKNOWN'} · MUTATING ACTIONS DISABLED</span>
+        </div>
+      ) : executionMode === 'live' && liveAllowed ? (
+        <div className="bg-rose-500/15 border-b border-rose-500/30 px-3 py-1.5 text-center text-[10px] sm:text-xs font-mono font-bold text-rose-400 flex items-center justify-center gap-2 tracking-wide animate-pulse">
+          <span className="w-1.5 h-1.5 rounded-full bg-rose-400 animate-ping shrink-0"></span>
+          <span>LIVE EXECUTION · REAL CAPITAL AT RISK · 1% HARD RISK LAW ENFORCED</span>
+        </div>
+      ) : (
         <div className="bg-amber-500/10 border-b border-amber-500/20 px-3 py-1.5 text-center text-[10px] sm:text-xs font-mono font-bold text-amber-400 flex items-center justify-center gap-2 tracking-wide">
           <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse shrink-0"></span>
           <span>SIMULATION MODE · ZERO REAL MONEY AT RISK · VIRTUAL CAPITAL: ${telemetry.walletBalance.toFixed(2)}</span>
-        </div>
-      ) : (
-        <div className="bg-rose-500/15 border-b border-rose-500/30 px-3 py-1.5 text-center text-[10px] sm:text-xs font-mono font-bold text-rose-400 flex items-center justify-center gap-2 tracking-wide animate-pulse">
-          <span className="w-1.5 h-1.5 rounded-full bg-rose-400 animate-ping shrink-0"></span>
-          <span>LIVE EXECUTION ACTIVE · REAL CAPITAL ENGAGED · 1% HARD RISK LAW ENFORCED</span>
         </div>
       )}
 
@@ -842,22 +942,25 @@ export default function App() {
             <b>24/7</b>
           </button>
 
-          {/* Master Execution Mode Toggle Button */}
+          {/* Execution-mode badge + request button: displays the engine's
+              mode; clicking *requests* a transition (the engine may refuse
+              with a reason, shown verbatim) — never a local toggle. */}
           <button
-            onClick={() => {
-              const next = executionMode === 'paper' ? 'live' : 'paper';
-              setExecutionMode(next);
-              setAlertNotif(next === 'live' ? '⚠️ CAUTION: LIVE EXECUTION ACTIVATED! Real capital engaged.' : 'Switched to Virtual Simulation Practice. Zero money at risk.');
-            }}
-            className={`px-2.5 py-1 rounded-lg font-mono text-[10px] font-extrabold border transition cursor-pointer flex items-center gap-1 ${
-              executionMode === 'live'
-                ? 'bg-rose-950/80 border-rose-500 text-rose-300 shadow-md shadow-rose-950/60'
-                : 'bg-amber-950/80 border-amber-500/60 text-amber-300 shadow-md shadow-amber-950/60'
+            onClick={() => requestExecutionMode(executionMode === 'live' ? 'paper' : 'live')}
+            disabled={!engineOnline}
+            className={`px-2.5 py-1 rounded-lg font-mono text-[10px] font-extrabold border transition flex items-center gap-1 ${
+              !engineOnline
+                ? 'bg-slate-900 border-slate-700 text-slate-500 cursor-not-allowed'
+                : executionMode === 'live' && liveAllowed
+                ? 'bg-rose-950/80 border-rose-500 text-rose-300 shadow-md shadow-rose-950/60 cursor-pointer'
+                : 'bg-amber-950/80 border-amber-500/60 text-amber-300 shadow-md shadow-amber-950/60 cursor-pointer'
             }`}
-            title="Click to toggle between Virtual Simulation and Live Execution"
+            title={engineOnline
+              ? (executionMode === 'live' ? 'Request switch to paper simulation' : 'Request switch to live execution (engine may refuse)')
+              : 'Engine offline — mode unknown'}
           >
-            <span className={`w-1.5 h-1.5 rounded-full ${executionMode === 'live' ? 'bg-rose-400 animate-ping' : 'bg-amber-400'}`}></span>
-            <span>{executionMode === 'live' ? 'LIVE MODE' : 'PAPER'}</span>
+            <span className={`w-1.5 h-1.5 rounded-full ${executionMode === 'live' && liveAllowed ? 'bg-rose-400 animate-ping' : engineOnline ? 'bg-amber-400' : 'bg-slate-500'}`}></span>
+            <span>{!engineOnline || executionMode === null ? 'MODE UNKNOWN' : executionMode === 'live' ? 'LIVE MODE' : 'PAPER'}</span>
           </button>
         </div>
       </header>
@@ -1491,7 +1594,11 @@ export default function App() {
 
                   <div className="flex items-center gap-2 font-mono text-xs text-amber-400 bg-amber-500/10 border border-amber-500/30 px-3.5 py-1.5 rounded-full">
                     <Clock className="w-4 h-4 animate-spin" />
-                    <span>Expires in {copilotPendingSignal.expiresInSeconds}s (Fresh Price Lock)</span>
+                    <span>{copilotPendingSignal.expiresInSeconds === 0
+                      ? 'Signal expired — awaiting a fresh setup'
+                      : copilotPendingSignal.expiresInSeconds != null
+                      ? `Expires in ${copilotPendingSignal.expiresInSeconds}s (Fresh Price Lock)`
+                      : 'No expiry set by engine'}</span>
                   </div>
                 </div>
 
@@ -1533,10 +1640,15 @@ export default function App() {
                 <div className="flex flex-col sm:flex-row items-center gap-4 pt-2">
                   <button
                     onClick={approveCopilotSignal}
-                    className="w-full sm:w-auto flex-1 py-3.5 px-6 rounded-2xl bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-600 hover:from-emerald-500 hover:to-cyan-500 text-white font-extrabold text-sm shadow-xl shadow-emerald-900/30 flex items-center justify-center gap-2.5 transition-all transform active:scale-95"
+                    disabled={!engineOnline || copilotPendingSignal.expiresInSeconds === 0}
+                    className={`w-full sm:w-auto flex-1 py-3.5 px-6 rounded-2xl bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-600 hover:from-emerald-500 hover:to-cyan-500 text-white font-extrabold text-sm shadow-xl shadow-emerald-900/30 flex items-center justify-center gap-2.5 transition-all transform active:scale-95 ${(!engineOnline || copilotPendingSignal.expiresInSeconds === 0) ? 'opacity-40 cursor-not-allowed pointer-events-none' : ''}`}
                   >
                     <ThumbsUp className="w-5 h-5" />
-                    {executionMode === 'live' ? '⚡ APPROVE REAL ENTRY (REAL RISK $0.97)' : '🧪 TEST CO-SIGN (VIRTUAL RISK $0.97)'}
+                    {!engineOnline
+                      ? 'ENGINE OFFLINE (APPROVAL DISABLED)'
+                      : executionMode === 'live' && liveAllowed
+                      ? `⚡ APPROVE REAL ENTRY (REAL RISK $${Number(copilotPendingSignal.riskUsd ?? 0).toFixed(2)})`
+                      : `🧪 TEST CO-SIGN (VIRTUAL RISK $${Number(copilotPendingSignal.riskUsd ?? 0).toFixed(2)})`}
                   </button>
 
                   <button
@@ -2699,9 +2811,9 @@ export default function App() {
 
                   <button
                     onClick={handleExecuteSnipe}
-                    disabled={sniperReport.is_honeypot}
+                    disabled={sniperReport.is_honeypot || !engineOnline}
                     className={`py-3.5 px-6 rounded-xl font-extrabold text-xs sm:text-sm uppercase tracking-wider flex items-center justify-center gap-2 transition-all shadow-xl cursor-pointer ${
-                      sniperReport.is_honeypot
+                      sniperReport.is_honeypot || !engineOnline
                         ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
                         : 'bg-gradient-to-r from-rose-600 via-pink-600 to-amber-600 hover:from-rose-500 hover:to-amber-500 text-white shadow-rose-950/50 active:scale-95'
                     }`}
@@ -2709,7 +2821,9 @@ export default function App() {
                     <Flame className="w-4 h-4" />
                     {sniperReport.is_honeypot
                       ? 'HONEYPOT DETECTED (SNIPE BLOCKED)'
-                      : executionMode === 'live'
+                      : !engineOnline
+                      ? 'ENGINE OFFLINE (SNIPE DISABLED)'
+                      : executionMode === 'live' && liveAllowed
                       ? `⚡ LIVE SNIPE $${snipeAmountUsd} INTO ${sniperReport.symbol}`
                       : `🧪 TEST PAPER SNIPE: $${snipeAmountUsd} INTO ${sniperReport.symbol}`}
                   </button>

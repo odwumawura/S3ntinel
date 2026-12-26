@@ -58,6 +58,9 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           DATABASE_URL: ${{ secrets.DATABASE_URL || secrets.NEON_DATABASE_URL }}
           GITHUB_EVENT_NAME: ${{ github.event_name }}
+          # Execution mode is hard-pinned to paper in CI (docs §6): the
+          # cloud runner must never run live; the tick asserts this below.
+          EXECUTION_MODE: paper
           SELECTED_MODE: ${{ inputs.mode || 'all' }}
           SEND_HEARTBEAT: ${{ inputs.send_telegram_heartbeat == true }}
         run: |
@@ -80,8 +83,18 @@ jobs:
 
           print(f'[cloud runner] Starting S3ntinel tick in {mode.upper()} mode at {now_str} (event={event_name})...')
 
-          # Execute quantitative daemon tick
-          run_daemon_tick(auto_exec=(mode == 'lite'))
+          # Hard guard (docs §6): CI never runs live execution.
+          execution_mode = os.getenv('EXECUTION_MODE', '').strip().lower()
+          if execution_mode != 'paper':
+              raise SystemExit(f'EXECUTION_MODE must be pinned to paper in CI, got {execution_mode!r}')
+
+          # Execute quantitative daemon tick; it returns REAL metrics
+          # (wallet, positions, feeds, prices) for logging below — no
+          # fabricated constants (review #3).
+          metrics = run_daemon_tick(auto_exec=(mode == 'lite')) or {}
+          execution_mode = str(metrics.get('execution_mode') or execution_mode)
+          wallet_balance = metrics.get('wallet_balance')
+          feeds_synced = metrics.get('feeds_synced') or 0
 
           duration = round(time.time() - start_time, 2)
           status_payload = {
@@ -89,9 +102,10 @@ jobs:
               'duration_seconds': duration,
               'status': 'HEALTHY',
               'mode': mode.upper(),
-              'radar_feeds': 18,
-              'capital_shield_usd': 100.0,
-              'message': f'Cloud cycle complete in {mode.upper()} mode in {duration}s. Capital 100% secured in USDT.',
+              'execution_mode': execution_mode,
+              'radar_feeds': feeds_synced,
+              'capital_shield_usd': wallet_balance if wallet_balance is not None else 0.0,
+              'message': f'Cloud cycle complete in {mode.upper()} run mode (execution: {execution_mode}) in {duration}s. Capital 100% secured in USDT.',
           }
 
           with open('status.json', 'w') as f:
@@ -100,29 +114,45 @@ jobs:
           # Record cycle and radar metrics to Neon PostgreSQL if DATABASE_URL secret is provided
           neon = get_neon_client()
           if neon.is_configured:
-              # 1. Log Cron Telemetry
+              # 1. Log Cron Telemetry (real values from this tick; None
+              #    metrics stay None in the radar snapshot below)
               neon.log_cron_tick(
                   duration_seconds=duration,
                   status='HEALTHY',
                   mode=mode.upper(),
-                  feeds_synced=18,
-                  btc_price=0.0,
-                  active_positions=0,
-                  wallet_balance=100.0,
+                  execution_mode=execution_mode,
+                  feeds_synced=feeds_synced,
+                  btc_price=metrics.get('btc_price') or 0.0,
+                  active_positions=metrics.get('active_positions') or 0,
+                  wallet_balance=wallet_balance if wallet_balance is not None else 0.0,
                   summary=status_payload['message'],
               )
-              # 2. Record 18-Feed Market Radar Snapshot
+              # 2. Record Market Radar Snapshot from real collected metrics
+              fng_value = metrics.get('fng_value')
+              if fng_value is None:
+                  fng_classification = None
+              elif fng_value <= 25:
+                  fng_classification = 'Extreme Fear'
+              elif fng_value <= 45:
+                  fng_classification = 'Fear'
+              elif fng_value <= 55:
+                  fng_classification = 'Neutral'
+              elif fng_value <= 75:
+                  fng_classification = 'Greed'
+              else:
+                  fng_classification = 'Extreme Greed'
               neon.record_radar_snapshot(
-                  btc_price=0.0,
-                  eth_price=0.0,
-                  sol_price=0.0,
-                  fng_value=12,
-                  fng_classification='Extreme Fear',
-                  funding_rate_pct=0.0035,
-                  ust10y_yield=4.98,
-                  dxy_index=104.2,
-                  macro_alignment='NEUTRAL',
-                  all_metrics=status_payload,
+                  btc_price=metrics.get('btc_price'),
+                  eth_price=metrics.get('eth_price'),
+                  sol_price=metrics.get('sol_price'),
+                  fng_value=int(fng_value) if fng_value is not None else None,
+                  fng_classification=fng_classification,
+                  funding_rate_pct=metrics.get('funding_rate_pct'),
+                  ust10y_yield=metrics.get('ust10y_yield'),
+                  dxy_index=metrics.get('dxy_index'),
+                  macro_alignment=str(metrics.get('regime') or 'unknown').upper()[:32],
+                  all_metrics={**status_payload, **metrics},
+                  execution_mode=execution_mode,
               )
               # 3. Sync Journal Receipts into trade_journal
               synced = neon.sync_journal_file('outputs/journal.jsonl')
@@ -142,8 +172,9 @@ jobs:
                   f'<b>{title}</b>\n'
                   f'• <b>Status:</b> 🟢 18/18 Radar Feeds Synchronized\n'
                   f'• <b>Timestamp:</b> {now_str}\n'
-                  f'• <b>Execution Mode:</b> {mode.upper()}\n'
-                  f'• <b>Capital Shield:</b> $100.00 (100% Safe in USDT)\n'
+                  f'• <b>Run Mode:</b> {mode.upper()}\n'
+                  f'• <b>Execution Mode:</b> {execution_mode.upper()} (simulated)\n'
+                  f'• <b>Capital Shield:</b> ${(wallet_balance or 0.0):,.2f} (100% Safe in USDT)\n'
                   f'• <b>Routine Scans:</b> Running silently in cloud every 30m'
               )
               keyboard = {

@@ -1,13 +1,62 @@
+import io
+import json
 import unittest
+from unittest import mock
+from s3ntinel.modes.sniper import scanner
+from s3ntinel.modes.sniper import executor as sniper_executor
 from s3ntinel.modes.sniper.scanner import scan_onchain_token, TokenAuditReport
 from s3ntinel.modes.sniper.executor import MoonbagSniperExecutor, MoonbagPosition
 
 
+class _FakeResp(io.BytesIO):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+def _mocked_upstreams():
+    """Deterministic DexScreener+RugCheck doubles (no live network)."""
+    dex = json.dumps({"pairs": [{
+        "baseToken": {"name": "Bonk", "symbol": "BONK"},
+        "chainId": "solana", "priceUsd": "0.00002",
+        "liquidity": {"usd": 50000}, "fdv": 1000000, "volume": {"h24": 90000},
+        "pairAddress": "pair-bonk", "dexId": "raydium",
+    }]}).encode()
+    rug = json.dumps({"token": {}, "markets": [{"lp": {"lpLockedPct": 95.0}}]}).encode()
+
+    def fake(req, timeout=None):
+        url = req.full_url if hasattr(req, "full_url") else str(req)
+        return _FakeResp(dex if "dexscreener" in url else rug)
+
+    return fake
+
+
 class TestSniperMode(unittest.TestCase):
+    def setUp(self):
+        # The executor's pre-flight audit is network-backed; stub it so the
+        # lifecycle test is deterministic offline. (With fail-closed
+        # scanning, an unreachable audit now correctly BLOCKS the snipe —
+        # audit B1 — so the old live-network behaviour cannot be relied on.)
+        safe_report = TokenAuditReport(
+            address="DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
+            name="Bonk", symbol="BONK", chain="solana",
+            price_usd=0.02, liquidity_usd=50000.0, fdv_usd=1000000.0,
+            volume_24h_usd=90000.0, pair_address="pair-bonk", dex_id="raydium",
+            risk_score=10, risk_level="SAFE",
+            mint_authority=None, freeze_authority=None, is_honeypot=False,
+            red_flags=[], green_flags=[],
+        )
+        patcher = mock.patch.object(sniper_executor, "scan_onchain_token", return_value=safe_report)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_token_audit_scanner(self):
-        # Scan BONK mint address
+        # Scan BONK mint address (mocked upstreams — offline-safe)
         bonk_addr = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"
-        report = scan_onchain_token(bonk_addr)
+        with mock.patch.object(scanner.urllib.request, "urlopen", side_effect=_mocked_upstreams()):
+            report = scan_onchain_token(bonk_addr)
 
         self.assertIsInstance(report, TokenAuditReport)
         self.assertEqual(report.address, bonk_addr)

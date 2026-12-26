@@ -1,4 +1,5 @@
 from __future__ import annotations
+import html as html_lib
 import sys
 import time
 from datetime import datetime, timezone
@@ -17,6 +18,7 @@ from s3ntinel.core.market_data import get_market_candles
 from s3ntinel.core.radar import classify_regime, compute_signals, find_contradictions
 from s3ntinel.core.scanner import WatchlistScanner
 from s3ntinel.execution.journal import ExecutionJournal
+from s3ntinel.execution.mode import PAPER, get_effective_mode, live_adapter_available
 from s3ntinel.risk.manager import RiskManager
 from s3ntinel.strategies.breakout import MomentumBreakout
 
@@ -29,15 +31,38 @@ scanner = WatchlistScanner(settings)
 strategy = MomentumBreakout(lookback=20, volume_threshold=1.2, spot_only=settings.spot_only)
 
 
-def run_daemon_tick(auto_exec: bool = False) -> None:
+def run_daemon_tick(auto_exec: bool = False) -> dict:
+    """Run one tick and return real metrics for callers/loggers (docs §9.2).
+
+    The returned dict carries the effective execution mode, wallet,
+    position count, feed count, and whatever market metrics were actually
+    collected this tick (``None`` where a feed was unavailable) — the cloud
+    runner logs these instead of fabricated constants.
+    """
     now_utc = datetime.now(timezone.utc)
     now_str = now_utc.strftime("%Y-%m-%d %H:%M:%S UTC")
-    print(f"\n[daemon] === TICK @ {now_str} ===")
+    effective_mode = get_effective_mode()
+    print(f"\n[daemon] === TICK @ {now_str} (execution_mode={effective_mode}) ===")
 
     st = get_engine_state()
     if st.get("kill_switch", False):
         print("[daemon] Kill-switch active. Skipping strategy evaluation.")
-        return
+        return {
+            "execution_mode": effective_mode,
+            "kill_switch": True,
+            "wallet_balance": st.get("wallet_balance"),
+            "active_positions": len(st.get("active_positions", []) or []),
+            "feeds_synced": 0,
+            "btc_price": None,
+            "eth_price": None,
+            "sol_price": None,
+            "fng_value": None,
+            "funding_rate_pct": None,
+            "ust10y_yield": None,
+            "dxy_index": None,
+            "regime": None,
+            "contradictions": 0,
+        }
 
     # Ingest 18 sources and detect contradictions
     try:
@@ -190,9 +215,24 @@ def run_daemon_tick(auto_exec: bool = False) -> None:
                         "deepseek_rationale": brain_dec.rationale,
                         "contradiction_status": "ALL CLEAR" if not contradictions else f"{len(contradictions)} Divergences",
                         "expires_in_seconds": 60,
+                        "issued_at": now_utc.timestamp(),
+                        "execution_mode": effective_mode,
                     }
 
-                    if auto_exec:
+                    # Mode gate (docs §6): auto-exec may only write orders in
+                    # paper mode while no exchange adapter exists. A claimed
+                    # live mode without an adapter is refused and demoted to
+                    # a pending signal for human co-sign instead.
+                    can_auto_exec = auto_exec and (effective_mode == PAPER or live_adapter_available())
+                    if auto_exec and not can_auto_exec:
+                        print(f"[daemon] Auto-exec refused: effective_mode={effective_mode} without a live adapter. Demoting to pending signal.")
+                        journal.log("AUTO_EXEC_REFUSED_MODE", {
+                            "symbol": target_sym,
+                            "execution_mode": effective_mode,
+                            "reason": "live_mode_unavailable" if effective_mode != PAPER else "no exchange adapter configured",
+                        })
+
+                    if can_auto_exec:
                         pos_entry = {
                             "symbol": target_sym,
                             "strategy": strategy.name,
@@ -201,6 +241,7 @@ def run_daemon_tick(auto_exec: bool = False) -> None:
                             "size_usd": risk_dec.qty_usd,
                             "risk_usd": new_signal["risk_usd"],
                             "side": "LONG" if target_sig > 0 else "SHORT",
+                            "execution_mode": effective_mode,
                         }
                         surviving_positions.append(pos_entry)
                         st["active_positions"] = surviving_positions
@@ -216,9 +257,10 @@ def run_daemon_tick(auto_exec: bool = False) -> None:
                         if settings.telegram_bot_token and settings.telegram_chat_id:
                             tg_msg = (
                                 f"🛡️ <b>S3NTINEL COPILOT SIGNAL</b>\n\n"
-                                f"<b>Asset:</b> {target_sym} Breakout ({settings.timeframe})\n"
-                                f"<b>AI Review:</b> {brain_dec.decision}\n"
-                                f"<b>Rationale:</b> \"{brain_dec.rationale}\"\n\n"
+                                f"<b>Asset:</b> {html_lib.escape(str(target_sym))} Breakout ({html_lib.escape(str(settings.timeframe))})\n"
+                                f"<b>Execution Mode:</b> {effective_mode.upper()} (simulated — no real order placed)\n"
+                                f"<b>AI Review:</b> {html_lib.escape(str(brain_dec.decision))}\n"
+                                f"<b>Rationale:</b> \"{html_lib.escape(str(brain_dec.rationale))}\"\n\n"
                                 f"<b>Planned Size:</b> ${new_signal['size_usd']}\n"
                                 f"<b>Max Downside:</b> -${new_signal['risk_usd']} (1% Law)\n"
                                 f"<b>Stop Loss:</b> ${risk_dec.stop_price:,.2f}\n"
@@ -252,10 +294,35 @@ def run_daemon_tick(auto_exec: bool = False) -> None:
             metrics["fng"] = e.value
         elif e.key == "macro.ust10y" and isinstance(e.value, (int, float)):
             metrics["ust10y"] = e.value
+        elif e.key == "macro.dxy" and isinstance(e.value, (int, float)):
+            metrics["dxy"] = e.value
+        elif e.key == "market.eth_usd" and isinstance(e.value, (int, float)):
+            metrics["eth_price"] = e.value
+        elif e.key == "market.sol_usd" and isinstance(e.value, (int, float)):
+            metrics["sol_price"] = e.value
 
     fired = dispatcher.evaluate(metrics, now=now_utc)
     for a in fired:
         print(f"[daemon alert] [{a['severity'].upper()}] {a['title']}: {a['message']}")
+
+    # Real metrics for the cloud runner / Neon writers (docs §9.2) —
+    # None means "feed unavailable this tick", never a fabricated constant.
+    return {
+        "execution_mode": effective_mode,
+        "kill_switch": False,
+        "wallet_balance": st.get("wallet_balance"),
+        "active_positions": len(surviving_positions),
+        "feeds_synced": len(evidence),
+        "btc_price": metrics.get("price") or None,
+        "eth_price": metrics.get("eth_price"),
+        "sol_price": metrics.get("sol_price"),
+        "fng_value": metrics.get("fng"),
+        "funding_rate_pct": metrics.get("funding_pct"),
+        "ust10y_yield": metrics.get("ust10y"),
+        "dxy_index": metrics.get("dxy"),
+        "regime": regime.get("name") if isinstance(regime, dict) else None,
+        "contradictions": len(contradictions),
+    }
 
 
 def start_daemon(interval_seconds: int = 60, auto_exec: bool = False):

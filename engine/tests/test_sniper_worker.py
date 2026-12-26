@@ -1,0 +1,301 @@
+"""Audit B1/B2/B3/B5 tests: fail-closed scanner, worker retry semantics,
+HTML escaping, interval parsing, and honest health (docs §11 items 9–13).
+
+Everything upstream is mocked — these tests never touch the network and
+never write tracked state/journal files.
+"""
+import io
+import json
+import sys
+import time
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # engine/ (render_entry)
+
+from s3ntinel.modes.sniper import scanner, worker
+
+
+class _FakeResp(io.BytesIO):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+def _dex_payload(**pair_overrides):
+    pair = {
+        "baseToken": {"name": "Evil <b>Token</b> & Co", "symbol": "EVL<"},
+        "chainId": "solana",
+        "priceUsd": "0.01",
+        "liquidity": {"usd": 20000},
+        "fdv": 100000,
+        "volume": {"h24": 5000},
+        "pairAddress": "pair1",
+        "dexId": "pumpswap",
+    }
+    pair.update(pair_overrides)
+    return json.dumps({"pairs": [pair]}).encode()
+
+
+def _rug_payload():
+    return json.dumps({
+        "token": {},
+        "markets": [{"lp": {"lpLockedPct": 90.0}}],
+    }).encode()
+
+
+def _urlopen_side_effect(rug_ok=True):
+    def fake(req, timeout=None):
+        url = req.full_url if hasattr(req, "full_url") else str(req)
+        if "dexscreener" in url:
+            return _FakeResp(_dex_payload())
+        if not rug_ok:
+            raise OSError("RugCheck unreachable (simulated timeout/429)")
+        return _FakeResp(_rug_payload())
+    return fake
+
+
+def _fake_gem(**overrides):
+    gem = SimpleNamespace(
+        address="Addr123",
+        name="Evil <b>Token</b> & Co",
+        symbol="EVL<",
+        chain="solana",
+        dex_id=None,
+        price_usd=0.01,
+        liquidity_usd=20000.0,
+        volume_24h_usd=5000.0,
+        risk_score=10,
+        risk_level="SAFE",
+        is_honeypot=False,
+        green_flags=["Mint Authority Renounced — no new tokens can be printed."],
+        red_flags=[],
+    )
+    gem.to_dict = lambda: {"address": gem.address, "symbol": gem.symbol}
+    for k, v in overrides.items():
+        setattr(gem, k, v)
+    return gem
+
+
+class TestScannerFailClosed(unittest.TestCase):
+    def test_rug_down_is_never_safe_or_renounced(self):
+        with mock.patch.object(scanner.urllib.request, "urlopen", side_effect=_urlopen_side_effect(rug_ok=False)):
+            rep = scanner.scan_onchain_token("SomeAddress123")
+        # >= 80 also trips the executor's hard block (prepare_snipe), not
+        # just the worker's <=25 alert threshold.
+        self.assertGreaterEqual(rep.risk_score, 80)
+        self.assertNotEqual(rep.risk_level, "SAFE")
+        self.assertFalse(any("Renounced" in f for f in rep.green_flags))
+        self.assertFalse(any("No Freeze Authority" in f for f in rep.green_flags))
+        self.assertTrue(any("UNVERIFIED" in f for f in rep.red_flags))
+
+    def test_rug_up_allows_safe_with_real_flags(self):
+        with mock.patch.object(scanner.urllib.request, "urlopen", side_effect=_urlopen_side_effect(rug_ok=True)):
+            rep = scanner.scan_onchain_token("SomeAddress123")
+        self.assertEqual(rep.risk_score, 10)
+        self.assertEqual(rep.risk_level, "SAFE")
+        self.assertTrue(any("Renounced" in f for f in rep.green_flags))
+
+    def test_dex_down_also_reaches_executor_block(self):
+        def fake(req, timeout=None):
+            url = req.full_url if hasattr(req, "full_url") else str(req)
+            if "dexscreener" in url:
+                raise OSError("DexScreener unreachable (simulated)")
+            return _FakeResp(_rug_payload())
+
+        with mock.patch.object(scanner.urllib.request, "urlopen", side_effect=fake):
+            rep = scanner.scan_onchain_token("SomeAddress123")
+        self.assertGreaterEqual(rep.risk_score, 80)
+        self.assertTrue(any("DexScreener data unavailable" in f for f in rep.red_flags))
+
+    def test_prefers_pairs_where_token_is_base_not_quote(self):
+        dex = json.dumps({"pairs": [
+            {  # SOL/TOKEN pool: baseToken is SOL, far more liquid — must not win
+                "baseToken": {"name": "Wrapped SOL", "symbol": "SOL", "address": "So11111111111111111111111111111111111111112"},
+                "chainId": "solana", "priceUsd": "150.0",
+                "liquidity": {"usd": 999999}, "fdv": 1, "volume": {"h24": 1},
+                "pairAddress": "pair-sol", "dexId": "raydium",
+            },
+            {
+                "baseToken": {"name": "Good Pair", "symbol": "GOOD", "address": "SomeAddress123"},
+                "chainId": "solana", "priceUsd": "0.01",
+                "liquidity": {"usd": 20000}, "fdv": 100000, "volume": {"h24": 5000},
+                "pairAddress": "pair1", "dexId": "pumpswap",
+            },
+        ]}).encode()
+
+        def fake(req, timeout=None):
+            url = req.full_url if hasattr(req, "full_url") else str(req)
+            return _FakeResp(dex if "dexscreener" in url else _rug_payload())
+
+        with mock.patch.object(scanner.urllib.request, "urlopen", side_effect=fake):
+            rep = scanner.scan_onchain_token("SomeAddress123")
+        self.assertEqual(rep.symbol, "GOOD")
+        self.assertEqual(rep.liquidity_usd, 20000.0)
+        self.assertEqual(rep.price_usd, 0.01)
+
+    def test_null_dex_fields_do_not_crash(self):
+        def fake(req, timeout=None):
+            url = req.full_url if hasattr(req, "full_url") else str(req)
+            if "dexscreener" in url:
+                return _FakeResp(_dex_payload(dexId=None, priceUsd=None))
+            return _FakeResp(_rug_payload())
+
+        with mock.patch.object(scanner.urllib.request, "urlopen", side_effect=fake):
+            rep = scanner.scan_onchain_token("SomeAddress123")
+        self.assertEqual(rep.dex_id, "raydium")  # solana default, not None.upper() crash bait
+        self.assertEqual(rep.price_usd, 0.0)
+
+
+class TestWorkerRetryAndEscaping(unittest.TestCase):
+    def _run_two_cycles(self, neon_ok: bool, telegram_ok: bool):
+        calls = {"neon": 0, "telegram": 0, "hunts": 0}
+        gem = _fake_gem()
+
+        class FakeNeon:
+            is_configured = True
+
+            def record_token_audit(self, **kw):
+                calls["neon"] += 1
+                self.last_kw = kw
+                return neon_ok
+
+        fake_neon = FakeNeon()
+
+        class FakeDispatcher:
+            def send_telegram(self, text, reply_markup=None):
+                calls["telegram"] += 1
+                calls["last_text"] = text
+                return telegram_ok
+
+        def fake_hunt(**kw):
+            calls["hunts"] += 1
+            return [gem]
+
+        sleeps = {"n": 0}
+
+        def fake_sleep(_secs):
+            sleeps["n"] += 1
+            if sleeps["n"] >= 2:
+                raise KeyboardInterrupt  # stop after exactly 2 cycles
+
+        with mock.patch.object(worker, "AlertDispatcher", FakeDispatcher), \
+             mock.patch.object(worker, "get_neon_client", lambda: fake_neon), \
+             mock.patch.object(worker, "hunt_safe_memecoins", fake_hunt), \
+             mock.patch.object(worker.settings, "telegram_bot_token", "x"), \
+             mock.patch.object(worker.settings, "telegram_chat_id", "y"), \
+             mock.patch.object(worker.time, "sleep", fake_sleep):
+            with self.assertRaises(KeyboardInterrupt):
+                worker.run_continuous_meme_worker(poll_interval_seconds=25)
+        calls["neon_kwargs"] = getattr(fake_neon, "last_kw", {})
+        return calls
+
+    def test_failed_delivery_is_retried_next_cycle(self):
+        calls = self._run_two_cycles(neon_ok=False, telegram_ok=True)
+        self.assertEqual(calls["hunts"], 2)
+        self.assertEqual(calls["neon"], 2, "failed Neon persist must retry, not be marked seen")
+        self.assertEqual(calls["telegram"], 2)
+        self.assertEqual(calls["neon_kwargs"].get("execution_mode"), "paper")
+
+    def test_successful_delivery_marks_seen_once(self):
+        calls = self._run_two_cycles(neon_ok=True, telegram_ok=True)
+        self.assertEqual(calls["hunts"], 2)
+        self.assertEqual(calls["neon"], 1)
+        self.assertEqual(calls["telegram"], 1)
+
+    def test_telegram_text_escapes_untrusted_fields_and_says_paper(self):
+        gem = _fake_gem()  # dex_id=None exercises the audit B9 path too
+        text, keyboard = worker._telegram_for_gem(gem, 90, "paper")
+        self.assertIn("Evil &lt;b&gt;Token&lt;/b&gt; &amp; Co", text)
+        self.assertNotIn("Evil <b>Token</b>", text)
+        self.assertIn("EVL&lt;", text)
+        self.assertIn("PAPER — simulation only", text)
+        self.assertIn("<b>DEX:</b> UNKNOWN", text)
+        self.assertNotIn("Snipe $10", keyboard["inline_keyboard"][0][0]["text"])
+
+
+class TestIntervalParsing(unittest.TestCase):
+    def test_parse_poll_interval(self):
+        self.assertEqual(worker.parse_poll_interval(None), 25)
+        self.assertEqual(worker.parse_poll_interval(""), 25)
+        self.assertEqual(worker.parse_poll_interval("abc"), 25)
+        self.assertEqual(worker.parse_poll_interval("0"), worker.MIN_POLL_INTERVAL_SECONDS)
+        self.assertEqual(worker.parse_poll_interval("-5"), worker.MIN_POLL_INTERVAL_SECONDS)
+        self.assertEqual(worker.parse_poll_interval("99999"), worker.MAX_POLL_INTERVAL_SECONDS)
+        self.assertEqual(worker.parse_poll_interval("30"), 30)
+
+
+class _FakeThread:
+    def __init__(self, alive):
+        self._alive = alive
+
+    def is_alive(self):
+        return self._alive
+
+
+class TestHonestHealth(unittest.TestCase):
+    def test_dead_worker_is_degraded_not_healthy(self):
+        import render_entry
+
+        saved = dict(worker._WORKER_STATUS)
+        try:
+            worker._WORKER_STATUS.update({
+                "last_success_at": time.time(),
+                "cycles_completed": 3,
+                "last_error": None,
+            })
+            code, payload = render_entry.get_health_payload(_FakeThread(alive=False))
+            self.assertEqual(code, 503)
+            self.assertEqual(payload["status"], "DEGRADED")
+            self.assertFalse(payload["worker_active"])
+        finally:
+            worker._WORKER_STATUS.update(saved)
+
+    def test_startup_grace_before_first_cycle(self):
+        import render_entry
+
+        saved = dict(worker._WORKER_STATUS)
+        try:
+            now = time.time()
+            worker._WORKER_STATUS.update({
+                "started_at": now,
+                "last_success_at": None,
+                "cycles_completed": 0,
+                "last_error": None,
+            })
+            code, payload = render_entry.get_health_payload(_FakeThread(alive=True), now=now)
+            self.assertEqual(code, 200)
+            self.assertEqual(payload["status"], "HEALTHY")
+            self.assertTrue(payload["worker_startup_grace"])
+
+            # Same state, long past the grace window with no success → degraded.
+            code, payload = render_entry.get_health_payload(_FakeThread(alive=True), now=now + 100_000)
+            self.assertEqual(code, 503)
+            self.assertEqual(payload["status"], "DEGRADED")
+        finally:
+            worker._WORKER_STATUS.update(saved)
+
+    def test_live_worker_with_fresh_cycle_is_healthy(self):
+        import render_entry
+
+        saved = dict(worker._WORKER_STATUS)
+        try:
+            worker._WORKER_STATUS.update({
+                "last_success_at": time.time(),
+                "cycles_completed": 3,
+                "last_error": None,
+            })
+            code, payload = render_entry.get_health_payload(_FakeThread(alive=True))
+            self.assertEqual(code, 200)
+            self.assertEqual(payload["status"], "HEALTHY")
+            self.assertTrue(payload["worker_active"])
+        finally:
+            worker._WORKER_STATUS.update(saved)
+
+
+if __name__ == "__main__":
+    unittest.main()

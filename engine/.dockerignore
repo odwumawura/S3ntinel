@@ -1,0 +1,13 @@
+# Keep local secrets and runtime churn out of the image (audit B4).
+.env
+*.env
+!/.env.example
+__pycache__/
+**/__pycache__/
+.pytest_cache/
+*.pyc
+outputs/journal.jsonl
+outputs/report.md
+outputs/trades_*.csv
+status.json
+*.log
