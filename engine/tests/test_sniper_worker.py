@@ -202,12 +202,61 @@ class TestWorkerRetryAndEscaping(unittest.TestCase):
         calls["neon_kwargs"] = getattr(fake_neon, "last_kw", {})
         return calls
 
-    def test_failed_delivery_is_retried_next_cycle(self):
+    def test_failed_neon_audit_does_not_resend_telegram_card(self):
+        # Anti-spam regression: the audit persist is best-effort. Once the
+        # Telegram card has been delivered the token is suppressed even
+        # if token_audits failed — previously this resent the same card
+        # every cycle.
         calls = self._run_two_cycles(neon_ok=False, telegram_ok=True)
         self.assertEqual(calls["hunts"], 2)
-        self.assertEqual(calls["neon"], 2, "failed Neon persist must retry, not be marked seen")
-        self.assertEqual(calls["telegram"], 2)
+        self.assertEqual(calls["neon"], 1, "audit persist attempted once (best-effort)")
+        self.assertEqual(calls["telegram"], 1, "delivered card must never be resent")
         self.assertEqual(calls["neon_kwargs"].get("execution_mode"), "paper")
+
+    def test_failed_telegram_delivery_stays_pending_without_immediate_resend(self):
+        calls = self._run_two_cycles(neon_ok=True, telegram_ok=False)
+        self.assertEqual(calls["hunts"], 2)
+        self.assertEqual(calls["neon"], 1)
+        self.assertEqual(calls["telegram"], 1, "pending retry delay, not next cycle")
+
+    def test_discovery_throttle_holds_extra_gems_pending(self):
+        calls = {"neon": 0, "telegram": 0}
+        gem1 = _fake_gem(address="Addr111", symbol="ONE")
+        gem2 = _fake_gem(address="Addr222", symbol="TWO")
+
+        class FakeNeon:
+            is_configured = True
+
+            def record_token_audit(self, **kw):
+                calls["neon"] += 1
+                return True
+
+        class FakeDispatcher:
+            def send_telegram(self, text, reply_markup=None):
+                calls["telegram"] += 1
+                return True
+
+        def fake_sleep(_secs):
+            raise KeyboardInterrupt
+
+        with TemporaryDirectory() as tmp:
+            reg = MemeTokenRegistry(local_path=Path(tmp) / "meme_tokens.json")
+            with mock.patch.object(worker, "get_meme_registry", lambda: reg), \
+                 mock.patch.object(worker, "AlertDispatcher", FakeDispatcher), \
+                 mock.patch.object(worker, "get_neon_client", lambda: FakeNeon()), \
+                 mock.patch.object(worker, "hunt_safe_memecoins", lambda **kw: [gem1, gem2]), \
+                 mock.patch.object(worker.settings, "telegram_bot_token", "x"), \
+                 mock.patch.object(worker.settings, "telegram_chat_id", "y"), \
+                 mock.patch.object(worker.time, "sleep", fake_sleep):
+                with self.assertRaises(KeyboardInterrupt):
+                    worker.run_continuous_meme_worker(poll_interval_seconds=25)
+            self.assertEqual(calls["telegram"], 1, "throttle: one discovery card per cooldown window")
+            first = reg.get("Addr111")
+            second = reg.get("Addr222")
+            self.assertIsNotNone(first)
+            self.assertEqual(first.alert_count, 1)
+            self.assertIsNotNone(second)
+            self.assertEqual(second.alert_count, 0, "second gem held pending, not carded")
 
     def test_successful_delivery_marks_seen_once(self):
         calls = self._run_two_cycles(neon_ok=True, telegram_ok=True)
@@ -235,6 +284,19 @@ class TestIntervalParsing(unittest.TestCase):
         self.assertEqual(worker.parse_poll_interval("-5"), worker.MIN_POLL_INTERVAL_SECONDS)
         self.assertEqual(worker.parse_poll_interval("99999"), worker.MAX_POLL_INTERVAL_SECONDS)
         self.assertEqual(worker.parse_poll_interval("30"), 30)
+
+    def test_parse_discovery_throttle(self):
+        self.assertEqual(worker.parse_discovery_cooldown(None), 300)
+        self.assertEqual(worker.parse_discovery_cooldown("abc"), 300)
+        self.assertEqual(worker.parse_discovery_cooldown("0"), 0)
+        self.assertEqual(worker.parse_discovery_cooldown("-5"), 0)
+        self.assertEqual(worker.parse_discovery_cooldown("999999"), 86400)
+        self.assertEqual(worker.parse_discovery_cooldown("60"), 60)
+        self.assertEqual(worker.parse_discovery_alerts_per_hour(None), 6)
+        self.assertEqual(worker.parse_discovery_alerts_per_hour("abc"), 6)
+        self.assertEqual(worker.parse_discovery_alerts_per_hour("0"), 1)
+        self.assertEqual(worker.parse_discovery_alerts_per_hour("999999"), 10000)
+        self.assertEqual(worker.parse_discovery_alerts_per_hour("3"), 3)
 
 
 class _FakeThread:

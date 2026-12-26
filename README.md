@@ -151,7 +151,9 @@ The Render service's root directory is `engine/` (that's where the `Dockerfile` 
 |---|---|---|
 | `EXECUTION_MODE` | `paper` | Mode ceiling. Keep `paper` (a live adapter does not exist yet — Phase 3). |
 | `MEME_POLL_INTERVAL` | `25` (clamped 5–3600) | Meme hunter poll interval, seconds. |
-| `MEME_TRACK_SYNC_SECONDS` | `600` (clamped 60–3600) | Batched Neon sync cadence for the token registry (local file is primary/immediate; ⭐/⏭ decisions sync instantly). Spaced past Neon's idle autosuspend to protect free-tier compute. |
+| `MEME_TRACK_SYNC_SECONDS` | `600` (clamped 60–3600) | Batched Neon sync cadence for the token registry (local file is primary/immediate; new discovery deliveries and ⭐/⏭ decisions sync instantly). Spaced past Neon's idle autosuspend to protect free-tier compute. |
+| `MEME_DISCOVERY_ALERT_COOLDOWN_SECONDS` | `300` (clamped 0–86400) | Minimum gap between brand-new "GEM DISCOVERED" Telegram cards. Extra gems are held pending, not carded. Set `0` to disable the gap. |
+| `MEME_DISCOVERY_ALERTS_PER_HOUR` | `6` (clamped 1–10000) | Rolling hourly cap on brand-new discovery cards. Set very high (e.g. `10000`) with cooldown `0` to restore carding every gem. |
 | `MIN_ALERT_SEVERITY` | `info` | `act` \| `watch` \| `info` Telegram severity floor. |
 | `TELEGRAM_HEARTBEAT_INTERVAL_HOURS` | `24` | Heartbeat cadence. |
 | `PORT` | injected by Render (`10000` fallback) | API/health server port — **don't set manually**. |

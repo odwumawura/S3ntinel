@@ -33,9 +33,14 @@ or "never show me this again".
                       └── ⏭ Skip (from any card)
 ```
 
-- **alerted** — card sent once (persist + Telegram both confirmed, the
-  audit-B2 rule). Re-sightings refresh the record silently. Never a
-  second discovery card.
+- **alerted** — card sent once. The record is marked delivered and
+  synced to Neon *before* Telegram is called (anti-spam reservation),
+  so a delivered card is never repeated — across cycles, restarts, or
+  a second worker process. Re-sightings refresh the record silently.
+  Never a second discovery card. Records with `alert_count = 0` are
+  *pending* deliveries (held by the throttle below, or a failed
+  Telegram send); they retry only after the pending delay and the
+  throttle gate — never every poll cycle.
 - **starred** — tracked. Re-audited each worker cycle (throttled to
   `STARRED_REAUDIT_SECONDS` = 60s). Sends **milestone cards only**:
   2x / 3x / 5x / 10x vs the price when starred, −50% drawdown, and
@@ -104,20 +109,42 @@ worker **or** the bot listener against a given bot token, not both.
   drift-guarded by test). Dirty records batch-sync every
   `MEME_TRACK_SYNC_SECONDS` (default 600s — spaced past Neon's 5-min
   idle autosuspend so free-tier compute sleeps between syncs instead
-  of burning CU-hours on the hunter's 25s cycle); operator decisions
-  (⭐/⏭/stop) sync immediately. On startup and periodically the
-  worker pulls Neon → local merged by recency, so stars/skips survive
-  Render restarts despite the ephemeral filesystem. Without Neon
-  configured the registry is local-only (previous fallback behavior).
+  of burning CU-hours on the hunter's 25s cycle); new discovery
+  deliveries and operator decisions (⭐/⏭/stop) sync immediately —
+  a delivered card must stay suppressed across restarts. On startup
+  and periodically the worker pulls Neon → local merged by recency,
+  so stars/skips survive Render restarts despite the ephemeral
+  filesystem. Without Neon configured the registry is local-only
+  (previous fallback behavior) and the worker logs a warning saying
+  suppression will be forgotten on restart.
 
 Bot extras: manual audits (paste an address in Telegram) register the
 token and gain the same ⭐/⏭ buttons; **`/tracked`** reports starred
 tokens with current multiples and milestone history.
 
-## Failure semantics (preserved from audit B2)
+## Discovery flood control
 
-- A token is registered only after the Neon audit persist **and** the
-  Telegram card both succeed; failures retry next cycle.
+Brand-new discovery cards are throttled by two env vars (see README):
+`MEME_DISCOVERY_ALERT_COOLDOWN_SECONDS` (default 300s minimum gap) and
+`MEME_DISCOVERY_ALERTS_PER_HOUR` (default 6/hour rolling cap). Gems
+that arrive while the gate is closed are stored as pending records
+(`alert_count = 0`) and delivered later only if the hunter re-sights
+them after the pending retry delay (300s) with the gate open. The
+throttle seeds from durable `last_alert_at` history at startup, so
+restarts don't re-open the floodgates.
+
+## Failure semantics
+
+- Suppression is reserved **before** sending: the record is written
+  locally and synced to Neon as delivered, then Telegram is called.
+  A confirmed Telegram failure downgrades it back to pending for a
+  delayed retry. (Bias: never spam the operator; at worst a gem is
+  dropped.)
+- The `token_audits` Neon persist is best-effort and decoupled from
+  suppression: its failure is logged but must never cause the
+  Telegram card to be sent again. (Letting it gate registration was
+  a repeat-card spam loop: Telegram succeeds → audit fails → retry
+  next cycle → Telegram again.)
 - Milestones/archive transitions are recorded only after their card
   sends; failures retry on the next tracking pass.
 - One bad token never aborts a cycle.
