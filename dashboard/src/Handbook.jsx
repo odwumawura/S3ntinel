@@ -170,11 +170,11 @@ export default function Handbook({ onBack }) {
         <section className="space-y-3 pt-6 border-t border-slate-800">
           <h2 className="text-xl font-bold text-white flex items-center gap-2">
             <Flame className="w-5 h-5 text-rose-400" />
-            7. The 4 Operating Modes
+            7. Operating Modes & Trading Types
           </h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
             <div className="p-3 bg-slate-900/60 border border-slate-800 rounded-xl">
-              <span className="font-bold text-white">1. Lite Mode ("Set & Sleep"):</span>
+              <span className="font-bold text-white">1. Autonomous Mode (Lite, "Set & Sleep"):</span>
               <p className="text-slate-400 mt-1">Traffic-light posture (Green/Amber/Red), 1-click risk dials, plain-English updates, and emergency kill-switch.</p>
             </div>
             <div className="p-3 bg-slate-900/60 border border-slate-800 rounded-xl">
@@ -182,11 +182,11 @@ export default function Handbook({ onBack }) {
               <p className="text-slate-400 mt-1">Machine scans and calculates risk; human co-signs entries with 1 tap; software enforces trailing stops.</p>
             </div>
             <div className="p-3 bg-slate-900/60 border border-slate-800 rounded-xl">
-              <span className="font-bold text-white">3. Expert Cockpit ("Quantitative Terminal"):</span>
+              <span className="font-bold text-white">3. Expert Mode ("Expert Cockpit"):</span>
               <p className="text-slate-400 mt-1">18-source raw telemetry grid, contradiction matrix, interactive strategy sandbox, and execution blotter.</p>
             </div>
             <div className="p-3 bg-slate-900/60 border border-slate-800 rounded-xl">
-              <span className="font-bold text-white">4. Degen Sniper Mode ("On-Chain DEX Guard"):</span>
+              <span className="font-bold text-white">4. Sniper (Meme Type, "On-Chain DEX Guard"):</span>
               <p className="text-slate-400 mt-1">Paste any Solana/EVM mint to run an instant Anti-Rug audit and execute micro-bets under the <b>2x Moonbag Exit Law</b>.</p>
             </div>
           </div>

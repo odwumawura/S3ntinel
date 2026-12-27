@@ -1,0 +1,333 @@
+"""Operating-mode authority: autonomy level + trading-type enablement (M4).
+
+Companion to ``execution/mode.py`` (the paper/live ceiling). This module
+owns two different questions:
+
+- *Who may transact* — the autonomy level (USER_INTENT §2.11):
+  ``autonomous`` (engine acts within the risk rules), ``copilot``
+  (engine proposes, human approves and picks the type), ``expert``
+  (full human control, including manual paper entry via the API).
+- *Which types are enabled* — spot / futures / meme user settings
+  (USER_INTENT §2.23). Futures paper is M7: the preference can be
+  stored, but ``SUPPORTED_TYPES`` stays False until that loop exists,
+  so enabling it never pretends to trade what does not exist.
+
+Owner law baked in here and in the callers:
+
+- **Meme execution ALWAYS requires explicit user approval** — in every
+  mode, including Autonomous (§2.11). Enforced by the single-use
+  approval-token flow in ``api.py`` (``create_meme_approval`` /
+  ``consume_meme_approval`` below), never by UI hiding (gate 6).
+- Missing/corrupt/invalid state fails closed to **Co-Pilot** (human
+  approves) with spot+meme enabled and futures disabled. This matches
+  the scheduled cloud runner, which already does not auto-execute.
+- Legacy UI levels are mapped, not deleted (§2.21): ``lite`` /
+  ``autopilot`` → Autonomous, ``pro`` → Expert.
+
+State lives in ``engine_state.json`` (same file as the execution mode)
+under ``operating_mode`` / ``enabled_types`` / ``pending_meme_approval``.
+Callers audit changes through the journal; the journal stamps the
+operating mode on every entry. The UI only ever displays what the API
+reports from here — it never decides locally.
+"""
+from __future__ import annotations
+
+import json
+import secrets
+import time
+from pathlib import Path
+from typing import Any
+
+from s3ntinel.config import settings
+from s3ntinel.execution.mode import PAPER
+
+AUTONOMOUS = "autonomous"
+COPILOT = "copilot"
+EXPERT = "expert"
+VALID_OPERATING_MODES = (AUTONOMOUS, COPILOT, EXPERT)
+DEFAULT_OPERATING_MODE = COPILOT
+
+OPERATING_MODE_LABELS = {
+    AUTONOMOUS: "Autonomous",
+    COPILOT: "Co-Pilot",
+    EXPERT: "Expert",
+}
+
+# Legacy UI level names (§2.21 mapping) -> canonical owner names.
+MODE_ALIASES = {
+    "autonomous": AUTONOMOUS,
+    "autopilot": AUTONOMOUS,
+    "auto-pilot": AUTONOMOUS,
+    "auto_pilot": AUTONOMOUS,
+    "lite": AUTONOMOUS,
+    "copilot": COPILOT,
+    "co-pilot": COPILOT,
+    "co_pilot": COPILOT,
+    "expert": EXPERT,
+    "pro": EXPERT,
+}
+
+SPOT = "spot"
+FUTURES = "futures"
+MEME = "meme"
+VALID_TYPES = (SPOT, FUTURES, MEME)
+DEFAULT_ENABLED_TYPES = {SPOT: True, FUTURES: False, MEME: True}
+# What the engine can actually execute today. Futures flips True only
+# when the M7 paper loop lands; until then it is a stored preference.
+SUPPORTED_TYPES = {SPOT: True, FUTURES: False, MEME: True}
+
+STATE_FILENAME = "engine_state.json"  # same file execution.mode uses
+
+MEME_APPROVAL_TTL_SECONDS = 600
+
+# Machine-readable refusal reasons (shared by daemon + API).
+REASON_REQUIRES_APPROVAL = "operating_mode_requires_approval"
+REASON_TYPE_DISABLED = "type_disabled"
+REASON_TYPE_NOT_SUPPORTED = "type_not_supported"
+REASON_LIVE_UNAVAILABLE = "live_mode_unavailable"
+
+
+def _state_path(state_path: str | Path | None = None) -> Path:
+    return Path(state_path) if state_path is not None else settings.state_dir / STATE_FILENAME
+
+
+def _read_state_file(state_path: str | Path | None = None) -> dict[str, Any]:
+    try:
+        data = json.loads(_state_path(state_path).read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write_state_updates(updates: dict[str, Any], state_path: str | Path | None = None) -> bool:
+    """Merge ``updates`` into engine_state.json atomically, preserving
+    every other key (mode.py / api.py own the same file)."""
+    path = _state_path(state_path)
+    data = _read_state_file(state_path)
+    data.update(updates)
+    tmp_path = path.with_name(path.name + ".tmp")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        tmp_path.replace(path)
+        return True
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+        return False
+
+
+def normalize_mode(value: Any) -> str | None:
+    """Canonical operating mode for any accepted spelling, else None."""
+    if not isinstance(value, str):
+        return None
+    return MODE_ALIASES.get(value.strip().lower())
+
+
+def _sanitize_enabled_types(raw: Any) -> dict[str, bool]:
+    enabled = dict(DEFAULT_ENABLED_TYPES)
+    if isinstance(raw, dict):
+        for key in VALID_TYPES:
+            if isinstance(raw.get(key), bool):
+                enabled[key] = raw[key]
+    return enabled
+
+
+def get_operating_mode(state_path: str | Path | None = None) -> str:
+    """Effective autonomy level; Co-Pilot on any problem (fail closed)."""
+    normalized = normalize_mode(_read_state_file(state_path).get("operating_mode"))
+    return normalized or DEFAULT_OPERATING_MODE
+
+
+def get_enabled_types(state_path: str | Path | None = None) -> dict[str, bool]:
+    return _sanitize_enabled_types(_read_state_file(state_path).get("enabled_types"))
+
+
+def get_operating_state(state_path: str | Path | None = None) -> dict[str, Any]:
+    return {
+        "operating_mode": get_operating_mode(state_path),
+        "enabled_types": get_enabled_types(state_path),
+    }
+
+
+def get_operating_payload(state_path: str | Path | None = None) -> dict[str, Any]:
+    """The operating-mode fields exposed by ``GET /api/status``."""
+    current = get_operating_state(state_path)
+    return {
+        **current,
+        "operating_mode_label": OPERATING_MODE_LABELS[current["operating_mode"]],
+        "supported_types": dict(SUPPORTED_TYPES),
+    }
+
+
+def auto_exec_allowed(
+    *,
+    operating_mode: str,
+    enabled_types: dict[str, bool],
+    effective_execution_mode: str,
+    live_adapter: bool,
+) -> tuple[bool, str | None]:
+    """Pure gate for engine auto-execution (the mode x type matrix core).
+
+    Only Autonomous may auto-execute, only enabled+implemented types,
+    and only inside the paper/live ceiling. Returns ``(allowed, reason)``
+    with a machine-readable reason when refused. Meme auto-execution is
+    impossible by construction: this gate is only ever consulted for
+    daemon spot signals, and meme execution always needs the approval
+    token flow in every mode.
+    """
+    if operating_mode != AUTONOMOUS:
+        return False, REASON_REQUIRES_APPROVAL
+    if not enabled_types.get(SPOT, True):
+        return False, REASON_TYPE_DISABLED
+    if effective_execution_mode != PAPER and not live_adapter:
+        return False, REASON_LIVE_UNAVAILABLE
+    return True, None
+
+
+def request_operating_mode(
+    *,
+    mode: Any = None,
+    enabled_types: Any = None,
+    state_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """Request an operating-mode / type-enablement change.
+
+    Partial updates: pass ``mode`` and/or ``enabled_types``. Invalid
+    input is rejected with state untouched. Callers journal the change
+    (``OPERATING_MODE_CHANGED`` / ``TYPE_SETTINGS_CHANGED``).
+    """
+    current = get_operating_state(state_path)
+    new_mode = current["operating_mode"]
+    new_types = dict(current["enabled_types"])
+
+    if mode is not None:
+        normalized = normalize_mode(mode)
+        if normalized is None:
+            return {
+                "ok": False,
+                "error": "invalid_operating_mode",
+                "reason": f"mode must be one of {VALID_OPERATING_MODES} (legacy aliases accepted), got {mode!r}",
+                **current,
+            }
+        new_mode = normalized
+
+    if enabled_types is not None:
+        if not isinstance(enabled_types, dict):
+            return {
+                "ok": False,
+                "error": "invalid_enabled_types",
+                "reason": "enabled_types must be an object like {\"spot\": true, \"meme\": true}",
+                **current,
+            }
+        for key, value in enabled_types.items():
+            if key not in VALID_TYPES:
+                return {
+                    "ok": False,
+                    "error": "unknown_trade_type",
+                    "reason": f"unknown trade type {key!r}; valid types are {VALID_TYPES}",
+                    **current,
+                }
+            if not isinstance(value, bool):
+                return {
+                    "ok": False,
+                    "error": "invalid_enabled_types",
+                    "reason": f"enabled_types[{key!r}] must be true/false, got {value!r}",
+                    **current,
+                }
+            new_types[key] = value
+
+    mode_changed = new_mode != current["operating_mode"]
+    types_changed = new_types != current["enabled_types"]
+
+    if mode_changed or types_changed:
+        updates: dict[str, Any] = {}
+        if mode_changed:
+            updates["operating_mode"] = new_mode
+        if types_changed:
+            updates["enabled_types"] = new_types
+        if not _write_state_updates(updates, state_path):
+            return {
+                "ok": False,
+                "error": "state_write_failed",
+                "reason": "could not persist operating_mode to engine_state.json",
+                **current,
+            }
+
+    return {
+        "ok": True,
+        "operating_mode": new_mode,
+        "operating_mode_label": OPERATING_MODE_LABELS[new_mode],
+        "enabled_types": new_types,
+        "supported_types": dict(SUPPORTED_TYPES),
+        "mode_changed": mode_changed,
+        "types_changed": types_changed,
+        "previous_operating_mode": current["operating_mode"],
+        "previous_enabled_types": current["enabled_types"],
+    }
+
+
+# ----------------------------------------------------------------------
+# Meme approval tokens (owner law: memes always need user approval)
+# ----------------------------------------------------------------------
+
+def create_meme_approval(
+    address: str,
+    amount_usd: float,
+    *,
+    state_path: str | Path | None = None,
+    ttl_seconds: int = MEME_APPROVAL_TTL_SECONDS,
+) -> dict[str, Any]:
+    """Mint a single-use approval bound to (address, amount).
+
+    Called only by the user-facing ``POST /api/sniper/approve`` endpoint.
+    No engine/autonomous path calls this — that is the structural half
+    of the meme-approval law; the token check is the enforcement half.
+    """
+    now = time.time()
+    approval = {
+        "token": secrets.token_urlsafe(24),
+        "address": str(address),
+        "amount_usd": round(float(amount_usd), 2),
+        "created_at": now,
+        "expires_at": now + float(ttl_seconds),
+    }
+    _write_state_updates({"pending_meme_approval": approval}, state_path)
+    return approval
+
+
+def consume_meme_approval(
+    token: Any,
+    address: str,
+    amount_usd: float,
+    *,
+    state_path: str | Path | None = None,
+) -> tuple[bool, str | None]:
+    """Validate + burn a meme approval token.
+
+    Returns ``(True, None)`` and clears the slot on success (single-use).
+    An expired token is also cleared. A mismatched token/address/amount
+    leaves the slot intact for a corrected retry within the TTL.
+    Reasons: ``meme_approval_required`` | ``meme_approval_expired`` |
+    ``meme_approval_mismatch``.
+    """
+    pending = _read_state_file(state_path).get("pending_meme_approval")
+    if not token or not isinstance(pending, dict) or not pending.get("token"):
+        return False, "meme_approval_required"
+    try:
+        expires_at = float(pending.get("expires_at") or 0)
+    except Exception:
+        expires_at = 0.0
+    if time.time() > expires_at:
+        _write_state_updates({"pending_meme_approval": None}, state_path)
+        return False, "meme_approval_expired"
+    try:
+        amount_ok = round(float(amount_usd), 2) == round(float(pending.get("amount_usd")), 2)
+    except Exception:
+        amount_ok = False
+    if str(token) != str(pending.get("token")) or str(address) != str(pending.get("address")) or not amount_ok:
+        return False, "meme_approval_mismatch"
+    _write_state_updates({"pending_meme_approval": None}, state_path)
+    return True, None

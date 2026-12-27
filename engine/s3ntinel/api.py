@@ -1,5 +1,6 @@
 from __future__ import annotations
 import json
+import re
 import sys
 import threading
 import time
@@ -20,6 +21,18 @@ from s3ntinel.execution.mode import (
     live_adapter_available,
     request_mode,
 )
+from s3ntinel.execution.operating_mode import (
+    EXPERT,
+    MEME_APPROVAL_TTL_SECONDS,
+    SUPPORTED_TYPES,
+    VALID_TYPES,
+    consume_meme_approval,
+    create_meme_approval,
+    get_enabled_types,
+    get_operating_mode,
+    get_operating_payload,
+    request_operating_mode,
+)
 
 journal = ExecutionJournal()
 STATE_FILE = settings.state_dir / "engine_state.json"
@@ -33,6 +46,13 @@ def _with_mode_fields(st: dict) -> dict:
     via ``_mode_echo`` so clients can never guess the mode locally.
     """
     st["execution_mode"] = get_effective_mode()
+    # M4: stamp the operating-mode authority too (sanitized by the module;
+    # the stored file can never smuggle an invalid mode past this point).
+    op = get_operating_payload()
+    st["operating_mode"] = op["operating_mode"]
+    st["operating_mode_label"] = op["operating_mode_label"]
+    st["enabled_types"] = op["enabled_types"]
+    st["supported_types"] = op["supported_types"]
     return st
 
 
@@ -67,12 +87,17 @@ def _signal_expired(sig: dict) -> bool:
 
 def _mode_echo() -> dict:
     payload = get_mode_payload()
+    op = get_operating_payload()
     return {
         "mode": payload["execution_mode"],
         "execution_mode": payload["execution_mode"],
         "simulated": payload["simulated"],
         "live_allowed": payload["live_allowed"],
         "live_block_reason": payload["live_block_reason"],
+        "operating_mode": op["operating_mode"],
+        "operating_mode_label": op["operating_mode_label"],
+        "enabled_types": op["enabled_types"],
+        "supported_types": op["supported_types"],
     }
 
 
@@ -257,6 +282,18 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                     **_mode_echo(),
                 }).encode("utf-8"))
                 return
+            # Optional JSON body {"trade_type": "spot"}: in Co-Pilot the
+            # user picks the type per trade idea; the engine validates it
+            # below against enablement, support, and the signal's own type.
+            approve_body = {}
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+                if length > 0:
+                    approve_body = json.loads(self.rfile.read(length).decode("utf-8")) or {}
+            except Exception:
+                approve_body = {}
+            if not isinstance(approve_body, dict):
+                approve_body = {}
             sig = st.get("pending_signal")
             if sig and not isinstance(sig, dict):
                 # Corrupt state shape: refuse cleanly instead of crashing
@@ -279,6 +316,29 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                     **_mode_echo(),
                 }).encode("utf-8"))
             elif sig:
+                signal_type = str(sig.get("trade_type") or "spot").strip().lower()
+                requested_type = str(approve_body.get("trade_type") or signal_type).strip().lower()
+                type_error = None
+                if signal_type not in VALID_TYPES:
+                    type_error = (400, "invalid_type", f"Pending signal has unknown trade_type {signal_type!r}; dismiss it and wait for a fresh signal.")
+                elif requested_type not in VALID_TYPES:
+                    type_error = (400, "invalid_type", f"Unknown trade_type {requested_type!r}; valid types are {list(VALID_TYPES)}.")
+                elif not SUPPORTED_TYPES.get(requested_type):
+                    type_error = (403, "type_not_supported", f"{requested_type} execution is not implemented yet.")
+                elif not get_enabled_types().get(requested_type):
+                    type_error = (403, "type_disabled", f"{requested_type} trading is disabled in engine settings.")
+                elif requested_type != signal_type:
+                    type_error = (400, "type_mismatch", f"Pending signal is a {signal_type} setup; it cannot be approved as {requested_type}.")
+                if type_error:
+                    code, err, msg = type_error
+                    self._set_headers(code)
+                    self.wfile.write(json.dumps({
+                        "status": "error",
+                        "error": err,
+                        "message": msg,
+                        **_mode_echo(),
+                    }).encode("utf-8"))
+                    return
                 st["active_position"] = {
                     "symbol": sig.get("symbol", settings.symbol),
                     "strategy": sig.get("strategy", "MomentumBreakout"),
@@ -289,6 +349,9 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                     "side": "LONG",
                     "breakeven_active": False,
                     "execution_mode": get_effective_mode(),
+                    "trade_type": requested_type,
+                    "operating_mode": get_operating_mode(),
+                    "approval_source": "COPILOT_CO_SIGNATURE",
                 }
                 st["pending_signal"] = None
                 save_engine_state(st)
@@ -301,11 +364,15 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                     "size_usd": sig.get("size_usd"),
                     "risk_usd": sig.get("risk_usd"),
                     "source": "COPILOT_CO_SIGNATURE",
+                    "trade_type": requested_type,
+                    "user_selected_type": "trade_type" in approve_body,
+                    "operating_mode": get_operating_mode(),
                 })
                 self._set_headers(200)
                 self.wfile.write(json.dumps({
                     "status": "success",
                     "message": "Simulated position opened with 1% risk law (paper mode).",
+                    "trade_type": requested_type,
                     "state": st,
                     **_mode_echo(),
                 }).encode("utf-8"))
@@ -370,6 +437,48 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                 payload = result
             self.wfile.write(json.dumps(payload).encode("utf-8"))
 
+        elif self.path == "/api/operating-mode":
+            # Request an autonomy / type-enablement change (M4). The
+            # engine validates + persists + audits; the UI displays
+            # whatever the engine answers, never its own guess.
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+                body = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
+                if not isinstance(body, dict):
+                    raise ValueError("body must be a JSON object")
+            except Exception:
+                self._set_headers(400)
+                self.wfile.write(json.dumps({
+                    "error": "invalid_operating_mode",
+                    "reason": "request body must be JSON like {\"mode\": \"autonomous\", \"enabled_types\": {\"spot\": true}}",
+                    **_mode_echo(),
+                }).encode("utf-8"))
+                return
+            result = request_operating_mode(
+                mode=body.get("mode", body.get("target")),
+                enabled_types=body.get("enabled_types") if "enabled_types" in body else None,
+            )
+            if result.get("ok"):
+                if result.get("mode_changed"):
+                    journal.log("OPERATING_MODE_CHANGED", {
+                        "previous": result["previous_operating_mode"],
+                        "current": result["operating_mode"],
+                    })
+                if result.get("types_changed"):
+                    journal.log("TYPE_SETTINGS_CHANGED", {
+                        "previous": result["previous_enabled_types"],
+                        "current": result["enabled_types"],
+                    })
+                self._set_headers(200)
+                payload = {**result, "state": get_engine_state()}
+            elif result.get("error") == "state_write_failed":
+                self._set_headers(500)
+                payload = result
+            else:
+                self._set_headers(400)
+                payload = result
+            self.wfile.write(json.dumps(payload).encode("utf-8"))
+
         elif self.path == "/api/sniper/scan":
             try:
                 length = int(self.headers.get("Content-Length", 0))
@@ -383,6 +492,60 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                 report = scan_onchain_token(address)
                 self._set_headers(200)
                 self.wfile.write(json.dumps({"status": "success", "report": report.to_dict()}).encode("utf-8"))
+            except Exception as e:
+                self._set_headers(500)
+                self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+
+        elif self.path == "/api/sniper/approve":
+            # Step 1 of the two-step meme approval flow (M4 owner law):
+            # the user explicitly approves a specific (address, amount)
+            # after the engine's audit/risk preparation passes; the
+            # engine mints a single-use token. Step 2 (/api/sniper/execute
+            # with approval_token) consumes it. The token goes to the
+            # caller only — it is never journalled.
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+                body = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
+                address = str(body.get("address", "")).strip()
+                amount_usd = float(body.get("amount_usd", 10.0))
+                if not address:
+                    self._set_headers(400)
+                    self.wfile.write(json.dumps({"error": "Missing token address"}).encode("utf-8"))
+                    return
+                if not get_enabled_types().get("meme"):
+                    self._set_headers(403)
+                    self.wfile.write(json.dumps({
+                        "status": "error",
+                        "error": "type_disabled",
+                        "message": "Meme trading is disabled in engine settings.",
+                        **_mode_echo(),
+                    }).encode("utf-8"))
+                    return
+                from s3ntinel.modes.sniper.executor import MoonbagSniperExecutor
+                ex = MoonbagSniperExecutor(max_micro_risk_usd=10.0)
+                prep = ex.prepare_snipe(address, amount_usd)
+                if not prep.get("approved"):
+                    self._set_headers(400)
+                    self.wfile.write(json.dumps({"status": "error", "message": prep.get("reason"), "report": prep.get("report"), **_mode_echo()}).encode("utf-8"))
+                    return
+                approval = create_meme_approval(address, amount_usd)
+                journal.log("MEME_APPROVAL_GRANTED", {
+                    "address": address,
+                    "amount_usd": round(amount_usd, 2),
+                    "expires_in_seconds": MEME_APPROVAL_TTL_SECONDS,
+                    "source": "USER_APPROVAL_ENDPOINT",
+                    "trade_type": "meme",
+                    "operating_mode": get_operating_mode(),
+                })
+                self._set_headers(200)
+                self.wfile.write(json.dumps({
+                    "status": "success",
+                    "approval_token": approval["token"],
+                    "address": address,
+                    "amount_usd": round(amount_usd, 2),
+                    "expires_in_seconds": MEME_APPROVAL_TTL_SECONDS,
+                    **_mode_echo(),
+                }).encode("utf-8"))
             except Exception as e:
                 self._set_headers(500)
                 self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
@@ -404,6 +567,40 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                 body = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
                 address = body.get("address", "").strip()
                 amount_usd = float(body.get("amount_usd", 10.0))
+                # M4 owner law (USER_INTENT §2.11): meme execution ALWAYS
+                # requires explicit user approval — a fresh single-use
+                # token from POST /api/sniper/approve — in every operating
+                # mode, Autonomous included. No token, no execution.
+                if not get_enabled_types().get("meme"):
+                    self._set_headers(403)
+                    self.wfile.write(json.dumps({
+                        "status": "error",
+                        "error": "type_disabled",
+                        "message": "Meme trading is disabled in engine settings.",
+                        **_mode_echo(),
+                    }).encode("utf-8"))
+                    return
+                token_ok, token_reason = consume_meme_approval(
+                    body.get("approval_token") or body.get("approval"), address, amount_usd
+                )
+                if not token_ok:
+                    token_messages = {
+                        "meme_approval_required": "Meme execution requires user approval first (POST /api/sniper/approve).",
+                        "meme_approval_expired": "Meme approval expired. Approve again to execute.",
+                        "meme_approval_mismatch": "Approval token does not match this address/amount. Approve again.",
+                    }
+                    self._set_headers(403)
+                    self.wfile.write(json.dumps({
+                        "status": "error",
+                        "error": token_reason,
+                        "message": token_messages.get(token_reason, "Meme approval required."),
+                        **_mode_echo(),
+                    }).encode("utf-8"))
+                    return
+                # The token is burned in the state file; clear it in this
+                # handler's local copy too, or the save below would
+                # resurrect it (stale-state write-back).
+                st["pending_meme_approval"] = None
                 from s3ntinel.modes.sniper.executor import MoonbagSniperExecutor
                 ex = MoonbagSniperExecutor(max_micro_risk_usd=10.0)
                 prep = ex.prepare_snipe(address, amount_usd)
@@ -419,12 +616,148 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                     "amount_usd": amount_usd,
                     "status": getattr(pos, "status", None),
                     "source": "SNIPER_EXECUTE",
+                    "approval_source": "USER_APPROVAL_TOKEN",
+                    "trade_type": "meme",
+                    "operating_mode": get_operating_mode(),
                 })
                 self._set_headers(200)
                 self.wfile.write(json.dumps({"status": "success", "position": pos.to_dict(), **_mode_echo()}).encode("utf-8"))
             except Exception as e:
                 self._set_headers(500)
                 self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+
+        elif self.path == "/api/expert/manual-entry":
+            # Expert full control (M4): user-initiated paper spot entry.
+            # Server-side gates, all fail-closed: Expert mode only, spot
+            # enabled + implemented, kill switch respected, real candles
+            # required, RiskManager decides size/stop. Memes never enter
+            # here (sniper approval flow only); futures arrives in M7.
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+                body = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
+                if not isinstance(body, dict):
+                    raise ValueError("body must be a JSON object")
+            except Exception:
+                self._set_headers(400)
+                self.wfile.write(json.dumps({"status": "error", "error": "invalid_request", "message": "Request body must be JSON like {\"symbol\": \"BTCUSDT\", \"trade_type\": \"spot\"}"}).encode("utf-8"))
+                return
+            if get_operating_mode() != EXPERT:
+                self._set_headers(403)
+                self.wfile.write(json.dumps({
+                    "status": "error",
+                    "error": "expert_mode_required",
+                    "message": "Manual entry requires Expert operating mode.",
+                    **_mode_echo(),
+                }).encode("utf-8"))
+                return
+            if get_effective_mode() == "live" and not live_adapter_available():
+                self._set_headers(403)
+                self.wfile.write(json.dumps({
+                    "status": "error",
+                    "error": "live_mode_unavailable",
+                    "message": "no exchange adapter configured",
+                    **_mode_echo(),
+                }).encode("utf-8"))
+                return
+            if st.get("kill_switch"):
+                self._set_headers(403)
+                self.wfile.write(json.dumps({
+                    "status": "error",
+                    "error": "kill_switch_active",
+                    "message": "Kill switch is active; re-arm the engine before manual entry.",
+                    **_mode_echo(),
+                }).encode("utf-8"))
+                return
+            symbol = str(body.get("symbol") or "").strip().upper()
+            trade_type = str(body.get("trade_type") or "spot").strip().lower()
+            if trade_type not in VALID_TYPES:
+                self._set_headers(400)
+                self.wfile.write(json.dumps({"status": "error", "error": "invalid_type", "message": f"Unknown trade_type {trade_type!r}; valid types are {list(VALID_TYPES)}."}).encode("utf-8"))
+                return
+            if trade_type == "meme":
+                self._set_headers(403)
+                self.wfile.write(json.dumps({"status": "error", "error": "type_not_supported", "message": "Memes go through the sniper approval flow (/api/sniper/approve), never manual entry."}).encode("utf-8"))
+                return
+            if trade_type == "futures" or not SUPPORTED_TYPES.get(trade_type):
+                self._set_headers(403)
+                self.wfile.write(json.dumps({"status": "error", "error": "type_not_supported", "message": "Futures paper execution is not implemented yet (M7)."}).encode("utf-8"))
+                return
+            if not get_enabled_types().get(trade_type):
+                self._set_headers(403)
+                self.wfile.write(json.dumps({"status": "error", "error": "type_disabled", "message": f"{trade_type} trading is disabled in engine settings."}).encode("utf-8"))
+                return
+            if not re.fullmatch(r"[A-Z0-9]{2,24}", symbol) or not symbol.endswith("USDT"):
+                self._set_headers(400)
+                self.wfile.write(json.dumps({"status": "error", "error": "invalid_symbol", "message": f"Symbol {symbol!r} must be a plain USDT pair like BTCUSDT."}).encode("utf-8"))
+                return
+            try:
+                from s3ntinel.core.market_data import MarketDataUnavailable, get_market_candles
+                from s3ntinel.risk.manager import RiskManager
+                df = get_market_candles(symbol=symbol, timeframe=settings.timeframe, limit=50)
+            except MarketDataUnavailable as e:
+                self._set_headers(503)
+                self.wfile.write(json.dumps({"error": str(e), "code": "market_data_unavailable"}).encode("utf-8"))
+                return
+            except Exception as e:
+                self._set_headers(500)
+                self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+                return
+            cur = df.iloc[-1]
+            price = float(cur["close"])
+            atr = float(cur.get("atr", price * 0.015))
+            positions = [q for q in (st.get("active_positions") or []) if isinstance(q, dict)]
+            exposure = sum(float(q.get("size_usd", 0.0) or 0.0) for q in positions)
+            wallet = float(st.get("wallet_balance", settings.initial_equity))
+            dec = RiskManager(settings).check_entry(
+                equity=wallet,
+                open_positions=len(positions),
+                price=price,
+                atr=atr,
+                signal=1,
+                calendar_day=datetime.now(timezone.utc).date(),
+                current_exposure_usd=exposure,
+            )
+            if not dec.approved:
+                self._set_headers(400)
+                self.wfile.write(json.dumps({"status": "error", "error": "risk_rejected", "message": dec.reason}).encode("utf-8"))
+                return
+            pos = {
+                "symbol": symbol,
+                "strategy": "ManualExpertEntry",
+                "entry_price": price,
+                "current_stop": dec.stop_price,
+                "size_usd": dec.qty_usd,
+                "risk_usd": round(wallet * (settings.risk_per_trade_pct / 100.0), 2),
+                "side": "LONG",
+                "breakeven_active": False,
+                "execution_mode": get_effective_mode(),
+                "trade_type": trade_type,
+                "operating_mode": EXPERT,
+                "approval_source": "MANUAL_EXPERT_ENTRY",
+            }
+            positions.append(pos)
+            st["active_positions"] = positions
+            st["active_position"] = positions[0]
+            save_engine_state(st)
+            journal.log("POSITION_OPENED", {
+                "symbol": symbol,
+                "strategy": "ManualExpertEntry",
+                "side": "LONG",
+                "entry_price": price,
+                "stop_price": dec.stop_price,
+                "size_usd": dec.qty_usd,
+                "risk_usd": pos["risk_usd"],
+                "source": "MANUAL_EXPERT_ENTRY",
+                "trade_type": trade_type,
+                "operating_mode": EXPERT,
+            })
+            self._set_headers(200)
+            self.wfile.write(json.dumps({
+                "status": "success",
+                "position": pos,
+                "state": st,
+                **_mode_echo(),
+            }).encode("utf-8"))
 
         elif self.path == "/api/brain/learning/toggle":
             try:
