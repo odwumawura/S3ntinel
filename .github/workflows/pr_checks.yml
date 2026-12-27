@@ -102,9 +102,15 @@ jobs:
       - name: Probe live feeds (report only)
         working-directory: engine
         run: python scripts/probe_feeds.py --json-out feed_health.json --md-out FEED_HEALTH.md
+      - name: Print probe report to job log
+        if: always()
+        working-directory: engine
+        run: test -f FEED_HEALTH.md && cat FEED_HEALTH.md || echo "probe produced no report"
       - name: Upload probe report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: feed-health
-          path: engine/feed_health.json
+          path: |
+            engine/feed_health.json
+            engine/FEED_HEALTH.md
