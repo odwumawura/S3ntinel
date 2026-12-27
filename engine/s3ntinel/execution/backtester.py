@@ -1,5 +1,7 @@
 from __future__ import annotations
 from dataclasses import dataclass, asdict
+import json
+from datetime import datetime, timezone
 import numpy as np
 import pandas as pd
 from s3ntinel.config import Settings, settings
@@ -41,6 +43,11 @@ class BacktestResult:
     max_drawdown_pct: float
     sharpe_ratio: float
     trades: list[BacktestTrade]
+    # M3 honesty metadata (defaults keep older constructions valid)
+    cost_scenarios: dict | None = None
+    out_of_sample: bool = True
+    train_bars: int = 0
+    test_bars: int = 0
 
     def to_dict(self):
         d = asdict(self)
@@ -53,18 +60,87 @@ class EventBacktester:
         self.s = s or settings
         self.risk = risk or RiskManager(self.s)
 
-    def run(self, df: pd.DataFrame, strategy: Strategy, split_ratio: float = 1.0) -> BacktestResult:
-        """
-        Run event-driven backtest.
-        split_ratio < 1.0 evaluates strictly on out-of-sample unseen slice.
-        """
-        if split_ratio < 1.0:
-            split_idx = int(len(df) * split_ratio)
-            data = df.iloc[split_idx:].reset_index(drop=True)
-        else:
-            data = df.copy().reset_index(drop=True)
+    def run(self, df: pd.DataFrame, strategy: Strategy, split_ratio: float | None = None, test_fraction: float = 0.3) -> BacktestResult:
+        """Out-of-sample only backtest (M3 honesty).
 
-        signals = strategy.generate_signals(data)
+        Trades execute exclusively on the final chronological test slice.
+        Strategy indicators are causal (rolling/shift), so signals are
+        generated on the full frame and then sliced — no future data
+        enters the test period, and the train period never trades.
+        `split_ratio>=1.0` (pure in-sample) is rejected: full-sample
+        results are selection bias, not evidence. Also attaches base vs
+        2x-cost stress scenarios and appends a variant-log entry.
+        """
+        if split_ratio is not None:
+            if split_ratio >= 1.0:
+                raise ValueError(
+                    "In-sample evaluation (split_ratio>=1.0) is disabled (M3): "
+                    "use the default out-of-sample slice or split_ratio<1.0."
+                )
+            test_fraction = 1.0 - split_ratio
+        if not (0.05 <= test_fraction <= 0.9):
+            raise ValueError(f"test_fraction must be in [0.05, 0.9], got {test_fraction}")
+        full = df.reset_index(drop=True)
+        if len(full) < 50:
+            raise ValueError(f"Need >= 50 bars for an honest out-of-sample test, got {len(full)}")
+        split_idx = int(len(full) * (1.0 - test_fraction))
+        signals_full = strategy.generate_signals(full)
+        data = full.iloc[split_idx:].reset_index(drop=True)
+        signals = signals_full.iloc[split_idx:].reset_index(drop=True)
+
+        def _scenario(res: BacktestResult, fee: float, slip: float) -> dict:
+            return {
+                "fee_pct": round(fee, 4),
+                "slippage_pct": round(slip, 4),
+                "net_return_pct": res.net_return_pct,
+                "expectancy_usd": res.expectancy_usd,
+                "expectancy_r": res.expectancy_r,
+                "total_trades": res.total_trades,
+                "max_drawdown_pct": res.max_drawdown_pct,
+            }
+
+        base = self._simulate(data, signals, strategy.name, self.s.fee_pct, self.s.slippage_pct)
+        stress = self._simulate(data, signals, strategy.name, self.s.fee_pct * 2.0, self.s.slippage_pct * 2.0)
+        base.cost_scenarios = {
+            "base": _scenario(base, self.s.fee_pct, self.s.slippage_pct),
+            "stress_2x_costs": _scenario(stress, self.s.fee_pct * 2.0, self.s.slippage_pct * 2.0),
+        }
+        base.train_bars = split_idx
+        base.test_bars = len(data)
+        base.out_of_sample = True
+        self._log_variant(strategy, test_fraction, base)
+        return base
+
+    def _log_variant(self, strategy: Strategy, test_fraction: float, result: BacktestResult) -> None:
+        """Append one line per evaluated variant (selection-bias audit trail)."""
+        try:
+            self.s.output_dir.mkdir(parents=True, exist_ok=True)
+            params = {
+                k: v for k, v in vars(strategy).items()
+                if v is None or isinstance(v, (str, int, float, bool))
+            }
+            entry = {
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "strategy": result.strategy_name,
+                "params": params,
+                "test_fraction": test_fraction,
+                "fee_pct": self.s.fee_pct,
+                "slippage_pct": self.s.slippage_pct,
+                "out_of_sample": True,
+                "train_bars": result.train_bars,
+                "test_bars": result.test_bars,
+                "total_trades": result.total_trades,
+                "expectancy_usd": result.expectancy_usd,
+                "expectancy_r": result.expectancy_r,
+                "net_return_pct": result.net_return_pct,
+            }
+            with open(self.s.output_dir / "variant_log.jsonl", "a", encoding="utf-8") as f:
+                f.write(json.dumps(entry) + "\n")
+        except Exception as e:
+            print(f"[backtester] variant log skipped: {e}")
+
+    def _simulate(self, data: pd.DataFrame, signals, strategy_name: str, fee_pct: float, slip_pct: float) -> BacktestResult:
+        risk = RiskManager(self.s)
         trades: list[BacktestTrade] = []
 
         equity = self.s.initial_equity
@@ -80,8 +156,8 @@ class EventBacktester:
         entry_bar = 0
         entry_time_str = ""
 
-        fee_rate = self.s.fee_pct / 100.0
-        slip_rate = self.s.slippage_pct / 100.0
+        fee_rate = fee_pct / 100.0
+        slip_rate = slip_pct / 100.0
 
         # Cooldown guard: tracks the bar index when a trade exited to prevent instant re-entry churn
         last_exit_bar = -999
@@ -93,7 +169,7 @@ class EventBacktester:
             cal_day = row["datetime"].date() if "datetime" in row and hasattr(row["datetime"], "date") else None
 
             # Mark to market calendar day tracking for daily circuit breaker
-            self.risk.on_bar_tick(cal_day, equity)
+            risk.on_bar_tick(cal_day, equity)
 
             # -------------------------------------------------------------
             # 1. Active Position Management: Check Trailing Stop & Exits
@@ -172,7 +248,7 @@ class EventBacktester:
                         last_exit_bar = i
                     else:
                         # Position survives: update dynamic trailing stop
-                        current_stop = self.risk.update_trailing_stop(
+                        current_stop = risk.update_trailing_stop(
                             entry_price=entry_price,
                             current_price=row["close"],
                             current_stop=current_stop,
@@ -194,7 +270,7 @@ class EventBacktester:
                 current_price = row["open"] * (1.0 + slip_rate if target_signal > 0 else 1.0 - slip_rate)
                 atr_val = prev_row["atr"]
 
-                decision = self.risk.check_entry(
+                decision = risk.check_entry(
                     equity=equity,
                     open_positions=0,
                     price=current_price,
@@ -277,7 +353,7 @@ class EventBacktester:
             sharpe = 0.0
 
         return BacktestResult(
-            strategy_name=strategy.name,
+            strategy_name=strategy_name,
             initial_equity=round(self.s.initial_equity, 2),
             final_equity=round(equity, 2),
             net_return_pct=round(net_return_pct, 2),

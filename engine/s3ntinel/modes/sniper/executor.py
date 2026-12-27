@@ -1,6 +1,7 @@
 from __future__ import annotations
 from dataclasses import dataclass, asdict
 from datetime import datetime, timezone
+import os
 from s3ntinel.config import settings
 from s3ntinel.execution.journal import ExecutionJournal
 from s3ntinel.modes.sniper.scanner import TokenAuditReport, scan_onchain_token
@@ -23,6 +24,7 @@ class MoonbagPosition:
     trailing_stop_usd: float
     entry_time: str
     status: str  # ACTIVE | FREE_MOONBAG | CLOSED
+    recovered_usd: float = 0.0  # actual haircut proceeds banked at the 2x sale (M3)
 
     def to_dict(self):
         return asdict(self)
@@ -37,9 +39,13 @@ class MoonbagSniperExecutor:
     3. Emergency rug-dump stop at -25%.
     """
 
-    def __init__(self, max_micro_risk_usd: float = 10.0, default_slippage_pct: float = 2.5):
+    def __init__(self, max_micro_risk_usd: float = 10.0, default_slippage_pct: float | None = None, default_fee_pct: float | None = None):
         self.max_micro_risk_usd = max_micro_risk_usd
-        self.default_slippage_pct = default_slippage_pct
+        # Paper haircut assumptions (M3): conservative slippage + fee so
+        # paper fills approximate real DEX execution, not screen quotes.
+        # Env overrides: MEME_PAPER_SLIPPAGE_PCT (default 2.5), MEME_PAPER_FEE_PCT (default 1.0).
+        self.default_slippage_pct = float(os.getenv("MEME_PAPER_SLIPPAGE_PCT", "2.5")) if default_slippage_pct is None else default_slippage_pct
+        self.default_fee_pct = float(os.getenv("MEME_PAPER_FEE_PCT", "1.0")) if default_fee_pct is None else default_fee_pct
 
     def prepare_snipe(self, token_address: str, amount_usd: float) -> dict:
         """Runs security pre-flight check and prepares execution payload."""
@@ -57,10 +63,11 @@ class MoonbagSniperExecutor:
                 "report": report.to_dict(),
             }
 
-        # Calculate estimated tokens
+        # Calculate estimated tokens at the effective (haircut) entry price:
+        # paper fills must approximate real DEX execution, not screen quotes.
         price = max(report.price_usd, 1e-12)
-        slip_mult = 1.0 - (self.default_slippage_pct / 100.0)
-        est_tokens = (allocated_usd / price) * slip_mult
+        effective_price = price * (1.0 + self.default_slippage_pct / 100.0)
+        est_tokens = (allocated_usd * (1.0 - self.default_fee_pct / 100.0)) / effective_price
 
         return {
             "approved": True,
@@ -72,6 +79,8 @@ class MoonbagSniperExecutor:
             "estimated_tokens": est_tokens,
             "dex_id": report.dex_id,
             "slippage_pct": self.default_slippage_pct,
+            "fee_pct": self.default_fee_pct,
+            "effective_entry_price_usd": effective_price,
             "report": report.to_dict(),
         }
 
@@ -81,7 +90,7 @@ class MoonbagSniperExecutor:
             raise ValueError(f"Cannot execute unapproved snipe: {prep_result.get('reason')}")
 
         p = prep_result
-        price = p["price_usd"]
+        price = p.get("effective_entry_price_usd", p["price_usd"])
         initial_stop = price * 0.75  # -25% hard rug-dump exit
 
         now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
@@ -109,6 +118,8 @@ class MoonbagSniperExecutor:
             "entry_price": pos.entry_price_usd,
             "hard_stop": pos.trailing_stop_usd,
             "law": "Sell 50% at 2x (+100%), trail remaining with 20% band",
+            "paper_slippage_pct": self.default_slippage_pct,
+            "paper_fee_pct": self.default_fee_pct,
             "time": now_str,
         })
         return pos
@@ -123,19 +134,31 @@ class MoonbagSniperExecutor:
         pos.highest_price_usd = max(pos.highest_price_usd, current_price_usd)
         event = None
 
-        # Level 1: The 2x Capital Extraction Law
-        if not pos.capital_recovered and current_price_usd >= pos.entry_price_usd * 2.0:
+        # Level 1: The 2x Capital Extraction Law (once only).
+        # Proceeds are haircut by paper slippage+fees (M3): at exactly 2x the
+        # banked cash is slightly UNDER the initial amount, and the position
+        # is only labelled capital-recovered when proceeds actually cover it.
+        if (
+            not pos.capital_recovered
+            and pos.tokens_remaining >= pos.tokens_total * 0.999
+            and current_price_usd >= pos.entry_price_usd * 2.0
+        ):
             sold_tokens = pos.tokens_total * 0.5
             pos.tokens_remaining -= sold_tokens
-            pos.capital_recovered = True
-            pos.status = "FREE_MOONBAG"
-            # Set trailing stop at entry price so remaining bag cannot lose money
-            pos.trailing_stop_usd = pos.entry_price_usd
+            haircut = (1.0 - self.default_slippage_pct / 100.0) * (1.0 - self.default_fee_pct / 100.0)
+            proceeds = sold_tokens * current_price_usd * haircut
+            pos.recovered_usd = proceeds
+            pos.capital_recovered = proceeds >= pos.initial_amount_usd
+            if pos.capital_recovered:
+                pos.status = "FREE_MOONBAG"
+                # Set trailing stop at entry price so remaining bag cannot lose money
+                pos.trailing_stop_usd = pos.entry_price_usd
 
             event = {
                 "action": "CAPITAL_RECOVERED_AT_2X",
-                "message": f"2x Hit! Sold 50% of {pos.symbol}. Initial ${pos.initial_amount_usd:.2f} is back in cash. Remaining {pos.tokens_remaining:,.0f} tokens are now a FREE MOONBAG.",
-                "recovered_usd": pos.initial_amount_usd,
+                "message": f"2x Hit! Sold 50% of {pos.symbol}. Recovered ${proceeds:.2f} after paper slippage/fees (initial ${pos.initial_amount_usd:.2f}). Remaining {pos.tokens_remaining:,.0f} tokens now trail the Moonbag stop.",
+                "recovered_usd": round(proceeds, 2),
+                "capital_fully_recovered": pos.capital_recovered,
             }
             journal.log("MOONBAG_CAPITAL_RECOVERED", event)
 
@@ -147,8 +170,9 @@ class MoonbagSniperExecutor:
         # Level 3: Stop Breach Check
         if current_price_usd <= pos.trailing_stop_usd:
             pos.status = "CLOSED"
-            remaining_val = pos.tokens_remaining * current_price_usd
-            total_realized_usd = (pos.initial_amount_usd if pos.capital_recovered else 0.0) + remaining_val
+            haircut = (1.0 - self.default_slippage_pct / 100.0) * (1.0 - self.default_fee_pct / 100.0)
+            remaining_val = pos.tokens_remaining * current_price_usd * haircut
+            total_realized_usd = pos.recovered_usd + remaining_val
             net_profit_usd = total_realized_usd - pos.initial_amount_usd
 
             event = {

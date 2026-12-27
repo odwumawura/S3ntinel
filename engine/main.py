@@ -87,19 +87,20 @@ def run_backtest(symbol: str = "BTCUSDT", timeframe: str = "1h", limit: int = 50
     report_lines = [
         "# S3ntinel Strategy Lab — Backtest Report Card",
         f"**Symbol:** {symbol} | **Timeframe:** {timeframe} | **Candles:** {len(df)}",
-        f"**Execution Convention:** Next-bar open | **Fees:** {settings.fee_pct}% | **Slippage:** {settings.slippage_pct}%",
+        f"**Execution Convention:** Next-bar open | **Fees:** {settings.fee_pct}% | **Slippage:** {settings.slippage_pct}% (stress scenario: 2x costs)",
+        "**Evaluation:** Out-of-sample only — trades execute on the final chronological test slice (train bars are warmup/selection only). In-sample evaluation is disabled (M3).",
         f"**Sizing:** 1% Risk Rule (sized by 2x ATR stop) | **Trailing Stop:** Breakeven @ +1.5R, 2.5x ATR trailing band",
         "",
-        "| Strategy | Win Rate | Trades | Net Return | Expectancy ($) | Expectancy (R) | Profit Factor | Max DD | Sharpe |",
+        "| Strategy | Expectancy ($) | Expectancy (R) | Net Return | Trades | Win Rate | Profit Factor | Max DD | Sharpe |",
         "|---|---|---|---|---|---|---|---|---|",
     ]
 
     for strat in strategies:
-        res = backtester.run(df, strat, split_ratio=1.0)
+        res = backtester.run(df, strat)
         results.append(res)
         report_lines.append(
-            f"| **{res.strategy_name}** | {res.win_rate_pct:.1f}% ({res.winning_trades}/{res.total_trades}) | {res.total_trades} | "
-            f"{res.net_return_pct:+.2f}% | ${res.expectancy_usd:+.2f} | {res.expectancy_r:+.2f}R | "
+            f"| **{res.strategy_name}** | ${res.expectancy_usd:+.2f} | {res.expectancy_r:+.2f}R | "
+            f"{res.net_return_pct:+.2f}% | {res.total_trades} | {res.win_rate_pct:.1f}% ({res.winning_trades}/{res.total_trades}) | "
             f"{res.profit_factor:.2f} | {res.max_drawdown_pct:.2f}% | {res.sharpe_ratio:.2f} |"
         )
 
@@ -107,6 +108,13 @@ def run_backtest(symbol: str = "BTCUSDT", timeframe: str = "1h", limit: int = 50
         csv_path = settings.output_dir / f"trades_{res.strategy_name}.csv"
         trades_df = pd.DataFrame([t.to_dict() for t in res.trades])
         trades_df.to_csv(csv_path, index=False)
+
+    for _res in results:
+        _stress = (_res.cost_scenarios or {}).get("stress_2x_costs") if _res.cost_scenarios else None
+        if _stress:
+            report_lines.append(
+                f"- {_res.strategy_name} stress (2x fees/slippage): expectancy ${_stress['expectancy_usd']:+.2f}/trade, net {_stress['net_return_pct']:+.2f}% over {_stress['total_trades']} OOS trades"
+            )
 
     report_text = "\n".join(report_lines)
     report_path = settings.output_dir / "report.md"
