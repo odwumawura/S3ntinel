@@ -18,7 +18,8 @@ from s3ntinel.core.market_data import MarketDataUnavailable, get_market_candles
 from s3ntinel.core.radar import classify_regime, compute_signals, find_contradictions
 from s3ntinel.core.scanner import WatchlistScanner
 from s3ntinel.execution.journal import ExecutionJournal
-from s3ntinel.execution.mode import PAPER, get_effective_mode, live_adapter_available
+from s3ntinel.execution.mode import get_effective_mode, live_adapter_available
+from s3ntinel.execution.operating_mode import AUTONOMOUS, auto_exec_allowed, get_operating_state
 from s3ntinel.risk.manager import RiskManager
 from s3ntinel.strategies.breakout import MomentumBreakout
 
@@ -42,13 +43,21 @@ def run_daemon_tick(auto_exec: bool = False) -> dict:
     now_utc = datetime.now(timezone.utc)
     now_str = now_utc.strftime("%Y-%m-%d %H:%M:%S UTC")
     effective_mode = get_effective_mode()
-    print(f"\n[daemon] === TICK @ {now_str} (execution_mode={effective_mode}) ===")
+    # Operating mode (M4): engine state is the authority for who may
+    # transact. The legacy --auto flag / runner "lite" dispatch is now
+    # only a *request*; auto-exec happens solely in Autonomous mode.
+    op_state = get_operating_state()
+    operating_mode = op_state["operating_mode"]
+    enabled_types = op_state["enabled_types"]
+    print(f"\n[daemon] === TICK @ {now_str} (execution_mode={effective_mode}, operating_mode={operating_mode}) ===")
 
     st = get_engine_state()
     if st.get("kill_switch", False):
         print("[daemon] Kill-switch active. Skipping strategy evaluation.")
         return {
             "execution_mode": effective_mode,
+            "operating_mode": operating_mode,
+            "enabled_types": enabled_types,
             "kill_switch": True,
             "wallet_balance": st.get("wallet_balance"),
             "active_positions": len(st.get("active_positions", []) or []),
@@ -176,7 +185,15 @@ def run_daemon_tick(auto_exec: bool = False) -> dict:
             except MarketDataUnavailable as e:
                 print(f"[daemon] Market data unavailable for {target_sym}; candidate skipped this cycle: {e}")
                 cand_df = None
-            if cand_df is not None:
+            if cand_df is not None and not enabled_types.get("spot", True):
+                journal.log("SIGNAL_WITHHELD", {
+                    "symbol": target_sym,
+                    "trade_type": "spot",
+                    "reason": "type_disabled",
+                    "operating_mode": operating_mode,
+                })
+                print(f"[daemon] Signal withheld (spot type disabled in settings): {target_sym}")
+            elif cand_df is not None:
                 cand_cur = cand_df.iloc[-1]
                 c_price = float(cand_cur["close"])
                 c_atr = float(cand_cur.get("atr", c_price * 0.015))
@@ -225,19 +242,30 @@ def run_daemon_tick(auto_exec: bool = False) -> dict:
                             "expires_in_seconds": 60,
                             "issued_at": now_utc.timestamp(),
                             "execution_mode": effective_mode,
+                            "trade_type": "spot",
+                            "operating_mode": operating_mode,
                         }
 
-                        # Mode gate (docs §6): auto-exec may only write orders in
-                        # paper mode while no exchange adapter exists. A claimed
-                        # live mode without an adapter is refused and demoted to
-                        # a pending signal for human co-sign instead.
-                        can_auto_exec = auto_exec and (effective_mode == PAPER or live_adapter_available())
+                        # Mode gates (docs §6 + M4): auto-exec writes orders only
+                        # in Autonomous operating mode with spot enabled, inside
+                        # the paper/live ceiling. The legacy --auto flag is a
+                        # request the engine may refuse; refusal demotes the
+                        # signal to a pending approval for human co-sign.
+                        can_auto_exec, auto_block_reason = auto_exec_allowed(
+                            operating_mode=operating_mode,
+                            enabled_types=enabled_types,
+                            effective_execution_mode=effective_mode,
+                            live_adapter=live_adapter_available(),
+                        )
+                        if operating_mode == AUTONOMOUS and not can_auto_exec:
+                            print(f"[daemon] Autonomous auto-exec blocked ({auto_block_reason}). Demoting to pending signal.")
                         if auto_exec and not can_auto_exec:
-                            print(f"[daemon] Auto-exec refused: effective_mode={effective_mode} without a live adapter. Demoting to pending signal.")
+                            print(f"[daemon] Auto-exec request refused: operating_mode={operating_mode} ({auto_block_reason}). Demoting to pending signal.")
                             journal.log("AUTO_EXEC_REFUSED_MODE", {
                                 "symbol": target_sym,
                                 "execution_mode": effective_mode,
-                                "reason": "live_mode_unavailable" if effective_mode != PAPER else "no exchange adapter configured",
+                                "operating_mode": operating_mode,
+                                "reason": auto_block_reason or "live_mode_unavailable",
                             })
 
                         if can_auto_exec:
@@ -250,6 +278,8 @@ def run_daemon_tick(auto_exec: bool = False) -> dict:
                                 "risk_usd": new_signal["risk_usd"],
                                 "side": "LONG" if target_sig > 0 else "SHORT",
                                 "execution_mode": effective_mode,
+                                "trade_type": "spot",
+                                "operating_mode": operating_mode,
                             }
                             surviving_positions.append(pos_entry)
                             st["active_positions"] = surviving_positions
@@ -317,6 +347,8 @@ def run_daemon_tick(auto_exec: bool = False) -> dict:
     # None means "feed unavailable this tick", never a fabricated constant.
     return {
         "execution_mode": effective_mode,
+        "operating_mode": operating_mode,
+        "enabled_types": enabled_types,
         "kill_switch": False,
         "wallet_balance": st.get("wallet_balance"),
         "active_positions": len(surviving_positions),
@@ -347,6 +379,6 @@ if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description="S3ntinel Background Loop Daemon")
     parser.add_argument("--interval", type=int, default=60, help="Loop interval in seconds (default: 60)")
-    parser.add_argument("--auto", action="store_true", help="Auto-execute approved signals (Lite mode)")
+    parser.add_argument("--auto", action="store_true", help="Legacy auto-exec REQUEST (Lite/runner). Engine operating mode decides: only Autonomous auto-executes; Co-Pilot/Expert demote to pending approval.")
     args = parser.parse_args()
     start_daemon(interval_seconds=args.interval, auto_exec=args.auto)

@@ -40,11 +40,22 @@ export default function App() {
   const [showNeonModal, setShowNeonModal] = useState(false);
   
   // 2-Dimensional Matrix Architecture (Autonomy Level × Target Market)
+  // M4: autonomy is engine state, not a local preference. The localStorage
+  // value only seeds the first paint; /api/status overwrites it with the
+  // engine's answer on every poll, and changes go through
+  // POST /api/operating-mode. Legacy UI names map to owner names (§2.21).
   const [autonomyLevel, setAutonomyLevel] = useState(() => {
     try {
-      return localStorage.getItem('s3ntinel_autonomy_level') || 'copilot';
-    } catch (e) { return 'copilot'; }
+      const raw = localStorage.getItem('s3ntinel_autonomy_level') || 'copilot';
+      const legacy = { autopilot: 'autonomous', lite: 'autonomous', pro: 'expert' };
+      const mapped = legacy[raw] || raw;
+      return ['autonomous', 'copilot', 'expert'].includes(mapped) ? mapped : 'copilot';
+    } catch { return 'copilot'; }
   });
+
+  // Trading-type enablement is also engine-owned (M4): spot/futures/meme
+  // flags come exclusively from /api/status and change via the API.
+  const [enabledTypes, setEnabledTypes] = useState({ spot: true, futures: false, meme: true });
 
   const [activeMarket, setActiveMarket] = useState(() => {
     try {
@@ -288,6 +299,14 @@ export default function App() {
             live_allowed: Boolean(st.live_allowed),
             live_block_reason: st.live_block_reason ?? null,
           });
+          // Operating mode + type enablement are engine-owned (M4): the
+          // server's answer wins over any local preference, every poll.
+          if (st.operating_mode && ['autonomous', 'copilot', 'expert'].includes(st.operating_mode)) {
+            setAutonomyLevel(st.operating_mode);
+          }
+          if (st.enabled_types) {
+            setEnabledTypes(prev => ({ ...prev, ...st.enabled_types }));
+          }
           setKillSwitchActive(Boolean(st.kill_switch));
           if (st.active_position) {
             setCopilotActivePosition(st.active_position);
@@ -315,6 +334,7 @@ export default function App() {
               sizeUsd: s.size_usd,
               riskUsd: s.risk_usd,
               timeframe: s.timeframe,
+              tradeType: s.trade_type || 'spot',
               deepseekDecision: s.deepseek_decision,
               deepseekConfidence: s.deepseek_confidence,
               deepseekRationale: s.deepseek_rationale,
@@ -550,6 +570,37 @@ export default function App() {
     setTimeout(() => setAlertNotif(null), 6000);
   };
 
+  // Operating-mode transitions are *requests* too (M4): the engine
+  // validates, persists and audits; this UI displays its answer and
+  // never guesses the mode locally.
+  const requestOperatingMode = async (updates) => {
+    if (!engineOnline) {
+      setAlertNotif('ENGINE OFFLINE — cannot change operating mode on an unreachable engine.');
+      setTimeout(() => setAlertNotif(null), 4000);
+      return;
+    }
+    try {
+      const res = await fetch(`${API_URL}/api/operating-mode`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updates),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.operating_mode) {
+        setAutonomyLevel(data.operating_mode);
+        if (data.enabled_types) {
+          setEnabledTypes(prev => ({ ...prev, ...data.enabled_types }));
+        }
+        setAlertNotif(`Operating mode confirmed by engine: ${data.operating_mode_label || data.operating_mode}.`);
+      } else {
+        setAlertNotif(`Engine refused operating-mode change: ${data.reason || data.error || `HTTP ${res.status}`}`);
+      }
+    } catch (e) {
+      setAlertNotif('ENGINE OFFLINE — operating-mode request failed; engine state unchanged.');
+    }
+    setTimeout(() => setAlertNotif(null), 4000);
+  };
+
   const approveCopilotSignal = async () => {
     if (!copilotPendingSignal) return;
     if (!engineOnline) {
@@ -580,7 +631,11 @@ export default function App() {
     setAlertNotif('COPILOT CO-SIGNED: Position opened with 1% risk law. Machine Trailing Stop Law is now active.');
 
     try {
-      const res = await fetch(`${API_URL}/api/copilot/approve`, { method: 'POST' });
+      const res = await fetch(`${API_URL}/api/copilot/approve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ trade_type: targetSig.tradeType || 'spot' }),
+      });
       if (res.ok) {
         const data = await res.json();
         if (data.state?.active_position) {
@@ -689,10 +744,23 @@ export default function App() {
       return;
     }
     try {
-      const res = await fetch(`${API_URL}/api/sniper/execute`, {
+      // M4 two-step approval: this click IS the explicit user approval.
+      // Step 1 mints a single-use engine token; step 2 executes with it.
+      // The engine refuses meme execution without it in every mode.
+      const appr = await fetch(`${API_URL}/api/sniper/approve`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ address: sniperReport.address, amount_usd: snipeAmountUsd }),
+      });
+      const apprData = await appr.json().catch(() => ({}));
+      if (!appr.ok || !apprData.approval_token) {
+        setAlertNotif(`SNIPER APPROVAL REFUSED BY ENGINE: ${apprData.message || apprData.error || `HTTP ${appr.status}`}`);
+        return;
+      }
+      const res = await fetch(`${API_URL}/api/sniper/execute`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ address: sniperReport.address, amount_usd: snipeAmountUsd, approval_token: apprData.approval_token }),
       });
       if (res.ok) {
         const data = await res.json();
@@ -1003,18 +1071,18 @@ export default function App() {
             {/* Autonomy Selector */}
             <div className="grid grid-cols-3 gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800 text-center font-mono text-xs">
               <button
-                onClick={() => { setAutonomyLevel('autopilot'); setMode('lite'); }}
+                onClick={() => { setMode('lite'); requestOperatingMode({ mode: 'autonomous' }); }}
                 className={`py-1 px-2 rounded-lg font-bold transition truncate flex items-center justify-center gap-1 ${
-                  autonomyLevel === 'autopilot'
+                  autonomyLevel === 'autonomous'
                     ? 'bg-purple-600/30 text-purple-300 border border-purple-500/40 shadow-sm'
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
                 <Shield className="w-3 h-3" />
-                <span>Auto-Pilot</span>
+                <span>Autonomous</span>
               </button>
               <button
-                onClick={() => { setAutonomyLevel('copilot'); setMode('copilot'); }}
+                onClick={() => { setMode('copilot'); requestOperatingMode({ mode: 'copilot' }); }}
                 className={`py-1 px-2 rounded-lg font-bold transition truncate flex items-center justify-center gap-1 ${
                   autonomyLevel === 'copilot'
                     ? 'bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 shadow-sm'
@@ -1025,16 +1093,35 @@ export default function App() {
                 <span>Co-Pilot</span>
               </button>
               <button
-                onClick={() => { setAutonomyLevel('pro'); setMode('expert'); }}
+                onClick={() => { setMode('expert'); requestOperatingMode({ mode: 'expert' }); }}
                 className={`py-1 px-2 rounded-lg font-bold transition truncate flex items-center justify-center gap-1 ${
-                  autonomyLevel === 'pro'
+                  autonomyLevel === 'expert'
                     ? 'bg-cyan-600/30 text-cyan-300 border border-cyan-500/40 shadow-sm'
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
                 <Terminal className="w-3 h-3" />
-                <span>Pro Desk</span>
+                <span>Expert</span>
               </button>
+            </div>
+
+            {/* Type enablement (M4): engine settings toggled via API.
+                Futures is a stored preference until the M7 paper loop. */}
+            <div className="grid grid-cols-3 gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800 text-center font-mono text-[11px]">
+              {['spot', 'futures', 'meme'].map((t) => (
+                <button
+                  key={t}
+                  title={t === 'futures' ? 'Futures paper loop arrives in M7 — preference stored, not yet executable' : `Toggle ${t} trading in engine settings`}
+                  onClick={() => requestOperatingMode({ enabled_types: { ...enabledTypes, [t]: !enabledTypes[t] } })}
+                  className={`py-1 px-2 rounded-lg font-bold transition capitalize ${
+                    enabledTypes[t]
+                      ? 'bg-emerald-600/20 text-emerald-300 border border-emerald-500/30'
+                      : 'text-slate-500 hover:text-white'
+                  }`}
+                >
+                  {t}{enabledTypes[t] ? ' ✓' : ''}
+                </button>
+              ))}
             </div>
 
             {/* Pace Selector */}

@@ -5,6 +5,7 @@ from typing import Any
 from s3ntinel.config import settings
 from s3ntinel.core.evidence import now_iso
 from s3ntinel.execution.mode import get_effective_mode
+from s3ntinel.execution.operating_mode import get_operating_mode
 
 
 def summarize_journal(entries: list[dict[str, Any]]) -> dict[str, Any]:
@@ -77,10 +78,17 @@ class ExecutionJournal:
             mode = get_effective_mode()
         except Exception:
             mode = "paper"
+        # M4: stamp the autonomy level in force too, so every audited
+        # event records who was allowed to transact (engine vs human).
+        try:
+            operating_mode = get_operating_mode()
+        except Exception:
+            operating_mode = "copilot"
         entry = {
             "timestamp": now_iso(),
             "event": event_type,
             "mode": mode,
+            "operating_mode": operating_mode,
             "data": data,
         }
         with open(self.path, "a", encoding="utf-8") as f:

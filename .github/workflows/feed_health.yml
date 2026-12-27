@@ -1,13 +1,17 @@
-name: Feed Health (daily probe)
+name: Feed Health (12h probe)
 
-# M2: probe every wired live feed daily and commit the report.
+# M2: probe every wired live feed twice daily and commit the report.
 # Read-only public endpoints only; no secrets required.
 # The probe records failures as data (exit 0), so a dead feed shows
 # up in docs/FEED_HEALTH.md instead of silently rotting.
+# 12h (06:23 + 18:23 UTC) rather than 24h: halves the worst-case
+# detection gap and samples two different parts of the day, so a
+# recurring intraday outage cannot hide between same-time samples.
 
 on:
   schedule:
     - cron: "23 6 * * *"
+    - cron: "23 18 * * *"
   workflow_dispatch:
 
 permissions:
