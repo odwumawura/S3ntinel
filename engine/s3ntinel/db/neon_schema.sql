@@ -136,6 +136,21 @@ CREATE INDEX IF NOT EXISTS idx_meme_token_tracking_state ON meme_token_tracking 
 
 
 -- ---------------------------------------------------------------------
+-- 1b) Shared engine settings (M4.1): ONE operating_mode / enabled_types
+--     copy read by every deployment (Render dashboard/API + GitHub
+--     Actions cloud runner). Key/value rows, last-write-wins per key.
+--     Local engine_state.json remains the fallback when Neon is
+--     unconfigured or unreachable. Meme approval tokens are NOT stored
+--     here (minutes-lived, single-deployment by design).
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS engine_settings (
+    key VARCHAR(64) PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+
+-- ---------------------------------------------------------------------
 -- 2) Migrations for tables created BEFORE execution mode existed
 --    (no-ops on fresh databases; backfill is the DEFAULT 'paper')
 -- ---------------------------------------------------------------------

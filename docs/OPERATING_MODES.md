@@ -43,8 +43,9 @@ Any type disabled in settings refuses with `type_disabled` in every mode.
 ## Endpoints
 
 - `GET /api/status` (+ telemetry): stamps `operating_mode`,
-  `operating_mode_label`, `enabled_types`, `supported_types` from the
-  engine. The dashboard displays these; it never decides locally.
+  `operating_mode_label`, `enabled_types`, `supported_types`,
+  `settings_source` (`neon`|`local`) from the engine. The dashboard
+  displays these; it never decides locally.
 - `POST /api/operating-mode` `{mode?, enabled_types?}` — partial updates,
   strictly validated (unknown mode/type, non-boolean flags ⇒ 400, state
   untouched). Changes are journalled (`OPERATING_MODE_CHANGED`,
@@ -85,15 +86,33 @@ risk-profile mutation, mode requests, sniper execution, order placement,
 or exchange endpoints. The LLM holds no exchange keys (provider source
 only ever calls the configured LLM endpoint with its own API key).
 
-## Where the state lives (deployment note, honest limit)
+## Where the state lives (M4.1: one shared copy via Neon)
 
-`engine_state.json` is per-deployment: the Render API/daemon pair uses the
-Render filesystem copy; the GitHub Actions cloud runner uses the
-repo-committed copy it ticks against. Setting Autonomous in the dashboard
-(Render) does not change cloud-runner state, and vice versa — to put the
-cloud majors loop into Autonomous, set `operating_mode` in the committed
-`engine/s3ntinel/state/engine_state.json` (the runner preserves other keys).
-Unifying these via Neon is future hardening, not M4 scope.
+Before M4.1 there were two notebooks: the Render server's
+`engine_state.json` (dashboard/API/meme worker) and the repo-committed
+copy the GitHub Actions cloud runner ticks against — flipping Autonomous
+in the dashboard did not reach the cloud loop. Now `operating_mode` +
+`enabled_types` live in Neon's `engine_settings` table (key/value,
+last-write-wins per key) as the **single source of truth** for every
+deployment; the local `engine_state.json` is the fallback when Neon is
+unconfigured or unreachable (fail-closed semantics unchanged: fallback,
+then Co-Pilot default — never more-autonomous-by-accident).
+
+- Reads are cached 30s in-process (keyed by state-file path) so journal
+  stamps don't query Neon per entry; a write refreshes the cache at once.
+- Writes mirror to Neon *and* the local file. If the Neon write fails,
+  the owner's request still succeeds locally and the response reports
+  `neon_sync: "failed"` honestly (status exposes `settings_source`).
+- Meme approval tokens deliberately stay local-only (minutes-lived,
+  single-deployment flow).
+- Requires `DATABASE_URL`/`NEON_DATABASE_URL` set in each deployment
+  (Render env + the cloud runner's existing secret wiring). Without it
+  the system behaves exactly as pre-M4.1 (per-deployment local files).
+
+Known follow-up (not M4.1): the risk manager's start-of-day equity
+memory resets per cloud tick, so the daily-loss breaker mainly bounds a
+single cloud tick. Persisting day-start equity through the same shared
+channel is the natural next hardening step.
 
 ## Open owner questions touched (not guessed)
 
