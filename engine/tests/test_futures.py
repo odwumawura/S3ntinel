@@ -1,7 +1,11 @@
 import unittest
 from s3ntinel.config import Settings
 from s3ntinel.risk.manager import RiskManager
-from s3ntinel.core.market_data import generate_synthetic_candles, compute_indicators
+from s3ntinel.core.market_data import compute_indicators
+try:
+    from _fixtures import make_candle_fixture
+except ImportError:  # package-style import fallback
+    from tests._fixtures import make_candle_fixture
 from s3ntinel.execution.backtester import EventBacktester
 from s3ntinel.strategies.breakout import MomentumBreakout
 
@@ -50,7 +54,7 @@ class TestPerpetualFuturesModule(unittest.TestCase):
 
     def test_futures_backtest_two_way_execution(self):
         s = Settings(initial_equity=100.0, spot_only=False, market_type="futures", fee_pct=0.1, slippage_pct=0.05)
-        raw_df = generate_synthetic_candles(symbol="BTCUSDT", n=400, base_price=45000.0)
+        raw_df = make_candle_fixture(n=400, base_price=45000.0)
         df = compute_indicators(raw_df)
 
         strat = MomentumBreakout(lookback=15, volume_threshold=1.1, spot_only=False)

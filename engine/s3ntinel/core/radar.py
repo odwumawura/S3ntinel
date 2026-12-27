@@ -16,9 +16,13 @@ def compute_signals(evidence: list[Evidence], hist_csv: Path | None = None) -> d
 
     hist_path = hist_csv or (settings.data_dir / "btc_daily_drawdown_2011_2026.csv")
     if not hist_path.exists():
-        # Minimal synthetic series if file not found
-        dates = pd.date_range(end=pd.Timestamp.now(tz="UTC"), periods=1500, freq="D")
-        df = pd.DataFrame({"date": dates, "close": np.linspace(30000, spot, 1500)})
+        # Real-data law (M1): never fabricate history. Without the real
+        # daily series only the live spot price is known; all derived
+        # cycle signals stay absent (callers treat missing keys as unknown).
+        print(f"[radar] Historical series not found at {hist_path}; "
+              "cycle signals unavailable (no synthetic substitute).")
+        sig["price"] = spot
+        return sig
     else:
         df = pd.read_csv(hist_path, parse_dates=["date"])
         df["date"] = pd.to_datetime(df["date"]).dt.tz_localize(None)

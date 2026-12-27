@@ -14,7 +14,7 @@ from s3ntinel.brain.analyst import AnalystAgent
 from s3ntinel.brain.provider import get_llm_provider
 from s3ntinel.config import settings
 from s3ntinel.core.collectors import collect_all_evidence
-from s3ntinel.core.market_data import get_market_candles
+from s3ntinel.core.market_data import MarketDataUnavailable, get_market_candles
 from s3ntinel.core.radar import classify_regime, compute_signals, find_contradictions
 from s3ntinel.core.scanner import WatchlistScanner
 from s3ntinel.execution.journal import ExecutionJournal
@@ -168,116 +168,121 @@ def run_daemon_tick(auto_exec: bool = False) -> dict:
             target_sig = prime.signal
             print(f"[daemon] Breakout candidate found in basket: {target_sym} (score={prime.setup_quality}, signal={target_sig})")
 
-            cand_df = get_market_candles(symbol=target_sym, timeframe=settings.timeframe, limit=50)
-            cand_cur = cand_df.iloc[-1]
-            c_price = float(cand_cur["close"])
-            c_atr = float(cand_cur.get("atr", c_price * 0.015))
+            try:
+                cand_df = get_market_candles(symbol=target_sym, timeframe=settings.timeframe, limit=50)
+            except MarketDataUnavailable as e:
+                print(f"[daemon] Market data unavailable for {target_sym}; candidate skipped this cycle: {e}")
+                cand_df = None
+            if cand_df is not None:
+                cand_cur = cand_df.iloc[-1]
+                c_price = float(cand_cur["close"])
+                c_atr = float(cand_cur.get("atr", c_price * 0.015))
 
-            candle_stats = {
-                "close": c_price,
-                "rsi": cand_cur.get("rsi", 50.0),
-                "zscore": cand_cur.get("zscore", 0.0),
-                "vol_spike": cand_cur.get("vol_spike", 1.0),
-            }
-            brain_dec = analyst.review(
-                strategy=strategy.name,
-                signal=target_sig,
-                regime=prime.regime,
-                candle_stats=candle_stats,
-                contradictions=contradictions,
-            )
-            journal.log("BRAIN_REVIEW", {"symbol": target_sym, **brain_dec.to_dict()})
-
-            if brain_dec.decision == "APPROVE":
-                risk_dec = risk_manager.check_entry(
-                    equity=st.get("wallet_balance", 100.0),
-                    open_positions=len(surviving_positions),
-                    price=c_price,
-                    atr=c_atr,
+                candle_stats = {
+                    "close": c_price,
+                    "rsi": cand_cur.get("rsi", 50.0),
+                    "zscore": cand_cur.get("zscore", 0.0),
+                    "vol_spike": cand_cur.get("vol_spike", 1.0),
+                }
+                brain_dec = analyst.review(
+                    strategy=strategy.name,
                     signal=target_sig,
-                    calendar_day=now_utc.date(),
-                    current_exposure_usd=current_exposure,
+                    regime=prime.regime,
+                    candle_stats=candle_stats,
+                    contradictions=contradictions,
                 )
+                journal.log("BRAIN_REVIEW", {"symbol": target_sym, **brain_dec.to_dict()})
 
-                if risk_dec.approved:
-                    new_signal = {
-                        "id": f"SIG-{now_utc.strftime('%Y%m%d-%H%M')}",
-                        "symbol": target_sym,
-                        "strategy": f"MomentumBreakout ({target_sym})",
-                        "price": c_price,
-                        "stop_loss": risk_dec.stop_price,
-                        "stop_distance_pct": round(abs(c_price - risk_dec.stop_price) / c_price * 100.0, 2),
-                        "size_usd": risk_dec.qty_usd,
-                        "risk_usd": round(st.get("wallet_balance", 100.0) * (settings.risk_per_trade_pct / 100.0), 2),
-                        "timeframe": settings.timeframe,
-                        "deepseek_decision": brain_dec.decision,
-                        "deepseek_confidence": brain_dec.confidence,
-                        "deepseek_rationale": brain_dec.rationale,
-                        "contradiction_status": "ALL CLEAR" if not contradictions else f"{len(contradictions)} Divergences",
-                        "expires_in_seconds": 60,
-                        "issued_at": now_utc.timestamp(),
-                        "execution_mode": effective_mode,
-                    }
+                if brain_dec.decision == "APPROVE":
+                    risk_dec = risk_manager.check_entry(
+                        equity=st.get("wallet_balance", 100.0),
+                        open_positions=len(surviving_positions),
+                        price=c_price,
+                        atr=c_atr,
+                        signal=target_sig,
+                        calendar_day=now_utc.date(),
+                        current_exposure_usd=current_exposure,
+                    )
 
-                    # Mode gate (docs §6): auto-exec may only write orders in
-                    # paper mode while no exchange adapter exists. A claimed
-                    # live mode without an adapter is refused and demoted to
-                    # a pending signal for human co-sign instead.
-                    can_auto_exec = auto_exec and (effective_mode == PAPER or live_adapter_available())
-                    if auto_exec and not can_auto_exec:
-                        print(f"[daemon] Auto-exec refused: effective_mode={effective_mode} without a live adapter. Demoting to pending signal.")
-                        journal.log("AUTO_EXEC_REFUSED_MODE", {
+                    if risk_dec.approved:
+                        new_signal = {
+                            "id": f"SIG-{now_utc.strftime('%Y%m%d-%H%M')}",
                             "symbol": target_sym,
-                            "execution_mode": effective_mode,
-                            "reason": "live_mode_unavailable" if effective_mode != PAPER else "no exchange adapter configured",
-                        })
-
-                    if can_auto_exec:
-                        pos_entry = {
-                            "symbol": target_sym,
-                            "strategy": strategy.name,
-                            "entry_price": c_price,
-                            "current_stop": risk_dec.stop_price,
+                            "strategy": f"MomentumBreakout ({target_sym})",
+                            "price": c_price,
+                            "stop_loss": risk_dec.stop_price,
+                            "stop_distance_pct": round(abs(c_price - risk_dec.stop_price) / c_price * 100.0, 2),
                             "size_usd": risk_dec.qty_usd,
-                            "risk_usd": new_signal["risk_usd"],
-                            "side": "LONG" if target_sig > 0 else "SHORT",
+                            "risk_usd": round(st.get("wallet_balance", 100.0) * (settings.risk_per_trade_pct / 100.0), 2),
+                            "timeframe": settings.timeframe,
+                            "deepseek_decision": brain_dec.decision,
+                            "deepseek_confidence": brain_dec.confidence,
+                            "deepseek_rationale": brain_dec.rationale,
+                            "contradiction_status": "ALL CLEAR" if not contradictions else f"{len(contradictions)} Divergences",
+                            "expires_in_seconds": 60,
+                            "issued_at": now_utc.timestamp(),
                             "execution_mode": effective_mode,
                         }
-                        surviving_positions.append(pos_entry)
-                        st["active_positions"] = surviving_positions
-                        st["active_position"] = surviving_positions[0]
-                        save_engine_state(st)
-                        journal.log("POSITION_OPENED", pos_entry)
-                        print(f"[daemon] Auto-executed {target_sym} {pos_entry['side']} entry @ ${c_price:,.2f}")
-                    else:
-                        st["pending_signal"] = new_signal
-                        save_engine_state(st)
-                        print(f"[daemon] Signal dispatched to Copilot Card for {target_sym}. Awaiting trader co-signature.")
 
-                        if settings.telegram_bot_token and settings.telegram_chat_id:
-                            tg_msg = (
-                                f"🛡️ <b>S3NTINEL COPILOT SIGNAL</b>\n\n"
-                                f"<b>Asset:</b> {html_lib.escape(str(target_sym))} Breakout ({html_lib.escape(str(settings.timeframe))})\n"
-                                f"<b>Execution Mode:</b> {effective_mode.upper()} (simulated — no real order placed)\n"
-                                f"<b>AI Review:</b> {html_lib.escape(str(brain_dec.decision))}\n"
-                                f"<b>Rationale:</b> \"{html_lib.escape(str(brain_dec.rationale))}\"\n\n"
-                                f"<b>Planned Size:</b> ${new_signal['size_usd']}\n"
-                                f"<b>Max Downside:</b> -${new_signal['risk_usd']} (1% Law)\n"
-                                f"<b>Stop Loss:</b> ${risk_dec.stop_price:,.2f}\n"
-                                f"<b>Trailing Upside:</b> 2.5x ATR Ratchet\n"
-                            )
-                            keyboard = {
-                                "inline_keyboard": [
-                                    [
-                                        {"text": "🚀 Open S3ntinel Terminal", "url": "https://s3ntinel.vercel.app"}
-                                    ],
-                                    [
-                                        {"text": "🛡️ Review & Co-Sign", "url": "https://s3ntinel.vercel.app/?action=cosign"},
-                                        {"text": "🛑 Panic: Exit USDT", "url": "https://s3ntinel.vercel.app/?action=panic"}
-                                    ]
-                                ]
+                        # Mode gate (docs §6): auto-exec may only write orders in
+                        # paper mode while no exchange adapter exists. A claimed
+                        # live mode without an adapter is refused and demoted to
+                        # a pending signal for human co-sign instead.
+                        can_auto_exec = auto_exec and (effective_mode == PAPER or live_adapter_available())
+                        if auto_exec and not can_auto_exec:
+                            print(f"[daemon] Auto-exec refused: effective_mode={effective_mode} without a live adapter. Demoting to pending signal.")
+                            journal.log("AUTO_EXEC_REFUSED_MODE", {
+                                "symbol": target_sym,
+                                "execution_mode": effective_mode,
+                                "reason": "live_mode_unavailable" if effective_mode != PAPER else "no exchange adapter configured",
+                            })
+
+                        if can_auto_exec:
+                            pos_entry = {
+                                "symbol": target_sym,
+                                "strategy": strategy.name,
+                                "entry_price": c_price,
+                                "current_stop": risk_dec.stop_price,
+                                "size_usd": risk_dec.qty_usd,
+                                "risk_usd": new_signal["risk_usd"],
+                                "side": "LONG" if target_sig > 0 else "SHORT",
+                                "execution_mode": effective_mode,
                             }
-                            dispatcher.send_telegram(tg_msg, reply_markup=keyboard)
+                            surviving_positions.append(pos_entry)
+                            st["active_positions"] = surviving_positions
+                            st["active_position"] = surviving_positions[0]
+                            save_engine_state(st)
+                            journal.log("POSITION_OPENED", pos_entry)
+                            print(f"[daemon] Auto-executed {target_sym} {pos_entry['side']} entry @ ${c_price:,.2f}")
+                        else:
+                            st["pending_signal"] = new_signal
+                            save_engine_state(st)
+                            print(f"[daemon] Signal dispatched to Copilot Card for {target_sym}. Awaiting trader co-signature.")
+
+                            if settings.telegram_bot_token and settings.telegram_chat_id:
+                                tg_msg = (
+                                    f"🛡️ <b>S3NTINEL COPILOT SIGNAL</b>\n\n"
+                                    f"<b>Asset:</b> {html_lib.escape(str(target_sym))} Breakout ({html_lib.escape(str(settings.timeframe))})\n"
+                                    f"<b>Execution Mode:</b> {effective_mode.upper()} (simulated — no real order placed)\n"
+                                    f"<b>AI Review:</b> {html_lib.escape(str(brain_dec.decision))}\n"
+                                    f"<b>Rationale:</b> \"{html_lib.escape(str(brain_dec.rationale))}\"\n\n"
+                                    f"<b>Planned Size:</b> ${new_signal['size_usd']}\n"
+                                    f"<b>Max Downside:</b> -${new_signal['risk_usd']} (1% Law)\n"
+                                    f"<b>Stop Loss:</b> ${risk_dec.stop_price:,.2f}\n"
+                                    f"<b>Trailing Upside:</b> 2.5x ATR Ratchet\n"
+                                )
+                                keyboard = {
+                                    "inline_keyboard": [
+                                        [
+                                            {"text": "🚀 Open S3ntinel Terminal", "url": "https://s3ntinel.vercel.app"}
+                                        ],
+                                        [
+                                            {"text": "🛡️ Review & Co-Sign", "url": "https://s3ntinel.vercel.app/?action=cosign"},
+                                            {"text": "🛑 Panic: Exit USDT", "url": "https://s3ntinel.vercel.app/?action=panic"}
+                                        ]
+                                    ]
+                                }
+                                dispatcher.send_telegram(tg_msg, reply_markup=keyboard)
 
     # -----------------------------------------------------------------
     # 3. Evaluate Threshold Crossings Alerts

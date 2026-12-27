@@ -265,11 +265,7 @@ export default function App() {
     { time: 'LIVE', event: 'CAPITAL_GUARD_ARMED', detail: 'S3ntinel active with $100.00 initial capital. 100% parked in USDT reserve. Quantitative Risk Law: 1% risk per trade, max 20% exposure.' }
   ]);
 
-  const [watchlist, setWatchlist] = useState([
-    { symbol: 'BTCUSDT', price: 47144.0, ret_24h_pct: 3.08, relative_strength_vs_btc_pct: 0.0, volume_spike_ratio: 1.15, signal: 1, setup_quality: 75.0, regime: 'strong_uptrend' },
-    { symbol: 'ETHUSDT', price: 1560.40, ret_24h_pct: 2.93, relative_strength_vs_btc_pct: -0.15, volume_spike_ratio: 1.28, signal: 0, setup_quality: 50.0, regime: 'range' },
-    { symbol: 'SOLUSDT', price: 60.19, ret_24h_pct: 4.26, relative_strength_vs_btc_pct: 1.18, volume_spike_ratio: 1.64, signal: 1, setup_quality: 85.0, regime: 'strong_uptrend' },
-  ]);
+  const [watchlist, setWatchlist] = useState([]);
   const [selectedAsset, setSelectedAsset] = useState('BTCUSDT');
 
   // Configurable API base (review #8): VITE_API_URL when the engine is
@@ -2173,7 +2169,7 @@ export default function App() {
                   </div>
                   <div className="flex justify-between pt-1 border-t border-slate-800">
                     <span className="text-slate-400">Max S3ntinel Allocation (20% cap):</span>
-                    <span className="text-white font-bold">${(telemetry.walletBalance * 0.2).toFixed(2)}</span>
+                    <span className="text-white font-bold">${telemetry.walletBalance != null ? (telemetry.walletBalance * 0.2).toFixed(2) : '—'}</span>
                   </div>
                   <div className="text-[11px] text-slate-400 pt-1 leading-relaxed">
                     Mechanics: Long Spot BTC + Short 1x Futures BTC. Price volatility cancels out; you collect funding fees deposited every 8 hours.

@@ -11,7 +11,7 @@ from s3ntinel.brain.analyst import AnalystAgent
 from s3ntinel.brain.provider import get_llm_provider
 from s3ntinel.config import settings
 from s3ntinel.core.collectors import collect_all_evidence
-from s3ntinel.core.market_data import get_market_candles
+from s3ntinel.core.market_data import MarketDataUnavailable, get_market_candles
 from s3ntinel.core.radar import classify_regime, compute_signals, find_contradictions, format_briefing
 from s3ntinel.execution.backtester import EventBacktester
 from s3ntinel.execution.journal import ExecutionJournal
@@ -68,7 +68,11 @@ def run_radar() -> tuple[dict, list, list, dict]:
 
 def run_backtest(symbol: str = "BTCUSDT", timeframe: str = "1h", limit: int = 500) -> None:
     print(f"\n[backtest] Loading candles for {symbol} ({timeframe}, limit={limit})...")
-    df = get_market_candles(symbol=symbol, timeframe=timeframe, limit=limit)
+    try:
+        df = get_market_candles(symbol=symbol, timeframe=timeframe, limit=limit)
+    except MarketDataUnavailable as e:
+        print(f"[backtest] {e}")
+        return
     print(f"[backtest] Loaded {len(df)} validated bars. Date range: {df['datetime'].iloc[0]} -> {df['datetime'].iloc[-1]}")
 
     strategies = [
@@ -115,7 +119,11 @@ def run_backtest(symbol: str = "BTCUSDT", timeframe: str = "1h", limit: int = 50
 
 def run_paper(symbol: str = "BTCUSDT", timeframe: str = "1h", limit: int = 500, contradictions: list[dict] | None = None) -> None:
     print(f"\n[paper] Running bar-by-bar paper engine for {symbol} ({timeframe})...")
-    df = get_market_candles(symbol=symbol, timeframe=timeframe, limit=limit)
+    try:
+        df = get_market_candles(symbol=symbol, timeframe=timeframe, limit=limit)
+    except MarketDataUnavailable as e:
+        print(f"[paper] {e}")
+        return
 
     strategy = MomentumBreakout(lookback=20, volume_threshold=1.2)
     provider = get_llm_provider(settings)
