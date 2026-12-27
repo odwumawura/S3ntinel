@@ -7,6 +7,63 @@ from s3ntinel.core.evidence import now_iso
 from s3ntinel.execution.mode import get_effective_mode
 
 
+def summarize_journal(entries: list[dict[str, Any]]) -> dict[str, Any]:
+    """Expectancy-first summary over POSITION_CLOSED journal entries (M3).
+
+    Pure function over parsed journal rows. Win rate is reported but never
+    headlined: expectancy (mean pnl/trade) and asymmetric avg win/loss are
+    the decision metrics (USER_INTENT §2.18). Drawdown is reported in USD
+    peak-to-trough on the cumulative-pnl curve — no invented % base.
+    """
+    pnls: list[float] = []
+    pnl_rs: list[float] = []
+    for e in entries:
+        if e.get("event") != "POSITION_CLOSED":
+            continue
+        data = e.get("data") or {}
+        pnl = data.get("pnl_usd")
+        if isinstance(pnl, (int, float)):
+            pnls.append(float(pnl))
+        pnl_r = data.get("pnl_r")
+        if isinstance(pnl_r, (int, float)):
+            pnl_rs.append(float(pnl_r))
+
+    wins = [p for p in pnls if p > 0]
+    losses = [p for p in pnls if p <= 0]
+    total = len(pnls)
+
+    streak = longest = 0
+    for p in pnls:
+        if p <= 0:
+            streak += 1
+            longest = max(longest, streak)
+        else:
+            streak = 0
+
+    cum = peak = max_dd_usd = 0.0
+    for p in pnls:
+        cum += p
+        peak = max(peak, cum)
+        max_dd_usd = max(max_dd_usd, peak - cum)
+
+    def _mean(xs: list[float]) -> float:
+        return sum(xs) / len(xs) if xs else 0.0
+
+    return {
+        "closed_trades": total,
+        "winning_trades": len(wins),
+        "losing_trades": len(losses),
+        "win_rate_pct": round((len(wins) / total * 100.0) if total else 0.0, 1),
+        "avg_win_usd": round(_mean(wins), 2),
+        "avg_loss_usd": round(_mean(losses), 2),
+        "expectancy_usd": round(_mean(pnls), 2),
+        "expectancy_r": round(_mean(pnl_rs), 3),
+        "total_pnl_usd": round(sum(pnls), 2),
+        "max_drawdown_usd": round(max_dd_usd, 2),
+        "longest_losing_streak": longest,
+    }
+
+
 class ExecutionJournal:
     def __init__(self, log_path: Path | None = None):
         self.path = log_path or (settings.output_dir / "journal.jsonl")
@@ -28,3 +85,16 @@ class ExecutionJournal:
         }
         with open(self.path, "a", encoding="utf-8") as f:
             f.write(json.dumps(entry) + "\n")
+
+    def summary(self, max_entries: int = 5000) -> dict[str, Any]:
+        """Expectancy-first summary over the most recent journal entries."""
+        if not self.path.exists():
+            return summarize_journal([])
+        entries: list[dict[str, Any]] = []
+        lines = self.path.read_text(encoding="utf-8", errors="ignore").splitlines()[-max_entries:]
+        for line in lines:
+            try:
+                entries.append(json.loads(line))
+            except Exception:
+                continue  # tolerate corrupt/partial trailing lines
+        return summarize_journal(entries)
