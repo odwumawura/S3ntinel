@@ -25,7 +25,11 @@ Owner law baked in here and in the callers:
   ``autopilot`` → Autonomous, ``pro`` → Expert.
 
 State lives in ``engine_state.json`` (same file as the execution mode)
-under ``operating_mode`` / ``enabled_types`` / ``pending_meme_approval``.
+under ``operating_mode`` / ``enabled_types`` / ``pending_meme_approval`` — plus, since M4.1, a shared Neon copy of ``operating_mode`` /
+``enabled_types`` (``engine_settings`` table) so the Render dashboard/API
+and the GitHub Actions cloud runner obey ONE setting. Neon wins when
+present (30s cache); the local file is the fallback; meme approval
+tokens deliberately stay local-only.
 Callers audit changes through the journal; the journal stamps the
 operating mode on every entry. The UI only ever displays what the API
 reports from here — it never decides locally.
@@ -39,6 +43,7 @@ from pathlib import Path
 from typing import Any
 
 from s3ntinel.config import settings
+from s3ntinel.db.neon import get_neon_client
 from s3ntinel.execution.mode import PAPER
 
 AUTONOMOUS = "autonomous"
@@ -135,30 +140,133 @@ def _sanitize_enabled_types(raw: Any) -> dict[str, bool]:
     return enabled
 
 
-def get_operating_mode(state_path: str | Path | None = None) -> str:
-    """Effective autonomy level; Co-Pilot on any problem (fail closed)."""
-    normalized = normalize_mode(_read_state_file(state_path).get("operating_mode"))
-    return normalized or DEFAULT_OPERATING_MODE
+# ----------------------------------------------------------------------
+# Shared-settings sync (M4.1): Neon is the single source of truth for
+# operating_mode + enabled_types across deployments. The local
+# engine_state.json remains the fallback when Neon is
+# unconfigured/unreachable. Meme approval tokens intentionally stay
+# local-only (minutes-lived, single-deployment flow).
+# ----------------------------------------------------------------------
+
+SETTINGS_CACHE_TTL_SECONDS = 30.0
 
 
-def get_enabled_types(state_path: str | Path | None = None) -> dict[str, bool]:
-    return _sanitize_enabled_types(_read_state_file(state_path).get("enabled_types"))
+def _neon_client():
+    """Neon client factory (patch point for tests).
+
+    Returns None when sync is off (no DATABASE_URL / psycopg2), which
+    every caller treats as "local file only". Never raises.
+    """
+    try:
+        client = get_neon_client()
+        return client if client.is_configured else None
+    except Exception:
+        return None
+
+
+_settings_cache: dict[str, Any] = {"path": None, "state": None, "fetched_at": 0.0, "source": "local"}
+
+
+def _clear_settings_cache() -> None:
+    _settings_cache.update({"path": None, "state": None, "fetched_at": 0.0, "source": "local"})
+
+
+def _copy_operating_state(state: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "operating_mode": state["operating_mode"],
+        "enabled_types": dict(state["enabled_types"]),
+    }
+
+
+def _local_operating_state(state_path: str | Path | None = None) -> dict[str, Any]:
+    data = _read_state_file(state_path)
+    normalized = normalize_mode(data.get("operating_mode"))
+    return {
+        "operating_mode": normalized or DEFAULT_OPERATING_MODE,
+        "enabled_types": _sanitize_enabled_types(data.get("enabled_types")),
+    }
+
+
+def _read_neon_operating_state() -> dict[str, Any] | None:
+    """Shared settings from Neon, or None when unavailable/empty.
+
+    Per-key precedence: a Neon value wins over the local file; keys
+    Neon has never heard of fall back locally. Any read failure returns
+    None (caller falls back locally — never raises, and never invents
+    a more-autonomous mode than the local file says).
+    """
+    client = _neon_client()
+    if client is None:
+        return None
+    try:
+        raw_mode = client.get_engine_setting("operating_mode")
+        raw_types = client.get_engine_setting("enabled_types")
+    except Exception:
+        return None
+    if raw_mode is None and raw_types is None:
+        return None
+    base = _local_operating_state(None)
+    mode = normalize_mode(raw_mode) or base["operating_mode"]
+    types = base["enabled_types"]
+    if raw_types is not None:
+        try:
+            parsed = json.loads(raw_types)
+        except Exception:
+            parsed = None
+        if isinstance(parsed, dict):
+            types = _sanitize_enabled_types(parsed)
+    return {"operating_mode": mode, "enabled_types": types}
 
 
 def get_operating_state(state_path: str | Path | None = None) -> dict[str, Any]:
-    return {
-        "operating_mode": get_operating_mode(state_path),
-        "enabled_types": get_enabled_types(state_path),
-    }
+    """Effective operating state.
+
+    Default path: Neon (cached 30s, keyed by state-file path) with local
+    fallback. An explicit ``state_path`` always means "this file only"
+    (tests and tooling stay deterministic and offline).
+    """
+    if state_path is not None:
+        return _local_operating_state(state_path)
+    cache_key = str(_state_path(None))
+    cached = _settings_cache.get("state")
+    if (
+        cached is not None
+        and _settings_cache.get("path") == cache_key
+        and (time.monotonic() - float(_settings_cache.get("fetched_at") or 0.0)) <= SETTINGS_CACHE_TTL_SECONDS
+    ):
+        return _copy_operating_state(cached)
+    neon_state = _read_neon_operating_state()
+    if neon_state is not None:
+        state, source = neon_state, "neon"
+    else:
+        state, source = _local_operating_state(None), "local"
+    _settings_cache.update({
+        "path": cache_key,
+        "state": _copy_operating_state(state),
+        "fetched_at": time.monotonic(),
+        "source": source,
+    })
+    return _copy_operating_state(state)
+
+
+def get_operating_mode(state_path: str | Path | None = None) -> str:
+    """Effective autonomy level; Co-Pilot on any problem (fail closed)."""
+    return get_operating_state(state_path)["operating_mode"]
+
+
+def get_enabled_types(state_path: str | Path | None = None) -> dict[str, bool]:
+    return get_operating_state(state_path)["enabled_types"]
 
 
 def get_operating_payload(state_path: str | Path | None = None) -> dict[str, Any]:
     """The operating-mode fields exposed by ``GET /api/status``."""
     current = get_operating_state(state_path)
+    source = "local" if state_path is not None else _settings_cache.get("source", "local")
     return {
         **current,
         "operating_mode_label": OPERATING_MODE_LABELS[current["operating_mode"]],
         "supported_types": dict(SUPPORTED_TYPES),
+        "settings_source": source,
     }
 
 
@@ -242,6 +350,8 @@ def request_operating_mode(
     mode_changed = new_mode != current["operating_mode"]
     types_changed = new_types != current["enabled_types"]
 
+    neon_sync = "unconfigured"
+    settings_source = "local"
     if mode_changed or types_changed:
         updates: dict[str, Any] = {}
         if mode_changed:
@@ -253,8 +363,42 @@ def request_operating_mode(
                 "ok": False,
                 "error": "state_write_failed",
                 "reason": "could not persist operating_mode to engine_state.json",
+                "neon_sync": "skipped",
+                "settings_source": "local",
                 **current,
             }
+        # M4.1: mirror to Neon (single source of truth across
+        # deployments). The local write already succeeded, so a Neon
+        # failure degrades sync reporting instead of failing the
+        # owner's request — this deployment keeps working locally.
+        if state_path is None:
+            client = _neon_client()
+            if client is None:
+                neon_sync = "unconfigured"
+            else:
+                try:
+                    ok = True
+                    if mode_changed:
+                        ok = bool(client.set_engine_setting("operating_mode", new_mode)) and ok
+                    if types_changed:
+                        ok = bool(client.set_engine_setting("enabled_types", json.dumps(new_types))) and ok
+                    neon_sync = "ok" if ok else "failed"
+                except Exception:
+                    neon_sync = "failed"
+            if neon_sync == "ok":
+                settings_source = "neon"
+        # Refresh the cache so this process (journal stamps, /api/status)
+        # sees the new values immediately instead of after the TTL.
+        _settings_cache.update({
+            "path": str(_state_path(state_path)),
+            "state": {"operating_mode": new_mode, "enabled_types": dict(new_types)},
+            "fetched_at": time.monotonic(),
+            "source": settings_source,
+        })
+    else:
+        if state_path is None and _neon_client() is not None:
+            neon_sync = "ok"
+            settings_source = _settings_cache.get("source", "local")
 
     return {
         "ok": True,
@@ -266,6 +410,8 @@ def request_operating_mode(
         "types_changed": types_changed,
         "previous_operating_mode": current["operating_mode"],
         "previous_enabled_types": current["enabled_types"],
+        "neon_sync": neon_sync,
+        "settings_source": settings_source,
     }
 
 

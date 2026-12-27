@@ -174,6 +174,13 @@ class NeonClient:
                 audit_json JSONB
             );
             """,
+            """
+            CREATE TABLE IF NOT EXISTS engine_settings (
+                key VARCHAR(64) PRIMARY KEY,
+                value TEXT NOT NULL,
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+            """,
             "CREATE INDEX IF NOT EXISTS idx_meme_token_tracking_state ON meme_token_tracking (state);",
             # Idempotent migrations for tables created before execution
             # mode existed (docs §9.2). cron_telemetry.mode is the *run
@@ -460,6 +467,60 @@ class NeonClient:
         except Exception as e:
             print(f"[neon error] Could not fetch recent ticks: {e}")
             return []
+
+
+    def get_engine_setting(self, key: str) -> str | None:
+        """Reads one shared engine setting (M4.1 cross-deployment state).
+
+        Returns None when unconfigured, when the key was never written,
+        or on any database error — callers treat all three as "fall back
+        to the local file" and never see an exception from here.
+        """
+        if not self.is_configured:
+            return None
+        try:
+            if not self._schema_initialized:
+                self.init_schema()
+            with self.connection() as conn:
+                if conn is None:
+                    return None
+                with conn.cursor() as cur:
+                    cur.execute("SELECT value FROM engine_settings WHERE key = %s;", (key,))
+                    row = cur.fetchone()
+                    return row[0] if row else None
+        except Exception as e:
+            print(f"[neon error] Could not read engine setting {key}: {e}")
+            return None
+
+    def set_engine_setting(self, key: str, value: str) -> bool:
+        """Writes one shared engine setting (upsert, last-write-wins).
+
+        Returns False when unconfigured or on any database error; the
+        caller decides how to degrade (operating_mode keeps the local
+        write and reports neon_sync honestly).
+        """
+        if not self.is_configured:
+            return False
+        try:
+            if not self._schema_initialized:
+                self.init_schema()
+            with self.connection() as conn:
+                if conn is None:
+                    return False
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        INSERT INTO engine_settings (key, value, updated_at)
+                        VALUES (%s, %s, NOW())
+                        ON CONFLICT (key) DO UPDATE
+                        SET value = EXCLUDED.value, updated_at = NOW();
+                        """,
+                        (key, value),
+                    )
+            return True
+        except Exception as e:
+            print(f"[neon error] Could not write engine setting {key}: {e}")
+            return False
 
 
 _neon_client: NeonClient | None = None

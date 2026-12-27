@@ -53,6 +53,7 @@ def _with_mode_fields(st: dict) -> dict:
     st["operating_mode_label"] = op["operating_mode_label"]
     st["enabled_types"] = op["enabled_types"]
     st["supported_types"] = op["supported_types"]
+    st["settings_source"] = op.get("settings_source", "local")
     return st
 
 
@@ -98,6 +99,7 @@ def _mode_echo() -> dict:
         "operating_mode_label": op["operating_mode_label"],
         "enabled_types": op["enabled_types"],
         "supported_types": op["supported_types"],
+        "settings_source": op.get("settings_source", "local"),
     }
 
 
