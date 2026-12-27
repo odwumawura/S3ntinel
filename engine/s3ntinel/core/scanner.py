@@ -2,7 +2,7 @@ from __future__ import annotations
 from dataclasses import dataclass, asdict
 import pandas as pd
 from s3ntinel.config import Settings, settings
-from s3ntinel.core.market_data import get_watchlist_candles
+from s3ntinel.core.market_data import get_watchlist_confirmed_candles
 from s3ntinel.strategies.breakout import MomentumBreakout
 
 
@@ -16,6 +16,10 @@ class WatchlistAssetSnapshot:
     regime: str
     signal: int  # 1 = Breakout Long, -1 = Breakdown Short, 0 = Flat/Chop
     setup_quality: float  # Score 0 to 100
+    # M2 cross-confirmation: True only when both live sources agree.
+    confirmed: bool = False
+    data_sources: list[str] | None = None
+    price_deviation_pct: float | None = None
 
     def to_dict(self):
         return asdict(self)
@@ -32,7 +36,9 @@ class WatchlistScanner:
         Computes 24h returns, relative strength vs BTC, and breakout setups.
         """
         target_symbols = symbols or self.s.watchlist
-        candles_map = get_watchlist_candles(target_symbols, timeframe=self.s.timeframe, limit=100)
+        confirmed_map = get_watchlist_confirmed_candles(target_symbols, timeframe=self.s.timeframe, limit=100)
+        candles_map = {s: df for s, (df, _meta) in confirmed_map.items()}
+        meta_map = {s: meta for s, (_df, meta) in confirmed_map.items()}
 
         btc_ret_24h = 0.0
         btc_df = candles_map.get("BTCUSDT")
@@ -83,6 +89,9 @@ class WatchlistScanner:
                 regime=regime,
                 signal=int(signal),
                 setup_quality=float(round(score, 1)),
+                confirmed=bool(meta_map.get(sym, {}).get("confirmed", False)),
+                data_sources=list(meta_map.get(sym, {}).get("sources_ok", [])),
+                price_deviation_pct=meta_map.get(sym, {}).get("deviation_pct"),
             ))
 
         # Sort by setup quality descending

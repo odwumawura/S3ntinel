@@ -81,3 +81,36 @@ jobs:
       - name: Build (vite)
         working-directory: dashboard
         run: npm run build
+
+  feed-probe:
+    name: Feed health probe (informational)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Informational in M2: third-party feed uptime must not block merges.
+    # The report artifact is the evidence; promoting specific feeds to a
+    # required gate is a later owner decision with baseline data.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: engine/requirements.txt
+      - name: Install dependencies
+        run: pip install -r engine/requirements.txt
+      - name: Probe live feeds (report only)
+        working-directory: engine
+        run: python scripts/probe_feeds.py --json-out feed_health.json --md-out FEED_HEALTH.md
+      - name: Print probe report to job log
+        if: always()
+        working-directory: engine
+        run: test -f FEED_HEALTH.md && cat FEED_HEALTH.md || echo "probe produced no report"
+      - name: Upload probe report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: feed-health
+          path: |
+            engine/feed_health.json
+            engine/FEED_HEALTH.md

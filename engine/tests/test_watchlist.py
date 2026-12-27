@@ -12,8 +12,13 @@ except ImportError:  # package-style import fallback
 BASE_PRICES = {"BTCUSDT": 65000.0, "ETHUSDT": 3000.0, "SOLUSDT": 150.0}
 
 
-def _fake_fetch(symbol="BTCUSDT", granularity="1h", limit=100):
-    """Deterministic offline stand-in for the exchange candle endpoint."""
+def _fake_fetch(symbol="BTCUSDT", granularity="1h", limit=100, **_kw):
+    """Deterministic offline stand-in for both exchange candle endpoints.
+
+    Both sources return the identical fixture (same seed/base), so the
+    M2 cross-confirmation must report confirmed=True with 0 deviation.
+    Accepts either endpoint's kwargs (granularity/interval).
+    """
     return make_candle_fixture(n=100, base_price=BASE_PRICES.get(symbol, 1000.0))
 
 
@@ -23,7 +28,8 @@ class TestWatchlistScanner(unittest.TestCase):
         scanner = WatchlistScanner(s)
         # Offline-deterministic: market data must never secretly depend on
         # live network (or on fabricated fallback data) in tests.
-        with patch("s3ntinel.core.market_data.fetch_bitget_candles", side_effect=_fake_fetch):
+        with patch("s3ntinel.core.market_data.fetch_bitget_candles", side_effect=_fake_fetch), \
+             patch("s3ntinel.core.market_data.fetch_binance_candles", side_effect=_fake_fetch):
             snapshots = scanner.scan()
 
         self.assertIsInstance(snapshots, list)
@@ -39,6 +45,10 @@ class TestWatchlistScanner(unittest.TestCase):
             self.assertIsInstance(snap.relative_strength_vs_btc_pct, float)
             self.assertIsInstance(snap.setup_quality, float)
             self.assertIn(snap.signal, (-1, 0, 1))
+            # M2: identical dual-source fixtures must confirm.
+            self.assertTrue(snap.confirmed)
+            self.assertEqual(set(snap.data_sources or []), {"bitget", "binance"})
+            self.assertEqual(snap.price_deviation_pct, 0.0)
 
 
 if __name__ == "__main__":
