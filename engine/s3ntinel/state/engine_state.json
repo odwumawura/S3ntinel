@@ -16,5 +16,6 @@
     "spot": true,
     "futures": false,
     "meme": true
-  }
+  },
+  "settings_source": "local"
 }
