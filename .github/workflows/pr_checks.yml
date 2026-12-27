@@ -1,0 +1,83 @@
+name: PR Checks (M0 quality gate)
+
+# M0 gate per docs/MILESTONE_PLAN.md and docs/USER_INTENT.md quality gates:
+# no PR merges to main unless Python tests, critical lint, JS API tests,
+# dashboard lint (errors) and dashboard build all pass.
+#
+# Python lint starts at critical-only rules (E9/F63/F7/F82: syntax errors,
+# undefined names) which pass on the current codebase. The full-rules
+# baseline (233 findings, mostly broad-except BLE001 and import sorting)
+# is recorded in docs/OPS_TRUTH_CHECK.md; tighten select in later
+# milestones as the baseline burns down. Do not widen silently.
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python-tests:
+    name: Python tests + critical lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: engine/requirements.txt
+      - name: Install dependencies
+        run: pip install -r engine/requirements.txt ruff==0.17.8
+      - name: Critical lint (syntax / undefined names)
+        run: ruff check engine/s3ntinel engine/tests --select E9,F63,F7,F82
+      - name: Python test suite
+        working-directory: engine
+        env:
+          EXECUTION_MODE: paper
+        run: python -m unittest discover -s tests
+
+  js-api-tests:
+    name: JS API tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: api/package-lock.json
+      - name: Install and test api/
+        working-directory: api
+        run: |
+          npm ci --no-audit --no-fund
+          node --test
+
+  dashboard:
+    name: Dashboard lint + build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+      - name: Install dashboard dependencies
+        working-directory: dashboard
+        run: npm ci --no-audit --no-fund
+      - name: Lint (oxlint, errors fail)
+        working-directory: dashboard
+        run: npm run lint
+      - name: Build (vite)
+        working-directory: dashboard
+        run: npm run build
