@@ -4,5 +4,17 @@
   "execution_mode": "paper",
   "active_position": null,
   "pending_signal": null,
-  "active_positions": []
+  "active_positions": [],
+  "operating_mode": "copilot",
+  "operating_mode_label": "Co-Pilot",
+  "enabled_types": {
+    "spot": true,
+    "futures": false,
+    "meme": true
+  },
+  "supported_types": {
+    "spot": true,
+    "futures": false,
+    "meme": true
+  }
 }
