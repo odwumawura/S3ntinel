@@ -187,3 +187,98 @@ def get_watchlist_candles(symbols: list[str] | None = None, timeframe: str = "1h
                 results[sym] = df
 
     return results
+
+
+_INTERVAL_MS = {"15m": 900_000, "1h": 3_600_000, "4h": 14_400_000, "1d": 86_400_000}
+
+
+def fetch_confirmed_candles(
+    symbol: str = "BTCUSDT",
+    timeframe: str = "1h",
+    limit: int = 100,
+    max_deviation_pct: float = 0.5,
+) -> tuple[pd.DataFrame, dict]:
+    """Fetch from BOTH Bitget and Binance; return (indicators_df, meta).
+
+    Cross-confirmation (M2, USER_INTENT §2.9): `meta["confirmed"]` is True
+    only when both independent sources returned data, their latest closes
+    agree within `max_deviation_pct`, and their last bar timestamps are
+    fresh relative to each other (<= 2 intervals apart). Single-source or
+    disagreeing data is explicitly labelled unconfirmed so callers can
+    withhold signals. Raises MarketDataUnavailable when neither works.
+    """
+    raw_by_source: dict[str, pd.DataFrame] = {}
+    errors: list[str] = []
+    for name, fn, kw in (
+        ("bitget", fetch_bitget_candles, {"granularity": timeframe}),
+        ("binance", fetch_binance_candles, {"interval": timeframe}),
+    ):
+        try:
+            raw_by_source[name] = fn(symbol=symbol, limit=limit, **kw)
+        except Exception as e:
+            errors.append(f"{name}: {type(e).__name__}: {e}")
+    if not raw_by_source:
+        raise MarketDataUnavailable(
+            f"Market data unavailable for {symbol}: " + "; ".join(errors)
+        )
+    primary = "bitget" if "bitget" in raw_by_source else "binance"
+    df = compute_indicators(raw_by_source[primary])
+    meta: dict = {
+        "confirmed": False,
+        "sources_ok": sorted(raw_by_source.keys()),
+        "errors": errors,
+        "primary": primary,
+        "deviation_pct": None,
+        "ts_skew_ms": None,
+    }
+    if len(raw_by_source) == 2:
+        bg = raw_by_source["bitget"].iloc[-1]
+        bn = raw_by_source["binance"].iloc[-1]
+        bg_close, bn_close = float(bg["close"]), float(bn["close"])
+        if bg_close > 0:
+            meta["deviation_pct"] = round(abs(bn_close - bg_close) / bg_close * 100.0, 4)
+        skew_ms = abs(int(bg["timestamp"]) - int(bn["timestamp"]))
+        meta["ts_skew_ms"] = skew_ms
+        fresh_ok = skew_ms <= 2 * _INTERVAL_MS.get(timeframe, 3_600_000)
+        meta["confirmed"] = bool(
+            meta["deviation_pct"] is not None
+            and meta["deviation_pct"] <= max_deviation_pct
+            and fresh_ok
+        )
+    return df, meta
+
+
+def get_watchlist_confirmed_candles(
+    symbols: list[str] | None = None,
+    timeframe: str = "1h",
+    limit: int = 100,
+    max_deviation_pct: float = 0.5,
+) -> dict[str, tuple[pd.DataFrame, dict]]:
+    """Concurrent confirmed fetch for the watchlist.
+
+    Returns {symbol: (indicators_df, confirmation_meta)}; symbols whose
+    sources both fail are omitted (fail-closed, same as before).
+    """
+    import concurrent.futures
+    from s3ntinel.config import settings
+
+    target_symbols = symbols or settings.watchlist
+    results: dict[str, tuple[pd.DataFrame, dict]] = {}
+
+    def _fetch_one(sym: str) -> tuple[str, tuple[pd.DataFrame, dict] | None]:
+        try:
+            return sym, fetch_confirmed_candles(
+                symbol=sym, timeframe=timeframe, limit=limit,
+                max_deviation_pct=max_deviation_pct,
+            )
+        except Exception as e:
+            print(f"[market_data] Confirmed fetch failed for {sym}: {e}")
+            return sym, None
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(target_symbols), 5)) as executor:
+        futures = [executor.submit(_fetch_one, sym) for sym in target_symbols]
+        for f in concurrent.futures.as_completed(futures):
+            sym, res = f.result()
+            if res is not None and not res[0].empty:
+                results[sym] = res
+    return results

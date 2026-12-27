@@ -160,7 +160,10 @@ def run_daemon_tick(auto_exec: bool = False) -> dict:
     if len(surviving_positions) < settings.max_open_positions and st.get("pending_signal") is None:
         print(f"[daemon] Scanning watchlist {settings.watchlist} (Active: {len(surviving_positions)}/{settings.max_open_positions}, Exposure: ${current_exposure:.2f})...")
         snapshots = scanner.scan()
-        candidates = [s for s in snapshots if s.signal != 0 and s.symbol not in open_symbols]
+        candidates = [s for s in snapshots if s.signal != 0 and s.symbol not in open_symbols and s.confirmed]
+        for s in snapshots:
+            if s.signal != 0 and not s.confirmed and s.symbol not in open_symbols:
+                print(f"[daemon] Signal withheld (unconfirmed): {s.symbol} sources={s.data_sources} deviation_pct={s.price_deviation_pct}")
 
         if candidates:
             prime = candidates[0]

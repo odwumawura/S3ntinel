@@ -57,3 +57,45 @@ class TestFailClosedMarketData(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+class TestConfirmedCandles(unittest.TestCase):
+    """M2 cross-confirmation: dual-source agreement before signals."""
+
+    def _run(self, bitget, binance):
+        from s3ntinel.core.market_data import fetch_confirmed_candles
+        with patch("s3ntinel.core.market_data.fetch_bitget_candles", side_effect=bitget),              patch("s3ntinel.core.market_data.fetch_binance_candles", side_effect=binance):
+            return fetch_confirmed_candles(symbol="BTCUSDT", timeframe="1h", limit=120)
+
+    def test_confirmed_when_sources_agree(self):
+        fixture = make_candle_fixture(n=120)
+        df, meta = self._run(lambda **kw: fixture, lambda **kw: fixture)
+        self.assertTrue(meta["confirmed"])
+        self.assertEqual(meta["deviation_pct"], 0.0)
+        self.assertEqual(set(meta["sources_ok"]), {"bitget", "binance"})
+        self.assertGreater(len(df), 0)
+
+    def test_unconfirmed_when_sources_disagree(self):
+        fixture = make_candle_fixture(n=120)
+        skewed = fixture.copy()
+        skewed.loc[skewed.index[-1], "close"] = float(skewed["close"].iloc[-1]) * 1.05
+        _df, meta = self._run(lambda **kw: fixture, lambda **kw: skewed)
+        self.assertFalse(meta["confirmed"])
+        self.assertGreater(meta["deviation_pct"], 0.5)
+
+    def test_single_source_is_unconfirmed_but_usable(self):
+        fixture = make_candle_fixture(n=120)
+        def _down(**kw):
+            raise RuntimeError("bitget down")
+        df, meta = self._run(_down, lambda **kw: fixture)
+        self.assertFalse(meta["confirmed"])
+        self.assertEqual(meta["sources_ok"], ["binance"])
+        self.assertEqual(meta["primary"], "binance")
+        self.assertGreater(len(df), 0)
+
+    def test_both_down_raises(self):
+        def _down(**kw):
+            raise RuntimeError("down")
+        with self.assertRaises(MarketDataUnavailable):
+            self._run(_down, _down)
