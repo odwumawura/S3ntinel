@@ -508,7 +508,7 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                 risk_pct = float(body.get("risk_pct", settings.risk_per_trade_pct))
                 limit = int(body.get("limit", 200))
 
-                from s3ntinel.core.market_data import get_market_candles
+                from s3ntinel.core.market_data import MarketDataUnavailable, get_market_candles
                 from s3ntinel.execution.backtester import EventBacktester
                 from s3ntinel.risk.manager import RiskManager
                 from s3ntinel.strategies.breakout import MomentumBreakout
@@ -534,6 +534,9 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
 
                 self._set_headers(200)
                 self.wfile.write(json.dumps({"status": "success", "result": res.to_dict()}).encode("utf-8"))
+            except MarketDataUnavailable as e:
+                self._set_headers(503)
+                self.wfile.write(json.dumps({"error": str(e), "code": "market_data_unavailable"}).encode("utf-8"))
             except Exception as e:
                 self._set_headers(500)
                 self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))

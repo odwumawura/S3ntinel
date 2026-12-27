@@ -1,13 +1,30 @@
 import unittest
+from unittest.mock import patch
+
 from s3ntinel.config import Settings
 from s3ntinel.core.scanner import WatchlistScanner, WatchlistAssetSnapshot
+
+try:
+    from _fixtures import make_candle_fixture
+except ImportError:  # package-style import fallback
+    from tests._fixtures import make_candle_fixture
+
+BASE_PRICES = {"BTCUSDT": 65000.0, "ETHUSDT": 3000.0, "SOLUSDT": 150.0}
+
+
+def _fake_fetch(symbol="BTCUSDT", granularity="1h", limit=100):
+    """Deterministic offline stand-in for the exchange candle endpoint."""
+    return make_candle_fixture(n=100, base_price=BASE_PRICES.get(symbol, 1000.0))
 
 
 class TestWatchlistScanner(unittest.TestCase):
     def test_watchlist_scan_and_relative_strength(self):
         s = Settings(watchlist=["BTCUSDT", "ETHUSDT", "SOLUSDT"], timeframe="1h")
         scanner = WatchlistScanner(s)
-        snapshots = scanner.scan()
+        # Offline-deterministic: market data must never secretly depend on
+        # live network (or on fabricated fallback data) in tests.
+        with patch("s3ntinel.core.market_data.fetch_bitget_candles", side_effect=_fake_fetch):
+            snapshots = scanner.scan()
 
         self.assertIsInstance(snapshots, list)
         self.assertGreaterEqual(len(snapshots), 1)

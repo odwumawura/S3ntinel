@@ -2,8 +2,15 @@ from __future__ import annotations
 import json
 import urllib.request
 from datetime import datetime, timezone
-import numpy as np
 import pandas as pd
+
+
+class MarketDataUnavailable(RuntimeError):
+    """Raised when no live exchange source can provide candles.
+
+    Real-data law (USER_INTENT §2.17): the engine must never fabricate
+    market data. Callers catch this and withhold signals for the cycle.
+    """
 
 
 def fetch_bitget_candles(symbol: str = "BTCUSDT", granularity: str = "1h", limit: int = 500) -> pd.DataFrame:
@@ -57,37 +64,6 @@ def fetch_binance_candles(symbol: str = "BTCUSDT", interval: str = "1h", limit: 
     df = df.sort_values("timestamp").reset_index(drop=True)
     return validate_and_clean_candles(df)
 
-
-def generate_synthetic_candles(symbol: str = "BTCUSDT", n: int = 500, base_price: float = 65000.0) -> pd.DataFrame:
-    """Deterministic synthetic random walk for offline testing and air-gapped CI."""
-    rng = np.random.default_rng(42)
-    now_ts = int(datetime.now(timezone.utc).timestamp() * 1000)
-    delta_ms = 3600 * 1000  # 1h in ms
-    start_ts = now_ts - (n * delta_ms)
-
-    timestamps = [start_ts + (i * delta_ms) for i in range(n)]
-    returns = rng.normal(0.0002, 0.015, n)
-    prices = base_price * np.exp(np.cumsum(returns))
-
-    rows = []
-    for i in range(n):
-        close_p = prices[i]
-        spread = close_p * 0.004 * rng.uniform(0.5, 1.5)
-        high_p = close_p + spread
-        low_p = max(close_p - spread, 1.0)
-        open_p = (high_p + low_p) / 2.0
-        vol = float(rng.uniform(100.0, 500.0))
-        rows.append({
-            "timestamp": timestamps[i],
-            "open": open_p,
-            "high": high_p,
-            "low": low_p,
-            "close": close_p,
-            "volume": vol,
-        })
-    df = pd.DataFrame(rows)
-    df["datetime"] = pd.to_datetime(df["timestamp"], unit="ms", utc=True)
-    return df
 
 
 def validate_and_clean_candles(df: pd.DataFrame) -> pd.DataFrame:
@@ -164,22 +140,28 @@ def compute_indicators(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def get_market_candles(symbol: str = "BTCUSDT", timeframe: str = "1h", limit: int = 500) -> pd.DataFrame:
-    """Robust market candle loader: tries Bitget -> Binance -> Synthetic fallback."""
-    # Try Bitget first (works smoothly from this environment without 451 geo-restrictions)
+    """Live candle loader: tries Bitget -> Binance, else raises.
+
+    Fail-closed by design: if both live sources fail, MarketDataUnavailable
+    is raised instead of serving synthetic data. Callers must catch it and
+    withhold signals (get_watchlist_candles already skips failed symbols).
+    """
+    errors: list[str] = []
+    last_exc: Exception | None = None
     try:
         df = fetch_bitget_candles(symbol=symbol, granularity=timeframe, limit=limit)
         return compute_indicators(df)
     except Exception as e_bg:
-        # Try Binance as fallback
-        try:
-            df = fetch_binance_candles(symbol=symbol, interval=timeframe, limit=limit)
-            return compute_indicators(df)
-        except Exception as e_bn:
-            # Fallback to seeded synthetic data so the engine always runs
-            print(f"[market_data] Network APIs unreachable for {symbol} ({type(e_bg).__name__}, {type(e_bn).__name__}). Using synthetic market data.")
-            base_p = 45000.0 if "BTC" in symbol else (3000.0 if "ETH" in symbol else 150.0)
-            df = generate_synthetic_candles(symbol=symbol, n=limit, base_price=base_p)
-            return compute_indicators(df)
+        errors.append(f"Bitget: {type(e_bg).__name__}: {e_bg}")
+    try:
+        df = fetch_binance_candles(symbol=symbol, interval=timeframe, limit=limit)
+        return compute_indicators(df)
+    except Exception as e_bn:
+        errors.append(f"Binance: {type(e_bn).__name__}: {e_bn}")
+        last_exc = e_bn
+    raise MarketDataUnavailable(
+        f"Market data unavailable for {symbol}: " + "; ".join(errors)
+    ) from last_exc
 
 
 def get_watchlist_candles(symbols: list[str] | None = None, timeframe: str = "1h", limit: int = 100) -> dict[str, pd.DataFrame]:
