@@ -32,6 +32,24 @@ from s3ntinel.setup_page import (
 _SETUP_PATH = _setup_env_path()
 
 
+_SETUP_LANDING_HTML = """<!doctype html><html lang="en"><head><meta charset="utf-8">
+<title>S3ntinel — sandbox preview</title><style>
+body{background:#0b0e13;color:#dbe4f0;font-family:system-ui,sans-serif;margin:0;padding:32px}
+main{max-width:640px;margin:0 auto}h1{font-size:20px}
+a{display:inline-block;background:#1f6feb;color:#fff;text-decoration:none;
+border-radius:8px;padding:12px 20px;font-size:15px;margin:8px 8px 0 0}
+a.ghost{background:#1a2436}code{background:#1a2436;padding:1px 5px;border-radius:4px}
+p{color:#9fb0c9;font-size:14px}</style></head><body><main>
+<h1>S3ntinel — sandbox preview</h1>
+<p>This preview runs the local engine with the secrets setup page enabled.
+Paste credentials at <code>/setup</code> — they are written to the
+workspace-local <code>engine/.env</code> (git-ignored) and never shown back.</p>
+<a href="/setup">Open secrets setup (/setup)</a>
+<a class="ghost" href="/health">Health JSON</a>
+<a class="ghost" href="/api/status">API status</a>
+</main></body></html>"""
+
+
 def _setup_enabled() -> bool:
     return os.getenv("S3NTINEL_SETUP_PAGE", "").strip().lower() in ("1", "true", "yes", "on")
 
@@ -109,6 +127,12 @@ class CombinedHandler(S3ntinelAPIHandler):
             self.wfile.write(body)
 
     def do_GET(self):
+        if self.path.split("?", 1)[0] == "/" and _setup_enabled():
+            # Sandbox preview landing (flag-gated): the bare root would
+            # otherwise show health JSON, which renders as a blank page
+            # in the preview browser. Production (flag off) is untouched.
+            self._send_html(200, _SETUP_LANDING_HTML.encode("utf-8"))
+            return
         if self.path.split("?", 1)[0] == "/setup":
             if not _setup_enabled():
                 self._send_json(404, {"error": "not found"})
