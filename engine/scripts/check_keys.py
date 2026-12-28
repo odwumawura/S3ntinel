@@ -112,11 +112,15 @@ def check_neon(data: dict[str, str]) -> str:
     try:
         from s3ntinel.db.neon import NeonClient
         client = NeonClient(url)
-        if not client.is_configured():
+        if not client.is_configured:
             return f"DATABASE_URL: {mask_value(url)} — client reports unconfigured"
-        counts = client.get_table_counts()
-        total = sum(int(v) for v in (counts or {}).values() if isinstance(v, (int, float)))
-        return f"DATABASE_URL: {mask_value(url)} — connected (rows across tables: {total})"
+        with client.connection() as conn:
+            if conn is None:
+                return f"DATABASE_URL: {mask_value(url)} — client reports unconfigured"
+            with conn.cursor() as cur:
+                cur.execute("SELECT 1")
+                cur.fetchone()
+        return f"DATABASE_URL: {mask_value(url)} — connected (SELECT 1 OK)"
     except Exception as e:
         return f"DATABASE_URL: {mask_value(url)} — FAILED ({type(e).__name__})"
 
