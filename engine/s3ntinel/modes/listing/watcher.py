@@ -24,7 +24,10 @@ from .announcements import (
     extract_contract,
     extract_symbol,
     fetch_venue_announcements,
+    fetch_venue_listed_symbols,
 )
+from .paper import PaperTracker
+from .paper import fetch_pair_price as _fetch_paper_price
 from .mapping import fetch_symbol_pairs, select_pair
 
 journal = ExecutionJournal()
@@ -41,6 +44,7 @@ _STATUS: dict[str, Any] = {
     "started_at": None,
     "last_cycle_at": None,
     "cycles_completed": 0,
+    "last_outcome_check_at": None,
     "venues": {},
 }
 
@@ -75,13 +79,45 @@ def parse_venues(raw: str | None) -> list[str]:
     return [v for v in KNOWN_VENUES if v in wanted]
 
 
+def parse_outcome_interval(raw: str | None) -> int:
+    try:
+        value = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return 3600
+    return max(60, min(86_400, value))
+
+
 def listing_config() -> dict[str, Any]:
     return {
         "enabled": parse_listing_enabled(os.getenv("LISTING_WATCH_ENABLED")),
         "poll_interval_seconds": parse_poll_interval(os.getenv("LISTING_POLL_INTERVAL")),
         "min_liquidity_usd": parse_min_liquidity(os.getenv("LISTING_MIN_LIQUIDITY_USD")),
         "venues": parse_venues(os.getenv("LISTING_VENUES")),
+        "paper_enabled": True,  # M6.2: entries/exits run whenever the watcher runs
+        "outcome_check_seconds": parse_outcome_interval(os.getenv("LISTING_OUTCOME_CHECK_SECONDS")),
     }
+
+
+def _kill_switch_active() -> bool:
+    """Daemon parity: engine-state kill_switch; missing/unreadable ⇒ off."""
+    try:
+        from s3ntinel.api import get_engine_state
+        return bool(get_engine_state().get("kill_switch", False))
+    except Exception:
+        return False
+
+
+def _resolve_kill(explicit: bool | None) -> bool:
+    return _kill_switch_active() if explicit is None else bool(explicit)
+
+
+def _latest_by_candidate(log: CandidateLog) -> dict[str, dict[str, Any]]:
+    latest: dict[str, dict[str, Any]] = {}
+    for rec in log.records():
+        cid = rec.get("candidate_id")
+        if cid:
+            latest[cid] = rec
+    return latest
 
 
 # ---------- candidate log (append-only JSONL, evidence-grade) ----------
@@ -169,6 +205,10 @@ def run_cycle(
     log: CandidateLog | None = None,
     journal_obj: Any | None = None,
     config: dict[str, Any] | None = None,
+    tracker: Any | None = None,
+    price_fetch: Callable[..., Any] | None = None,
+    listed_fetch: Callable[..., Any] | None = None,
+    kill_switch_active: bool | None = None,
 ) -> dict[str, Any]:
     """One shadow pass over all configured venues. Fail-closed per venue
     and per candidate; returns a counts summary (never raises)."""
@@ -181,11 +221,79 @@ def run_cycle(
 
     summary: dict[str, int] = {"venues_ok": 0, "venues_failed": 0, "detected": 0,
                                "ignored_kind": 0, "unmapped": 0, "mapped": 0,
-                               "audit_pass": 0, "audit_block": 0}
+                               "audit_pass": 0, "audit_block": 0,
+                               "entered": 0, "entries_no_price": 0,
+                               "entries_skipped_kill": 0, "exits": 0,
+                               "listing_outcomes": 0}
     if _STATUS["started_at"] is None:
         _STATUS["started_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     seen = log.seen_ids()
     now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    now_epoch = time.time()
+
+    # ---- M6.2 paper passes (before new detections; see docs) ----
+    paper_active = tracker is not None or bool(cfg.get("paper_enabled"))
+    tracker_obj = tracker or (PaperTracker(journal_obj=journal_obj) if paper_active else None)
+    if tracker_obj is not None and paper_active:
+        pf = price_fetch or _fetch_paper_price
+        # 1) Pending entries: AUDIT_PASS from an earlier cycle enters at
+        #    this tick's fresh pair price (spec §6 next-tick entry).
+        latest = _latest_by_candidate(log)
+        killed = _resolve_kill(kill_switch_active)
+        for cid, rec in latest.items():
+            if rec.get("event") != "AUDIT_PASS" or tracker_obj.has_position(cid):
+                continue
+            if killed:
+                summary["entries_skipped_kill"] += 1
+                continue
+            try:
+                raw = pf(rec.get("mint"), rec.get("pair_address"))
+            except Exception:
+                raw = None
+            if not raw or raw <= 0:
+                summary["entries_no_price"] += 1
+                continue
+            pos = tracker_obj.open_position(rec, float(raw), now=now_epoch)
+            if pos is not None:
+                summary["entered"] += 1
+                log.append({"candidate_id": cid, "venue": rec.get("venue"),
+                            "event": "PAPER_ENTERED", "mint": pos.mint,
+                            "stake_usd": pos.stake_usd,
+                            "entry_price_raw": pos.entry_price_raw,
+                            "tokens": pos.tokens})
+        # 2) Listing-outcome checks (hourly): symbol listed on its venue?
+        interval = int(cfg.get("outcome_check_seconds") or 3600)
+        last_check = _STATUS.get("last_outcome_check_at") or 0
+        needing = [q for q in tracker_obj.open_positions()
+                   if q.listing_detected_at is None
+                   and now_epoch - q.entry_ts <= 30 * 86_400]
+        if needing and now_epoch - last_check >= interval:
+            _STATUS["last_outcome_check_at"] = now_epoch
+            lf = listed_fetch or fetch_venue_listed_symbols
+            symbols_by_venue: dict[str, set[str]] = {}
+            for venue in {q.venue for q in needing}:
+                try:
+                    symbols_by_venue[venue] = lf(venue)
+                except Exception:
+                    continue
+            for pos in needing:
+                sym = str(pos.symbol or "").upper()
+                if sym and sym in symbols_by_venue.get(pos.venue, set()):
+                    if tracker_obj.mark_listing_detected(pos.candidate_id, now_epoch):
+                        summary["listing_outcomes"] += 1
+                        log.append({"candidate_id": pos.candidate_id, "venue": pos.venue,
+                                    "event": "LISTING_OUTCOME_DETECTED", "symbol": pos.symbol})
+                        journal_obj.log("LISTING_DETECTED",
+                                        {"candidate_id": pos.candidate_id,
+                                         "venue": pos.venue, "symbol": pos.symbol})
+        # 3) Exits at this tick's prices (TP/SL/window/time; no price ⇒ open).
+        closed_now = tracker_obj.evaluate_exits(
+            lambda q: pf(q.mint, q.pair_address), now=now_epoch)
+        for pos in closed_now:
+            summary["exits"] += 1
+            log.append({"candidate_id": pos.candidate_id, "venue": pos.venue,
+                        "event": "EXITED", "exit_reason": pos.exit_reason,
+                        "pnl_usd": pos.pnl_usd, "pnl_pct": pos.pnl_pct})
 
     for venue in cfg["venues"]:
         vstatus = _STATUS["venues"].setdefault(
@@ -284,6 +392,13 @@ def run_cycle(
 
 def get_watch_status(log: CandidateLog | None = None) -> dict[str, Any]:
     cfg = listing_config()
+    paper_counts = {"open": 0, "closed": 0}
+    try:
+        _t = PaperTracker()
+        paper_counts = {"open": len(_t.open_positions()),
+                        "closed": len(_t.closed_positions())}
+    except Exception:
+        pass
     return {
         "enabled": cfg["enabled"],
         "poll_interval_seconds": cfg["poll_interval_seconds"],
@@ -293,6 +408,9 @@ def get_watch_status(log: CandidateLog | None = None) -> dict[str, Any]:
         "runtime": {k: _STATUS[k] for k in ("started_at", "last_cycle_at", "cycles_completed")},
         "venue_runtime": _STATUS["venues"],
         "candidate_counts": (log or CandidateLog()).counts(),
+        "kill_switch_active": _kill_switch_active(),
+        "paper_positions": paper_counts,
+        "last_outcome_check_at": _STATUS.get("last_outcome_check_at"),
     }
 
 

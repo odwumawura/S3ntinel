@@ -262,3 +262,49 @@ def extract_contract(title: str, excerpt: str = "") -> str | None:
         if m:
             return m.group(0)
     return None
+
+
+# --- Listing-outcome tracking (M6.2): is the symbol actually listed yet? ---
+_LISTED_URLS = {
+    "binance": "https://api.binance.com/api/v3/exchangeInfo",
+    "okx": "https://www.okx.com/api/v5/public/instruments?instType=SPOT",
+    "bitget": "https://api.bitget.com/api/v2/spot/market/tickers",
+}
+
+
+def _strip_quote(symbol: str) -> str:
+    sym = symbol.strip().upper()
+    for quote in ("USDT", "USDC", "USD"):
+        if sym.endswith(quote) and len(sym) > len(quote):
+            return sym[: -len(quote)]
+    return sym
+
+
+def parse_listed_symbols(venue: str, payload: Any) -> set[str]:
+    """Base symbols with a spot USDT/USDC pair on the venue (upper-case).
+
+    Naive base extraction is documented in docs/LISTING_WATCH.md
+    (e.g. Binance 1000X-style tickers keep their prefix — outcome
+    tracking is approximate for those, never a trade trigger).
+    """
+    out: set[str] = set()
+    if venue == "okx":
+        for row in (payload or {}).get("data") or []:
+            if isinstance(row, dict) and isinstance(row.get("instId"), str):
+                out.add(row["instId"].split("-")[0].upper())
+    elif venue == "binance":
+        for row in (payload or {}).get("symbols") or []:
+            if isinstance(row, dict) and isinstance(row.get("symbol"), str):
+                out.add(_strip_quote(row["symbol"]))
+    elif venue == "bitget":
+        for row in (payload or {}).get("data") or []:
+            if isinstance(row, dict) and isinstance(row.get("symbol"), str):
+                out.add(_strip_quote(row["symbol"]))
+    return out
+
+
+def fetch_venue_listed_symbols(venue: str, timeout: float = 10.0) -> set[str]:
+    url = _LISTED_URLS.get(venue)
+    if not url:
+        raise RuntimeError(f"no listed-symbols endpoint for venue {venue!r}")
+    return parse_listed_symbols(venue, _http_json(url, timeout=timeout))

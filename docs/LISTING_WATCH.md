@@ -79,12 +79,42 @@ secrets must never enter patchsets). Keys saved via `/setup` in one
 session must be re-pasted in a fresh session. The bot's Render
 deployment is unaffected (platform env there is the source of truth).
 
-## Next: M6.2
+## M6.2 — Paper entries/exits + judge report (built)
 
-Paper entries/exits on the §6 pre-registered rules ($10 fixed stake,
-2.5%/1% haircut, +50% TP / −30% SL, 7d-or-listing+24h exit), exit
-tracking tick, `LISTING_PAPER_ENTERED`/`LISTING_EXITED` journal events,
-and the judge report (`GET /api/listing-watch/report`, ≥30-event gate,
-binding kill criteria). Epoch starts at the first paper entry — which
-requires `LISTING_WATCH_ENABLED=1` on a reachable host (Render or
-GitHub-hosted), never in a restricted sandbox.
+- `modes/listing/paper.py` — pre-registered §6 rules, env-validated
+  (`LISTING_PAPER_STAKE_USD` 10, slippage 2.5%, fee 1.0%, TP +50%,
+  SL −30%, max hold 7d; ruleset `m6.2-v1`). Haircut math mirrors the
+  meme executor exactly. Fixed stake, one position per candidate,
+  persisted to `engine/s3ntinel/state/listing_paper.json`.
+- Cycle order now: **pending entries** (AUDIT_PASS from an *earlier*
+  cycle enters at this tick's fresh pair price — next-tick semantics;
+  kill-switch halts entries, daemon parity) → **listing-outcome checks**
+  (hourly, `LISTING_OUTCOME_CHECK_SECONDS`; venue listed-symbol sets
+  from Binance exchangeInfo / OKX instruments / Bitget tickers;
+  naive base extraction — 1000X-style tickers keep prefixes, documented
+  approximation) → **exits** (TP → SL → listing+24h window → 7d time;
+  no price ⇒ stays open, never fabricated) → new detections.
+  Journal: `LISTING_PAPER_ENTERED`, `LISTING_DETECTED`, `LISTING_EXITED`
+  (PnL always numeric). Candidate log mirrors `PAPER_ENTERED` /
+  `LISTING_OUTCOME_DETECTED` / `EXITED`.
+- `modes/listing/report.py` + `GET /api/listing-watch/report` —
+  expectancy-first judge: epoch at first entry, candidate tallies,
+  listed-hit-rate (≤30d), expectancy + median, longest losing streak,
+  max drawdown, per-venue breakdown, detector runtime. Phases
+  `NOT_STARTED → COLLECTING → PASS | KILLED` at ≥30 closed trades;
+  expectancy ≤0 ⇒ **KILLED** (binding). `pilot_blocked: true` always.
+
+Evidence: 10 new tests (`test_listing_paper.py`) — executor-parity
+haircut math, all four exit reasons, no-price-stays-open, persistence,
+next-tick entry + TP through the real cycle, kill-switch blocking,
+outcome symbol parsers (3 venues), judge phases incl. binding kill
+and hit-rate. Full suite **223 OK**; critical ruff clean.
+
+## What's left
+
+- **Live epoch:** needs `LISTING_WATCH_ENABLED=1` on a reachable host
+  (Render/GitHub-hosted) with at least one venue's `announce.*` probe
+  row passing. Restricted sandboxes fail closed (observed locally).
+- Venue expansion (KuCoin/Bybit/Gate.io + more) via the same probe
+  gate, per spec §10. Exact listing-datetime parsing from announcement
+  bodies (window exit currently keyed off outcome-detection time).
