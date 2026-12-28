@@ -52,9 +52,11 @@ def build_probes() -> list[tuple[str, callable]]:
         from s3ntinel.core.market_data import fetch_bitget_candles
         return _candle_detail(fetch_bitget_candles(symbol="BTCUSDT", granularity="1h", limit=5))
 
-    def candles_binance():
-        from s3ntinel.core.market_data import fetch_binance_candles
-        return _candle_detail(fetch_binance_candles(symbol="BTCUSDT", interval="1h", limit=5))
+    def candles_okx():
+        # OKX replaced Binance as the second confirmation source in M2.1
+        # (api.binance.com geo-blocks hosted runners with HTTP 451).
+        from s3ntinel.core.market_data import fetch_okx_candles
+        return _candle_detail(fetch_okx_candles(symbol="BTCUSDT", interval="1h", limit=5))
 
     def candles_confirmed_pair():
         from s3ntinel.core.market_data import fetch_confirmed_candles
@@ -78,20 +80,26 @@ def build_probes() -> list[tuple[str, callable]]:
     def meme_rugcheck():
         from s3ntinel.modes.sniper.scanner import scan_onchain_token
         rep = scan_onchain_token(BONK_MINT)
-        if getattr(rep, "authority_state", None) is None:
-            # scan_onchain_token fails closed with an "unknown" report when
-            # RugCheck is unreachable; that is a dead feed, not a healthy one.
-            raise RuntimeError("rugcheck unavailable: unknown-authority report (fail-closed placeholder)")
+        # Healthy = RugCheck's report actually carried both authority
+        # fields (renounced-null counts as verified; absent/unreachable
+        # does not). The pre-M2.1 probe checked a nonexistent
+        # `authority_state` attribute, so it reported FAIL forever
+        # regardless of feed health — fixed to the real report field.
+        if not getattr(rep, "authorities_verified", False):
+            flags = "; ".join((getattr(rep, "red_flags", []) or [])[:2])
+            raise RuntimeError(f"rugcheck authorities unverified (fail-closed): {flags or 'no diagnostic flags'}")
         return {
             "symbol": getattr(rep, "symbol", None),
             "risk_score": getattr(rep, "risk_score", None),
             "liquidity_usd": getattr(rep, "liquidity_usd", None),
-            "authority_state": getattr(rep, "authority_state", None),
+            "authorities_verified": True,
+            "mint_authority": getattr(rep, "mint_authority", None),
+            "freeze_authority": getattr(rep, "freeze_authority", None),
         }
 
     probes += [
         ("candles.bitget_spot_1h", candles_bitget),
-        ("candles.binance_spot_1h", candles_binance),
+        ("candles.okx_spot_1h", candles_okx),
         ("candles.confirmed_pair_btc", candles_confirmed_pair),
         ("collectors.market", collector("collect_market")),
         ("collectors.onchain", collector("collect_onchain")),

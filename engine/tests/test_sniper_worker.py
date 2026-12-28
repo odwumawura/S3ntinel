@@ -45,7 +45,7 @@ def _dex_payload(**pair_overrides):
 
 def _rug_payload():
     return json.dumps({
-        "token": {},
+        "tokenInfo": {"mintAuthority": None, "freezeAuthority": None},
         "markets": [{"lp": {"lpLockedPct": 90.0}}],
     }).encode()
 

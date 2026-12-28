@@ -4,6 +4,8 @@ Production code must never fabricate candles: when every live source
 fails, get_market_candles raises MarketDataUnavailable so callers
 withhold signals instead of acting on invented data.
 """
+import io
+import json
 import unittest
 from unittest.mock import patch
 
@@ -19,22 +21,29 @@ class TestFailClosedMarketData(unittest.TestCase):
     def test_raises_when_all_sources_fail(self):
         with patch("s3ntinel.core.market_data.fetch_bitget_candles",
                    side_effect=RuntimeError("bitget down")), \
+             patch("s3ntinel.core.market_data.fetch_okx_candles",
+                   side_effect=RuntimeError("okx down")), \
              patch("s3ntinel.core.market_data.fetch_binance_candles",
                    side_effect=RuntimeError("binance down")):
             with self.assertRaises(MarketDataUnavailable) as cm:
                 get_market_candles(symbol="BTCUSDT", timeframe="1h", limit=50)
         self.assertIn("BTCUSDT", str(cm.exception))
         self.assertIn("Bitget", str(cm.exception))
+        self.assertIn("OKX", str(cm.exception))
         self.assertIn("Binance", str(cm.exception))
 
-    def test_binance_fallback_when_bitget_fails(self):
+    def test_okx_fallback_when_bitget_fails(self):
+        # M2.1 chain: Bitget -> OKX -> Binance (OKX before Binance because
+        # api.binance.com geo-blocks hosted runners with HTTP 451).
         fixture = make_candle_fixture(n=120)
         with patch("s3ntinel.core.market_data.fetch_bitget_candles",
                    side_effect=RuntimeError("bitget down")), \
-             patch("s3ntinel.core.market_data.fetch_binance_candles",
-                   return_value=fixture) as mock_binance:
+             patch("s3ntinel.core.market_data.fetch_okx_candles",
+                   return_value=fixture) as mock_okx, \
+             patch("s3ntinel.core.market_data.fetch_binance_candles") as mock_binance:
             df = get_market_candles(symbol="BTCUSDT", timeframe="1h", limit=120)
-        mock_binance.assert_called_once()
+        mock_okx.assert_called_once()
+        mock_binance.assert_not_called()
         self.assertGreater(len(df), 0)
         self.assertIn("rsi", df.columns)  # indicators computed on real-shaped data
 
@@ -42,9 +51,11 @@ class TestFailClosedMarketData(unittest.TestCase):
         fixture = make_candle_fixture(n=120)
         with patch("s3ntinel.core.market_data.fetch_bitget_candles",
                    return_value=fixture) as mock_bitget, \
+             patch("s3ntinel.core.market_data.fetch_okx_candles") as mock_okx, \
              patch("s3ntinel.core.market_data.fetch_binance_candles") as mock_binance:
             df = get_market_candles(symbol="ETHUSDT", timeframe="1h", limit=120)
         mock_bitget.assert_called_once()
+        mock_okx.assert_not_called()
         mock_binance.assert_not_called()
         self.assertGreater(len(df), 0)
 
@@ -63,9 +74,9 @@ if __name__ == "__main__":
 class TestConfirmedCandles(unittest.TestCase):
     """M2 cross-confirmation: dual-source agreement before signals."""
 
-    def _run(self, bitget, binance):
+    def _run(self, bitget, okx):
         from s3ntinel.core.market_data import fetch_confirmed_candles
-        with patch("s3ntinel.core.market_data.fetch_bitget_candles", side_effect=bitget),              patch("s3ntinel.core.market_data.fetch_binance_candles", side_effect=binance):
+        with patch("s3ntinel.core.market_data.fetch_bitget_candles", side_effect=bitget),              patch("s3ntinel.core.market_data.fetch_okx_candles", side_effect=okx):
             return fetch_confirmed_candles(symbol="BTCUSDT", timeframe="1h", limit=120)
 
     def test_confirmed_when_sources_agree(self):
@@ -73,7 +84,7 @@ class TestConfirmedCandles(unittest.TestCase):
         df, meta = self._run(lambda **kw: fixture, lambda **kw: fixture)
         self.assertTrue(meta["confirmed"])
         self.assertEqual(meta["deviation_pct"], 0.0)
-        self.assertEqual(set(meta["sources_ok"]), {"bitget", "binance"})
+        self.assertEqual(set(meta["sources_ok"]), {"bitget", "okx"})
         self.assertGreater(len(df), 0)
 
     def test_unconfirmed_when_sources_disagree(self):
@@ -90,8 +101,8 @@ class TestConfirmedCandles(unittest.TestCase):
             raise RuntimeError("bitget down")
         df, meta = self._run(_down, lambda **kw: fixture)
         self.assertFalse(meta["confirmed"])
-        self.assertEqual(meta["sources_ok"], ["binance"])
-        self.assertEqual(meta["primary"], "binance")
+        self.assertEqual(meta["sources_ok"], ["okx"])
+        self.assertEqual(meta["primary"], "okx")
         self.assertGreater(len(df), 0)
 
     def test_both_down_raises(self):
@@ -99,3 +110,48 @@ class TestConfirmedCandles(unittest.TestCase):
             raise RuntimeError("down")
         with self.assertRaises(MarketDataUnavailable):
             self._run(_down, _down)
+
+
+class _FakeResp(io.BytesIO):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+class TestOkxCandles(unittest.TestCase):
+    """OKX parser vs the recorded API shape (newest-first string rows)."""
+
+    def test_parses_okx_shape_and_caps_limit(self):
+        from s3ntinel.core.market_data import fetch_okx_candles
+
+        payload = {"code": "0", "data": [
+            ["1735689600000", "65000.0", "65500.0", "64800.0", "65200.0", "12.5", "0", "0", "1"],
+            ["1735686000000", "64900.0", "65100.0", "64700.0", "65000.0", "10.0", "0", "0", "1"],
+        ]}
+        captured = {}
+
+        def fake_urlopen(req, timeout=None):
+            captured["url"] = req.full_url
+            return _FakeResp(json.dumps(payload).encode())
+
+        with patch("s3ntinel.core.market_data.urllib.request.urlopen", side_effect=fake_urlopen):
+            df = fetch_okx_candles(symbol="BTCUSDT", interval="1h", limit=500)
+
+        self.assertIn("instId=BTC-USDT", captured["url"])
+        self.assertIn("bar=1H", captured["url"])
+        self.assertIn("limit=300", captured["url"])  # OKX per-request cap
+        self.assertEqual(len(df), 2)
+        self.assertLess(int(df["timestamp"].iloc[0]), int(df["timestamp"].iloc[-1]))  # ascending
+        self.assertEqual(float(df["close"].iloc[-1]), 65200.0)
+
+    def test_okx_error_code_raises(self):
+        from s3ntinel.core.market_data import fetch_okx_candles
+
+        def fake_urlopen(req, timeout=None):
+            return _FakeResp(json.dumps({"code": "50001", "msg": "bad inst"}).encode())
+
+        with patch("s3ntinel.core.market_data.urllib.request.urlopen", side_effect=fake_urlopen):
+            with self.assertRaises(ValueError):
+                fetch_okx_candles(symbol="BTCUSDT", interval="1h", limit=5)
