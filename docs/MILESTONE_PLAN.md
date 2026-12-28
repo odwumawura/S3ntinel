@@ -121,6 +121,12 @@ ceiling (paper until a live adapter exists and is owner-approved) is unchanged.*
   rejected (adversarial rule).
 - **Evidence:** event log report over first live events — no cherry-picking;
   missed/dud candidates visible.
+- **Spec (2026-12-28, awaiting owner approval):** `docs/M6_LISTING_WATCH_SPEC.md`.
+  Owner decisions recorded: paper entry on the **DEX at announcement**;
+  official sources **Binance/Bitget/OKX** first (KuCoin/Bybit/Gate.io +
+  more documented as probe-gated phase-2 expansion); **RugCheck audit
+  gates entry** (fail-closed). Judge: ≥30 closed paper trades, expectancy
+  after haircut, kill ≤0. No code until approved.
 
 ## M7 — Futures paper loop
 *Intent: §2.12. **Blocked on owner §4.2 answers** (venue, leverage caps).*
@@ -203,7 +209,7 @@ ideas enter disciplined instead of drifting in (USER_INTENT §2.18 expectancy,
 | Mean reversion | Overreactors, panic sellers | OHLCV + RSI/Bollinger (verified M2) | Same M3 protocol, regime-tagged separately | Expectancy ≤ 0 after costs | **ACTIVE** baseline |
 | Meme momentum (tight rules) | FOMO chain buyers | DexScreener + RugCheck, fail-closed | M5 gate: 7d shakedown → 14–30d + 50–100 trades, slippage haircut | Gate fail, or expectancy ≤ 0 after costs | **ACTIVE paper** (approval-gated, §2.24) |
 | Funding carry | Leveraged perp traders paying funding | OKX/Bitget funding, OI, spot+perp prices | Delta-neutral paper over ≥30–90d funding data, fees + rebalance costs | Net expectancy ≤ 0, or hedge-break losses breach threshold | CANDIDATE — verify existing module (M2/M3) |
-| DEX→CEX listing-watch | Late buyers into listing pump | Official CEX announcements only + DEX price/liquidity | M6 spec: log every candidate, entry at next tradable price + slippage, defined exits; judge over ≥30 events | Expectancy ≤ 0 after slippage | **APPROVED research** (M6, §2.26) |
+| DEX→CEX listing-watch | Late buyers into listing pump | Official CEX announcements only + DEX price/liquidity | M6 spec (`docs/M6_LISTING_WATCH_SPEC.md`): log every candidate, DEX entry at announcement + slippage, defined exits; judge over ≥30 events | Expectancy ≤ 0 after slippage | **SPEC DRAFTED — owner approval pending** (M6, §2.26) |
 | Liquidation-cascade alerts | Forced sellers/buyers at liquidation prices | Funding/OI extremes; liquidation feeds if freely available (verify M2) | Alert log + paper entries vs no-trade baseline | No edge vs baseline in logged sample | CANDIDATE (alerts first) |
 | Token-unlock events | Late holders before unlock supply | Unlock calendars (source reliability verified M2) | Event log measuring pre/post-unlock drift; paper only | No measurable drift net of costs | CANDIDATE (research) |
 | Basis / cash-and-carry | Futures–spot basis gap | Futures + spot prices, funding (M7 venue) | Delta-neutral paper incl. fees and roll costs | Net expectancy ≤ 0 after costs | QUEUED (M7) |
