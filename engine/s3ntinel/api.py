@@ -178,8 +178,14 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
 
         elif self.path == "/api/status":
             state = get_engine_state()
+            payload = {**state, **_mode_echo()}
+            try:  # lazy: daemon imports this module at top level
+                from s3ntinel.daemon import get_tick_status
+                payload["majors_tick"] = get_tick_status()
+            except Exception:
+                payload["majors_tick"] = {"available": False}
             self._set_headers(200)
-            self.wfile.write(json.dumps({**state, **_mode_echo()}).encode("utf-8"))
+            self.wfile.write(json.dumps(payload).encode("utf-8"))
 
         elif self.path == "/api/watchlist":
             try:
