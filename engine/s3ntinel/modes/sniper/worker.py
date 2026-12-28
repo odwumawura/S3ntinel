@@ -475,6 +475,44 @@ def _run_tracking_pass(registry, dispatcher, execution_mode: str, now: float) ->
             continue
 
 
+def _update_active_moonbag() -> None:
+    """Drive the stored paper moonbag through the Moonbag Exit Law (M5).
+
+    Until this wiring existed, ``update_moonbag`` had no production
+    caller: snipes opened (and journalled) but the 2x sale and trailing
+    exit never fired outside tests. Runs each cycle while a position is
+    ACTIVE/FREE_MOONBAG; price comes from a fresh on-chain scan, and any
+    failure skips the cycle (fail-closed, never guesses a price).
+    Exits only reduce risk, so this runs regardless of operating mode
+    or meme-type enablement — disabling new entries must never orphan
+    an open position (same principle as majors stops).
+    """
+    try:
+        from s3ntinel.api import get_engine_state, save_engine_state
+        from s3ntinel.modes.sniper.executor import MoonbagPosition, MoonbagSniperExecutor
+
+        st = get_engine_state()
+        raw = st.get("active_moonbag")
+        if not isinstance(raw, dict) or raw.get("status") == "CLOSED":
+            return
+        address = raw.get("token_address") or raw.get("address")
+        if not address:
+            return
+        report = scan_onchain_token(address)
+        price = float(getattr(report, "price_usd", 0) or 0)
+        if price <= 0:
+            return
+        fields = {k: raw[k] for k in MoonbagPosition.__dataclass_fields__ if k in raw}
+        pos = MoonbagPosition(**fields)
+        pos, event = MoonbagSniperExecutor().update_moonbag(pos, price)
+        st["active_moonbag"] = pos.to_dict()
+        save_engine_state(st)
+        if event:
+            print(f"[worker moonbag] {event.get('action')} {pos.symbol}: {event.get('message')}")
+    except Exception as e:
+        print(f"[worker moonbag error] {type(e).__name__}: {e}")
+
+
 def run_continuous_meme_worker(
     poll_interval_seconds: int = DEFAULT_POLL_INTERVAL_SECONDS,
     registry=None,
@@ -632,6 +670,7 @@ def run_continuous_meme_worker(
                     continue
 
             _run_tracking_pass(registry, dispatcher, execution_mode, now_epoch)
+            _update_active_moonbag()
 
             if cycle_count % 20 == 0:
                 try:

@@ -1,0 +1,265 @@
+"""M5 meme-gate tests: shakedown + paper-evidence gate from journal data.
+
+Pure-builder cases use synthetic journal entries (journal rows are our
+own records, not market data). Epoch rule proven: pre-approval-era
+trades (old accounting) neither start the clock nor count. Worker
+moonbag-update wiring proven with a mocked price scan.
+"""
+import json
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from datetime import datetime, timedelta, timezone
+from http.server import HTTPServer
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest import mock
+
+from s3ntinel.modes.sniper.gate import build_meme_gate_report, read_journal_entries
+
+NOW = datetime(2027, 1, 31, 12, 0, 0, tzinfo=timezone.utc).timestamp()
+DAY = 86400.0
+
+
+def _ts(days_ago: float) -> str:
+    return datetime.fromtimestamp(NOW - days_ago * DAY, tz=timezone.utc).isoformat()
+
+
+def _entry(event, days_ago, data=None):
+    return {"timestamp": _ts(days_ago), "event": event, "mode": "paper", "data": data or {}}
+
+
+def _token_open(days_ago):
+    return _entry("MOONBAG_SNIPE_OPENED", days_ago,
+                  {"address": "MintA", "amount_usd": 5.0, "approval_source": "USER_APPROVAL_TOKEN"})
+
+
+def _exit(days_ago, pnl="omit"):
+    data = {"action": "MOONBAG_EXITED"}
+    if pnl != "omit":
+        data["net_profit_usd"] = pnl
+    return _entry("MOONBAG_EXITED", days_ago, data)
+
+
+def _closes(n, pnl_each, days_ago=1.0):
+    return [_exit(days_ago, pnl_each) for _ in range(n)]
+
+
+class TestGatePhases(unittest.TestCase):
+    def test_not_started_without_approval_era_open(self):
+        # Old-style entries (pre-approval accounting) must not start the clock.
+        entries = [
+            _entry("MEME_SNIPE_ENTERED", 5, {"token": "Bonk", "size_usd": 10.0}),
+            _exit(5, 13.65),
+        ]
+        report = build_meme_gate_report(entries, now=NOW)
+        self.assertEqual(report["phase"], "NOT_STARTED")
+        self.assertIsNone(report["epoch"])
+        self.assertEqual(report["counters"]["closed_trades"], 0)
+        self.assertTrue(report["pilot"]["blocked"])
+        self.assertTrue(any("clock not started" in b.lower() for b in report["blockers"]))
+
+    def test_empty_journal_not_started(self):
+        report = build_meme_gate_report([], now=NOW)
+        self.assertEqual(report["phase"], "NOT_STARTED")
+
+    def test_shakedown_phase_and_checklist(self):
+        entries = [
+            _entry("MEME_APPROVAL_GRANTED", 3),
+            _token_open(3),
+        ]
+        report = build_meme_gate_report(entries, now=NOW)
+        self.assertEqual(report["phase"], "SHAKEDOWN")
+        self.assertEqual(report["days_since_epoch"], 3.0)
+        self.assertFalse(report["shakedown_complete"])
+        self.assertTrue(report["checklist"]["approval_flow_exercised"])
+        self.assertFalse(report["checklist"]["moonbag_2x_sale_fired"])
+        self.assertFalse(report["shakedown_checklist_complete"])
+
+    def test_gate_in_progress_counts_and_expectancy(self):
+        entries = [_token_open(10)]
+        entries += [_exit(1, p) for p in (2.0, -1.0, 3.0, -0.5, 1.5)]
+        report = build_meme_gate_report(entries, now=NOW)
+        self.assertEqual(report["phase"], "GATE_IN_PROGRESS")
+        self.assertTrue(report["shakedown_complete"])
+        self.assertEqual(report["gate_days_elapsed"], 3.0)
+        self.assertEqual(report["expectancy"]["closed_trades_with_pnl"], 5)
+        self.assertEqual(report["expectancy"]["expectancy_usd"], 1.0)
+        self.assertEqual(report["expectancy"]["total_pnl_usd"], 5.0)
+        self.assertFalse(report["criteria"]["closed_trades_ok"])
+        self.assertTrue(report["criteria"]["expectancy_ok"])
+        self.assertTrue(any("5 of 50" in b for b in report["blockers"]))
+
+    def test_criteria_met_phase_but_pilot_still_blocked(self):
+        entries = [_token_open(25)] + _closes(55, 0.2)
+        entries.append(_entry("MOONBAG_CAPITAL_RECOVERED", 20, {"recovered_usd": 5.0}))
+        report = build_meme_gate_report(entries, now=NOW)
+        self.assertEqual(report["phase"], "CRITERIA_MET")
+        self.assertTrue(report["criteria"]["all_met"])
+        self.assertEqual(report["gate_days_elapsed"], 18.0)
+        # Instrumentation only: pilot remains blocked on owner approval.
+        self.assertTrue(report["pilot"]["blocked"])
+        self.assertIn("owner approval", report["pilot"]["reason"].lower())
+
+    def test_negative_expectancy_blocks(self):
+        entries = [_token_open(25)] + _closes(55, -0.1)
+        report = build_meme_gate_report(entries, now=NOW)
+        self.assertFalse(report["criteria"]["expectancy_ok"])
+        self.assertNotEqual(report["phase"], "CRITERIA_MET")
+        self.assertTrue(any("expectancy" in b.lower() for b in report["blockers"]))
+
+    def test_close_without_pnl_excluded_and_flagged(self):
+        entries = [_token_open(10), _exit(1, 2.0), _exit(1)]  # second close: no pnl
+        report = build_meme_gate_report(entries, now=NOW)
+        self.assertEqual(report["counters"]["closed_trades"], 2)
+        self.assertEqual(report["counters"]["closes_with_pnl"], 1)
+        self.assertEqual(report["counters"]["closes_without_pnl"], 1)
+        self.assertFalse(report["checklist"]["exit_pnl_recorded"])
+        self.assertTrue(report["checklist"]["exit_management_exercised"])
+
+    def test_pre_epoch_and_major_trades_ignored(self):
+        entries = [
+            _exit(40, 99.0),          # before epoch: must not count
+            _token_open(10),          # epoch
+            _entry("POSITION_CLOSED", 1, {"pnl_usd": 50.0, "trade_type": "spot"}),
+            _exit(1, 1.0),
+        ]
+        report = build_meme_gate_report(entries, now=NOW)
+        self.assertEqual(report["counters"]["closes_with_pnl"], 1)
+        self.assertEqual(report["expectancy"]["total_pnl_usd"], 1.0)
+
+    def test_unparseable_timestamps_excluded_not_fatal(self):
+        entries = [_token_open(10), {"timestamp": "not-a-date", "event": "MOONBAG_EXITED", "data": {"net_profit_usd": 5.0}}]
+        report = build_meme_gate_report(entries, now=NOW)
+        self.assertEqual(report["journal"]["excluded_unparseable_timestamp"], 1)
+        self.assertEqual(report["counters"]["closes_with_pnl"], 0)
+
+
+class TestGateJournalReader(unittest.TestCase):
+    def test_corrupt_lines_tolerated_and_counted(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "journal.jsonl"
+            good = _entry("MOONBAG_SNIPE_OPENED", 1, {"approval_source": "USER_APPROVAL_TOKEN"})
+            path.write_text("\n".join([json.dumps(good), "{torn", json.dumps(_exit(0, 1.0))]) + "\n",
+                            encoding="utf-8")
+            entries, corrupt = read_journal_entries(path)
+            self.assertEqual(corrupt, 1)
+            self.assertEqual(len(entries), 2)
+
+
+class TestGateAPI(unittest.TestCase):
+    def setUp(self):
+        from s3ntinel import api
+        from s3ntinel.config import settings
+
+        self.api = api
+        self.tmp = TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self._orig_output_dir = settings.output_dir
+        settings.output_dir = Path(self.tmp.name)
+        self.addCleanup(setattr, settings, "output_dir", self._orig_output_dir)
+        entries = [
+            _entry("MEME_APPROVAL_GRANTED", 2),
+            _entry("MOONBAG_SNIPE_OPENED", 2, {"approval_source": "USER_APPROVAL_TOKEN"}),
+        ]
+        # Re-stamp fixture entries relative to wall-clock now for the live API.
+        real_now = datetime.now(timezone.utc)
+        stamped = []
+        for e in entries:
+            e = dict(e)
+            e["timestamp"] = (real_now - timedelta(days=2)).isoformat()
+            stamped.append(e)
+        (settings.output_dir / "journal.jsonl").write_text(
+            "\n".join(json.dumps(e) for e in stamped) + "\n", encoding="utf-8")
+        self.server = HTTPServer(("127.0.0.1", 0), api.S3ntinelAPIHandler)
+        self.port = self.server.server_address[1]
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.addCleanup(self._stop)
+
+    def _stop(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def test_gate_endpoint_reports_shakedown(self):
+        req = urllib.request.Request(f"http://127.0.0.1:{self.port}/api/meme/gate", method="GET")
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                payload = json.loads(resp.read().decode())
+                status = resp.status
+        except urllib.error.HTTPError as e:
+            status, payload = e.code, json.loads(e.read().decode())
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["phase"], "SHAKEDOWN")
+        self.assertTrue(payload["pilot"]["blocked"])
+
+
+class TestWorkerMoonbagWiring(unittest.TestCase):
+    """_update_active_moonbag: production caller for the Exit Law."""
+
+    def setUp(self):
+        from s3ntinel import api
+        from s3ntinel.modes.sniper import worker
+
+        self.api = api
+        self.worker = worker
+        self.tmp = TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.state_file = Path(self.tmp.name) / "engine_state.json"
+        self._orig_state_file = api.STATE_FILE
+        api.STATE_FILE = self.state_file
+        self.addCleanup(setattr, api, "STATE_FILE", self._orig_state_file)
+
+    def _seed_moonbag(self, status="ACTIVE", price=4.4):
+        from s3ntinel.modes.sniper.executor import MoonbagPosition
+        pos = MoonbagPosition(
+            token_address="MintA", name="Gate Token", symbol="GATE",
+            entry_price_usd=2.0, current_price_usd=2.0, initial_amount_usd=10.0,
+            tokens_total=5.0, tokens_remaining=5.0, capital_recovered=False,
+            highest_price_usd=2.0, trailing_stop_usd=1.5,
+            entry_time="2027-01-01T00:00:00+00:00", status=status,
+        )
+        self.state_file.write_text(json.dumps({
+            "kill_switch": False, "wallet_balance": 100.0,
+            "active_moonbag": pos.to_dict(),
+        }), encoding="utf-8")
+        return pos
+
+    def _state(self):
+        return json.loads(self.state_file.read_text(encoding="utf-8"))
+
+    def test_2x_price_fires_half_sale_and_persists(self):
+        self._seed_moonbag()
+        report = SimpleNamespace(price_usd=4.4, address="MintA")
+        with mock.patch.object(self.worker, "scan_onchain_token", return_value=report) as scan:
+            self.worker._update_active_moonbag()
+        scan.assert_called_once_with("MintA")
+        updated = self._state()["active_moonbag"]
+        self.assertTrue(updated["capital_recovered"])  # 2.2x clears haircut proceeds >= $10
+        self.assertEqual(updated["status"], "FREE_MOONBAG")
+        self.assertAlmostEqual(updated["tokens_remaining"], 2.5)
+
+    def test_closed_position_skips_scan(self):
+        self._seed_moonbag(status="CLOSED")
+        with mock.patch.object(self.worker, "scan_onchain_token") as scan:
+            self.worker._update_active_moonbag()
+        scan.assert_not_called()
+
+    def test_no_moonbag_is_noop(self):
+        self.state_file.write_text(json.dumps({"kill_switch": False}), encoding="utf-8")
+        with mock.patch.object(self.worker, "scan_onchain_token") as scan:
+            self.worker._update_active_moonbag()
+        scan.assert_not_called()
+
+    def test_scan_failure_skips_cycle_without_raising(self):
+        self._seed_moonbag()
+        with mock.patch.object(self.worker, "scan_onchain_token",
+                                 side_effect=RuntimeError("dex down")):
+            self.worker._update_active_moonbag()  # must not raise
+        self.assertEqual(self._state()["active_moonbag"]["status"], "ACTIVE")
+
+
+if __name__ == "__main__":
+    unittest.main()
