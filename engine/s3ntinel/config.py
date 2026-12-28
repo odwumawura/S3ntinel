@@ -6,7 +6,12 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-load_dotenv(BASE_DIR / ".env")
+# override=True is load-bearing (docs/SETUP_PAGE.md): platform env may
+# carry empty placeholders (KEY=) which, with the default override=False,
+# silently shadow real values saved in the file — the exact bug that made
+# saved keys look unsaved in the owner's earlier bot. On Render no .env
+# file ships (git-ignored), so platform env is unaffected there.
+load_dotenv(BASE_DIR / ".env", override=True)
 
 
 @dataclass
