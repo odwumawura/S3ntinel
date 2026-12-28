@@ -12,6 +12,46 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from s3ntinel.api import S3ntinelAPIHandler
 from s3ntinel.modes.sniper import worker as meme_worker
 from s3ntinel.modes.sniper.worker import parse_poll_interval, run_continuous_meme_worker
+from s3ntinel.setup_page import (
+    apply_env_file as _apply_setup_env_file,
+)
+from s3ntinel.setup_page import (
+    default_env_path as _setup_env_path,
+)
+from s3ntinel.setup_page import (
+    parse_setup_form,
+    render_setup_html,
+    update_env as _setup_update_env,
+)
+
+# Local secrets setup page (/setup): sandbox/preview ONLY. Enabled solely
+# by S3NTINEL_SETUP_PAGE=1 (set by the operator when starting a preview
+# server); the flag is never set on the public Render deploy, where the
+# routes 404. Values land in engine/.env (git-ignored); see
+# docs/SETUP_PAGE.md. Counts are logged, values never are.
+_SETUP_PATH = _setup_env_path()
+
+
+_SETUP_LANDING_HTML = """<!doctype html><html lang="en"><head><meta charset="utf-8">
+<title>S3ntinel — sandbox preview</title><style>
+body{background:#0b0e13;color:#dbe4f0;font-family:system-ui,sans-serif;margin:0;padding:32px}
+main{max-width:640px;margin:0 auto}h1{font-size:20px}
+a{display:inline-block;background:#1f6feb;color:#fff;text-decoration:none;
+border-radius:8px;padding:12px 20px;font-size:15px;margin:8px 8px 0 0}
+a.ghost{background:#1a2436}code{background:#1a2436;padding:1px 5px;border-radius:4px}
+p{color:#9fb0c9;font-size:14px}</style></head><body><main>
+<h1>S3ntinel — sandbox preview</h1>
+<p>This preview runs the local engine with the secrets setup page enabled.
+Paste credentials at <code>/setup</code> — they are written to the
+workspace-local <code>engine/.env</code> (git-ignored) and never shown back.</p>
+<a href="/setup">Open secrets setup (/setup)</a>
+<a class="ghost" href="/health">Health JSON</a>
+<a class="ghost" href="/api/status">API status</a>
+</main></body></html>"""
+
+
+def _setup_enabled() -> bool:
+    return os.getenv("S3NTINEL_SETUP_PAGE", "").strip().lower() in ("1", "true", "yes", "on")
 
 
 def _parse_port(raw: str | None) -> int:
@@ -78,12 +118,73 @@ class CombinedHandler(S3ntinelAPIHandler):
         if self.command != "HEAD":
             self.wfile.write(body)
 
+    def _send_html(self, code, body: bytes):
+        self.send_response(code)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
     def do_GET(self):
+        if self.path.split("?", 1)[0] == "/" and _setup_enabled():
+            # Sandbox preview landing (flag-gated): the bare root would
+            # otherwise show health JSON, which renders as a blank page
+            # in the preview browser. Production (flag off) is untouched.
+            self._send_html(200, _SETUP_LANDING_HTML.encode("utf-8"))
+            return
+        if self.path.split("?", 1)[0] == "/setup":
+            if not _setup_enabled():
+                self._send_json(404, {"error": "not found"})
+                return
+            self._send_html(200, render_setup_html(_SETUP_PATH).encode("utf-8"))
+            return
         if self.path in ("/", "/health"):
             code, payload = get_health_payload(CombinedHandler.worker_thread)
             self._send_json(code, payload)
         else:
             super().do_GET()
+
+    def do_POST(self):
+        if self.path.split("?", 1)[0] == "/setup":
+            if not _setup_enabled():
+                self._send_json(404, {"error": "not found"})
+                return
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = 0
+            if length < 0 or length > 65536:
+                self._send_json(413, {"error": "payload too large"})
+                return
+            raw = self.rfile.read(length) if length else b""
+            updates, clears = parse_setup_form(raw)
+            try:
+                summary = _setup_update_env(_SETUP_PATH, updates, clears)
+            except ValueError:
+                self._send_html(400, render_setup_html(
+                    _SETUP_PATH,
+                    error="Could not save: a value contained a newline. "
+                          "Please re-paste single-line values.",
+                ).encode("utf-8"))
+                return
+            except OSError as e:
+                self._send_html(500, render_setup_html(
+                    _SETUP_PATH,
+                    error=f"Could not save (error type: {type(e).__name__}).",
+                ).encode("utf-8"))
+                return
+            # Counts only — submitted values are never logged or echoed.
+            print(f"[setup] saved updated={summary['updated']} "
+                  f"cleared={summary['cleared']} ignored={summary['ignored']}")
+            self._send_html(200, render_setup_html(
+                _SETUP_PATH,
+                message="Saved to engine/.env (git-ignored). "
+                        "Statuses below are masked previews; values are "
+                        "never shown back.",
+            ).encode("utf-8"))
+            return
+        return super().do_POST()
 
     def do_HEAD(self):
         if self.path in ("/", "/health"):
@@ -114,6 +215,12 @@ def start_http_server(port: int):
 def main():
     port = _parse_port(os.getenv("PORT", "10000"))
     interval = parse_poll_interval(os.getenv("MEME_POLL_INTERVAL"))
+
+    # Local .env (sandbox workflow): fill unset-or-empty process values so
+    # keys saved via /setup apply without trampling real platform env.
+    _loaded = _apply_setup_env_file(_SETUP_PATH)
+    if _loaded:
+        print(f"[setup] loaded {_loaded} value(s) from local engine/.env")
 
     print("=" * 65)
     print("   S3NTINEL 24/7 CONTINUOUS MEME HUNTER (RENDER WORKER)")
