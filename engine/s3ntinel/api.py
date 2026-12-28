@@ -247,6 +247,16 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
             self._set_headers(200)
             self.wfile.write(json.dumps({"logs": logs[-30:]}).encode("utf-8"))
 
+        elif self.path == "/api/listing-watch/report":
+            try:
+                from s3ntinel.modes.listing.report import load_listing_report
+                payload = load_listing_report()
+                self._set_headers(200)
+                self.wfile.write(json.dumps(payload).encode("utf-8"))
+            except Exception as e:
+                self._set_headers(500)
+                self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+
         elif self.path == "/api/listing-watch/status":
             try:
                 from s3ntinel.modes.listing.watcher import get_watch_status
