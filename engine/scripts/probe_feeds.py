@@ -97,7 +97,19 @@ def build_probes() -> list[tuple[str, callable]]:
             "freeze_authority": getattr(rep, "freeze_authority", None),
         }
 
+    def announce_probe(venue):
+        # M6.0 venue verification: OK only when an official-domain
+        # endpoint returns a parseable announcement list. A FAIL row
+        # keeps that venue disabled in the listing watcher (fail closed).
+        def _probe():
+            from s3ntinel.modes.listing.announcements import probe_venue
+            return probe_venue(venue)
+        return _probe
+
     probes += [
+        ("announce.binance_official", announce_probe("binance")),
+        ("announce.bitget_official", announce_probe("bitget")),
+        ("announce.okx_official", announce_probe("okx")),
         ("candles.bitget_spot_1h", candles_bitget),
         ("candles.okx_spot_1h", candles_okx),
         ("candles.confirmed_pair_btc", candles_confirmed_pair),

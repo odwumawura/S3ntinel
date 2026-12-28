@@ -247,6 +247,16 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
             self._set_headers(200)
             self.wfile.write(json.dumps({"logs": logs[-30:]}).encode("utf-8"))
 
+        elif self.path == "/api/listing-watch/status":
+            try:
+                from s3ntinel.modes.listing.watcher import get_watch_status
+                payload = get_watch_status()
+                self._set_headers(200)
+                self.wfile.write(json.dumps(payload).encode("utf-8"))
+            except Exception as e:
+                self._set_headers(500)
+                self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+
         elif self.path == "/api/meme/gate":
             # M5 gate tracker: shakedown + paper-evidence report computed
             # live from this process's journal. Instrumentation only —

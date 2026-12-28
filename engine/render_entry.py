@@ -12,6 +12,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from s3ntinel.api import S3ntinelAPIHandler
 from s3ntinel.modes.sniper import worker as meme_worker
 from s3ntinel.modes.sniper.worker import parse_poll_interval, run_continuous_meme_worker
+from s3ntinel.modes.listing.watcher import (
+    parse_listing_enabled,
+    parse_poll_interval as _parse_listing_poll,
+    run_listing_watch_loop,
+)
 from s3ntinel.setup_page import (
     apply_env_file as _apply_setup_env_file,
 )
@@ -237,6 +242,22 @@ def main():
     CombinedHandler.worker_thread = worker_thread
     worker_thread.start()
     print("[render] Background meme hunter daemon started.")
+
+    # 1b. M6 listing-watch shadow thread: only when LISTING_WATCH_ENABLED
+    # (default off; spec §8). Detection/mapping/audit logging only —
+    # no paper entries until M6.2, and no order path exists at all.
+    if parse_listing_enabled(os.getenv("LISTING_WATCH_ENABLED")):
+        listing_interval = _parse_listing_poll(os.getenv("LISTING_POLL_INTERVAL"))
+        listing_thread = threading.Thread(
+            target=run_listing_watch_loop,
+            kwargs={"poll_interval_seconds": listing_interval},
+            daemon=True,
+            name="ListingWatchWorker",
+        )
+        listing_thread.start()
+        print(f"[render] Listing-watch daemon started (poll {listing_interval}s, shadow).")
+    else:
+        print("[render] Listing-watch daemon disabled (LISTING_WATCH_ENABLED unset).")
 
     # 2. Start HTTP server (health + engine API) on main thread
     start_http_server(port)
