@@ -5,7 +5,7 @@ the intent it serves. **Cost: $0** — free-tier-first (§2.25) until the bot
 proves useful and the owner approves spend. No milestone certifies itself:
 each closes only with the evidence listed (quality gates, USER_INTENT §6).
 
-**Order:** M0 → M1 → M2 → M3 → M4 → M5. M6 starts after M3. M7 needs owner
+**Order:** M0 → M1 → M2 → M3 → M4 → M4.1 → M5 → M2.1 → M6. M7 needs owner
 answers (§4.2). M8 after M3. M9 before any sharing/live. M10 last, trigger-based.
 
 ---
@@ -50,6 +50,26 @@ answers (§4.2). M8 after M3. M9 before any sharing/live. M10 last, trigger-base
   surfaced to the user, never silently averaged away.
 - **Evidence:** timestamped feed-health report attached to PR; fixture tests
   per source.
+
+
+## M2.1 — Feed reliability fixes (completed)
+*Intent: §2.9, §2.15; Quality gates 3, 7. Triggered by the first scheduled
+feed-health run (2026-12-27, 8/10 OK): Binance candles HTTP 451 and the
+RugCheck probe FAIL. Owner chose M2.1 before the M6 spec.*
+
+- OKX wired as the majors confirmation source: fallback chain
+  Bitget → OKX → Binance; confirmed pair Bitget+OKX (Binance retained only
+  as last-resort single-source). OKX public candles coped with the
+  `BTCUSDT`→`BTC-USDT` mapping, 1H bar names and the 300-bar cap.
+- RugCheck scanner now parses the real `tokenInfo` shape (with legacy
+  `token`/top-level fallbacks) and treats absent authority keys as
+  UNVERIFIED (fail-closed ≥80 block) — previously missing authorities
+  parsed as `None` and were scored as renounced (fail-open).
+- Feed probe checks the real `authorities_verified` report field (the old
+  `authority_state` check could never pass) and probes OKX candles.
+- Evidence: `docs/FEED_RELIABILITY.md`; 182 tests OK (2 OKX parser + 5
+  RugCheck parsing regression tests added). Live re-verification rides the
+  twice-daily feed-health workflow on GitHub-hosted runners.
 
 ## M3 — Honest backtest & paper trading
 *Intent: §2.5, §2.17, §2.18; Quality gate 4.*
@@ -179,7 +199,7 @@ ideas enter disciplined instead of drifting in (USER_INTENT §2.18 expectancy,
 
 | Candidate | Who pays | Real data needed | Paper test | Kill criteria | Status |
 |---|---|---|---|---|---|
-| Spot trend / breakout | Persistent directional flow; late movers | Binance/Bitget OHLCV (verified M2) | M3 honest backtest + paper; ≥100 trades out-of-sample | Expectancy ≤ 0 after costs | **ACTIVE** (Loop A) |
+| Spot trend / breakout | Persistent directional flow; late movers | Bitget/OKX OHLCV (verified M2, repaired M2.1) | M3 honest backtest + paper; ≥100 trades out-of-sample | Expectancy ≤ 0 after costs | **ACTIVE** (Loop A) |
 | Mean reversion | Overreactors, panic sellers | OHLCV + RSI/Bollinger (verified M2) | Same M3 protocol, regime-tagged separately | Expectancy ≤ 0 after costs | **ACTIVE** baseline |
 | Meme momentum (tight rules) | FOMO chain buyers | DexScreener + RugCheck, fail-closed | M5 gate: 7d shakedown → 14–30d + 50–100 trades, slippage haircut | Gate fail, or expectancy ≤ 0 after costs | **ACTIVE paper** (approval-gated, §2.24) |
 | Funding carry | Leveraged perp traders paying funding | OKX/Bitget funding, OI, spot+perp prices | Delta-neutral paper over ≥30–90d funding data, fees + rebalance costs | Net expectancy ≤ 0, or hedge-break losses breach threshold | CANDIDATE — verify existing module (M2/M3) |

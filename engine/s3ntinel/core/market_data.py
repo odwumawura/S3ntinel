@@ -66,6 +66,51 @@ def fetch_binance_candles(symbol: str = "BTCUSDT", interval: str = "1h", limit: 
 
 
 
+def fetch_okx_candles(symbol: str = "BTCUSDT", interval: str = "1h", limit: int = 500) -> pd.DataFrame:
+    """Fetch public spot candles from OKX REST API.
+
+    OKX is the second cross-confirmation source (M2.1): the global
+    Binance API geo-blocks many hosted runners (HTTP 451 — confirmed by
+    the 2026-12-27 feed-health probe from GitHub Actions), which had
+    silently demoted every confirmation to single-source. OKX answers
+    from the same runners. Response rows are newest-first string arrays:
+    [ts, open, high, low, close, vol, volCcy, volCcyQuote, confirm].
+    The public endpoint caps at 300 bars per request.
+    """
+    if "-" in symbol:
+        inst_id = symbol
+    elif symbol.endswith("USDT"):
+        inst_id = f"{symbol[:-4]}-USDT"
+    else:
+        inst_id = symbol
+    bar = {"1m": "1m", "3m": "3m", "15m": "15m", "30m": "30m", "1h": "1H", "2h": "2H",
+           "4h": "4H", "6h": "6H", "12h": "12H", "1d": "1D", "1w": "1W", "1M": "1M"}.get(interval, interval)
+    capped = min(int(limit), 300)
+    url = f"https://www.okx.com/api/v5/market/candles?instId={inst_id}&bar={bar}&limit={capped}"
+    req = urllib.request.Request(url, headers={"User-Agent": "s3ntinel/1.0"})
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        res = json.loads(resp.read().decode("utf-8"))
+    if str(res.get("code", "")) != "0":
+        raise ValueError(f"OKX candles error for {symbol}: {res.get('msg') or res.get('code')}")
+    raw = res.get("data", [])
+    if not raw:
+        raise ValueError(f"No candle data returned from OKX for {symbol}")
+    rows = []
+    for r in raw:
+        rows.append({
+            "timestamp": int(r[0]),
+            "open": float(r[1]),
+            "high": float(r[2]),
+            "low": float(r[3]),
+            "close": float(r[4]),
+            "volume": float(r[5]),
+        })
+    df = pd.DataFrame(rows)
+    df["datetime"] = pd.to_datetime(df["timestamp"], unit="ms", utc=True)
+    df = df.sort_values("timestamp").reset_index(drop=True)
+    return validate_and_clean_candles(df)
+
+
 def validate_and_clean_candles(df: pd.DataFrame) -> pd.DataFrame:
     """Strict data validation: monotonic time, no duplicates, no future bars."""
     df = df.drop_duplicates(subset=["timestamp"]).sort_values("timestamp").reset_index(drop=True)
@@ -140,11 +185,13 @@ def compute_indicators(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def get_market_candles(symbol: str = "BTCUSDT", timeframe: str = "1h", limit: int = 500) -> pd.DataFrame:
-    """Live candle loader: tries Bitget -> Binance, else raises.
+    """Live candle loader: tries Bitget -> OKX -> Binance, else raises.
 
-    Fail-closed by design: if both live sources fail, MarketDataUnavailable
-    is raised instead of serving synthetic data. Callers must catch it and
-    withhold signals (get_watchlist_candles already skips failed symbols).
+    Fail-closed by design: if every live source fails,
+    MarketDataUnavailable is raised instead of serving synthetic data.
+    Callers must catch it and withhold signals (get_watchlist_candles
+    already skips failed symbols). OKX precedes Binance because the
+    global Binance API geo-blocks hosted runners (HTTP 451, M2.1).
     """
     errors: list[str] = []
     last_exc: Exception | None = None
@@ -153,6 +200,11 @@ def get_market_candles(symbol: str = "BTCUSDT", timeframe: str = "1h", limit: in
         return compute_indicators(df)
     except Exception as e_bg:
         errors.append(f"Bitget: {type(e_bg).__name__}: {e_bg}")
+    try:
+        df = fetch_okx_candles(symbol=symbol, interval=timeframe, limit=limit)
+        return compute_indicators(df)
+    except Exception as e_okx:
+        errors.append(f"OKX: {type(e_okx).__name__}: {e_okx}")
     try:
         df = fetch_binance_candles(symbol=symbol, interval=timeframe, limit=limit)
         return compute_indicators(df)
@@ -198,7 +250,13 @@ def fetch_confirmed_candles(
     limit: int = 100,
     max_deviation_pct: float = 0.5,
 ) -> tuple[pd.DataFrame, dict]:
-    """Fetch from BOTH Bitget and Binance; return (indicators_df, meta).
+    """Fetch from BOTH Bitget and OKX; return (indicators_df, meta).
+
+    Pair change (M2.1): the second source was Binance until the
+    2026-12-27 feed-health probe showed api.binance.com returning
+    HTTP 451 (geo-block) from GitHub-hosted runners — every cloud
+    confirmation had silently degraded to single-source. OKX is the
+    reachable second source from the same environments.
 
     Cross-confirmation (M2, USER_INTENT §2.9): `meta["confirmed"]` is True
     only when both independent sources returned data, their latest closes
@@ -211,7 +269,7 @@ def fetch_confirmed_candles(
     errors: list[str] = []
     for name, fn, kw in (
         ("bitget", fetch_bitget_candles, {"granularity": timeframe}),
-        ("binance", fetch_binance_candles, {"interval": timeframe}),
+        ("okx", fetch_okx_candles, {"interval": timeframe}),
     ):
         try:
             raw_by_source[name] = fn(symbol=symbol, limit=limit, **kw)
@@ -221,7 +279,7 @@ def fetch_confirmed_candles(
         raise MarketDataUnavailable(
             f"Market data unavailable for {symbol}: " + "; ".join(errors)
         )
-    primary = "bitget" if "bitget" in raw_by_source else "binance"
+    primary = "bitget" if "bitget" in raw_by_source else "okx"
     df = compute_indicators(raw_by_source[primary])
     meta: dict = {
         "confirmed": False,
@@ -233,11 +291,11 @@ def fetch_confirmed_candles(
     }
     if len(raw_by_source) == 2:
         bg = raw_by_source["bitget"].iloc[-1]
-        bn = raw_by_source["binance"].iloc[-1]
-        bg_close, bn_close = float(bg["close"]), float(bn["close"])
+        ok = raw_by_source["okx"].iloc[-1]
+        bg_close, ok_close = float(bg["close"]), float(ok["close"])
         if bg_close > 0:
-            meta["deviation_pct"] = round(abs(bn_close - bg_close) / bg_close * 100.0, 4)
-        skew_ms = abs(int(bg["timestamp"]) - int(bn["timestamp"]))
+            meta["deviation_pct"] = round(abs(ok_close - bg_close) / bg_close * 100.0, 4)
+        skew_ms = abs(int(bg["timestamp"]) - int(ok["timestamp"]))
         meta["ts_skew_ms"] = skew_ms
         fresh_ok = skew_ms <= 2 * _INTERVAL_MS.get(timeframe, 3_600_000)
         meta["confirmed"] = bool(

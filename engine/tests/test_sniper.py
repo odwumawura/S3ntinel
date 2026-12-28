@@ -24,7 +24,10 @@ def _mocked_upstreams():
         "liquidity": {"usd": 50000}, "fdv": 1000000, "volume": {"h24": 90000},
         "pairAddress": "pair-bonk", "dexId": "raydium",
     }]}).encode()
-    rug = json.dumps({"token": {}, "markets": [{"lp": {"lpLockedPct": 95.0}}]}).encode()
+    rug = json.dumps({
+        "tokenInfo": {"mintAuthority": None, "freezeAuthority": None},
+        "markets": [{"lp": {"lpLockedPct": 95.0}}],
+    }).encode()
 
     def fake(req, timeout=None):
         url = req.full_url if hasattr(req, "full_url") else str(req)
@@ -63,6 +66,7 @@ class TestSniperMode(unittest.TestCase):
         self.assertIsInstance(report.risk_score, int)
         self.assertIn(report.risk_level, ("SAFE", "CAUTION", "RISKY", "CRITICAL_RUG"))
         self.assertFalse(report.is_honeypot)
+        self.assertTrue(report.authorities_verified)
 
     def test_moonbag_executor_lifecycle(self):
         executor = MoonbagSniperExecutor(max_micro_risk_usd=10.0)
@@ -100,6 +104,89 @@ class TestSniperMode(unittest.TestCase):
         self.assertEqual(ev2["action"], "MOONBAG_EXITED")
         self.assertGreater(ev2["net_profit_usd"], 0.0)
 
+
+
+def _dex_bytes():
+    return json.dumps({"pairs": [{
+        "baseToken": {"name": "Bonk", "symbol": "BONK", "address": "MintA"},
+        "chainId": "solana", "priceUsd": "0.00002",
+        "liquidity": {"usd": 50000}, "fdv": 1000000, "volume": {"h24": 90000},
+        "pairAddress": "pair-bonk", "dexId": "raydium",
+    }]}).encode()
+
+
+def _rug_router(rug_payload=None, rug_exc=None):
+    def fake(req, timeout=None):
+        url = req.full_url if hasattr(req, "full_url") else str(req)
+        if "dexscreener" in url:
+            return _FakeResp(_dex_bytes())
+        if rug_exc is not None:
+            raise rug_exc
+        return _FakeResp(json.dumps(rug_payload or {}).encode())
+    return fake
+
+
+class TestRugCheckParsing(unittest.TestCase):
+    """M2.1: RugCheck authority parsing must fail closed.
+
+    Regression context: the scanner read only rug_data["token"] while
+    RugCheck reports carry tokenInfo — authorities always parsed as
+    None and were scored as "renounced" (fail-open). Absent keys must
+    now score as UNVERIFIED (>=80 hard block), never as renounced.
+    """
+
+    def _scan(self, rug_payload=None, rug_exc=None):
+        with mock.patch.object(scanner.urllib.request, "urlopen",
+                               side_effect=_rug_router(rug_payload, rug_exc)):
+            return scan_onchain_token("MintA")
+
+    def test_tokeninfo_both_renounced_verified(self):
+        report = self._scan({
+            "tokenInfo": {"mintAuthority": None, "freezeAuthority": None},
+            "markets": [{"lp": {"lpLockedPct": 95.0}}],
+        })
+        self.assertTrue(report.authorities_verified)
+        self.assertEqual(report.risk_score, 10)
+        self.assertTrue(any("Renounced" in g for g in report.green_flags))
+        self.assertFalse(report.is_honeypot)
+
+    def test_tokeninfo_freeze_active_is_honeypot(self):
+        report = self._scan({
+            "tokenInfo": {"mintAuthority": None, "freezeAuthority": "SomeAddr111"},
+            "markets": [{"lp": {"lpLockedPct": 95.0}}],
+        })
+        self.assertTrue(report.authorities_verified)
+        self.assertTrue(report.is_honeypot)
+        self.assertEqual(report.risk_score, 50)  # base 10 + freeze 40
+        self.assertTrue(any("Freeze Authority is ACTIVE" in r for r in report.red_flags))
+
+    def test_absent_authority_keys_block_not_renounced(self):
+        report = self._scan({"tokenInfo": {}, "markets": [{"lp": {"lpLockedPct": 95.0}}]})
+        self.assertFalse(report.authorities_verified)
+        self.assertGreaterEqual(report.risk_score, 80)  # executor hard block
+        self.assertFalse(any("Renounced" in g or "No Freeze Authority" in g
+                             for g in report.green_flags))
+        self.assertTrue(any("missing mint/freeze" in r for r in report.red_flags))
+
+    def test_legacy_token_shape_and_top_level_shape_still_parse(self):
+        legacy = self._scan({
+            "token": {"mintAuthority": None, "freezeAuthority": None},
+            "markets": [{"lp": {"lpLockedPct": 95.0}}],
+        })
+        self.assertTrue(legacy.authorities_verified)
+        top = self._scan({
+            "mintAuthority": None, "freezeAuthority": None,
+            "markets": [{"lp": {"lpLockedPct": 95.0}}],
+        })
+        self.assertTrue(top.authorities_verified)
+
+    def test_http_error_is_unverified_with_diagnostic(self):
+        import urllib.error
+        err = urllib.error.HTTPError("https://api.rugcheck.xyz/x", 429, "Too Many Requests", {}, None)
+        report = self._scan(rug_exc=err)
+        self.assertFalse(report.authorities_verified)
+        self.assertGreaterEqual(report.risk_score, 80)
+        self.assertTrue(any("HTTP 429" in r for r in report.red_flags))
 
 if __name__ == "__main__":
     unittest.main()

@@ -29,7 +29,7 @@ class TestWatchlistScanner(unittest.TestCase):
         # Offline-deterministic: market data must never secretly depend on
         # live network (or on fabricated fallback data) in tests.
         with patch("s3ntinel.core.market_data.fetch_bitget_candles", side_effect=_fake_fetch), \
-             patch("s3ntinel.core.market_data.fetch_binance_candles", side_effect=_fake_fetch):
+             patch("s3ntinel.core.market_data.fetch_okx_candles", side_effect=_fake_fetch):
             snapshots = scanner.scan()
 
         self.assertIsInstance(snapshots, list)
@@ -47,7 +47,7 @@ class TestWatchlistScanner(unittest.TestCase):
             self.assertIn(snap.signal, (-1, 0, 1))
             # M2: identical dual-source fixtures must confirm.
             self.assertTrue(snap.confirmed)
-            self.assertEqual(set(snap.data_sources or []), {"bitget", "binance"})
+            self.assertEqual(set(snap.data_sources or []), {"bitget", "okx"})
             self.assertEqual(snap.price_deviation_pct, 0.0)
 
 

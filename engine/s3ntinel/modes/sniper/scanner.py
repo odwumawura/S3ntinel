@@ -25,6 +25,10 @@ class TokenAuditReport:
     is_honeypot: bool
     red_flags: list[str]
     green_flags: list[str]
+    # True only when RugCheck's report actually contained both authority
+    # fields (present-null = renounced is verified; absent = unknown).
+    # Consumers (feed probe) must check this, not the raw None fields.
+    authorities_verified: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -105,21 +109,38 @@ def scan_onchain_token(token_address: str) -> TokenAuditReport:
     # 2. Query RugCheck for Mint, Freeze, and Authority Checks (Solana / EVM)
     rug_data: dict = {}
     rug_ok = False
+    rug_error: str | None = None
     try:
         url = f"https://api.rugcheck.xyz/v1/tokens/{clean_addr}/report"
         req = urllib.request.Request(url, headers=ua)
         with urllib.request.urlopen(req, timeout=8) as resp:
             rug_data = json.loads(resp.read().decode("utf-8"))
         rug_ok = isinstance(rug_data, dict)
-    except Exception:
+    except urllib.error.HTTPError as e:
+        rug_error = f"HTTP {e.code}"
+        rug_data = {}
+        rug_ok = False
+    except Exception as e:
+        rug_error = type(e).__name__
         rug_data = {}
         rug_ok = False
 
-    token_info = rug_data.get("token", {}) if rug_ok else {}
-    if not isinstance(token_info, dict):
-        token_info = {}
-    mint_auth = token_info.get("mintAuthority")
-    freeze_auth = token_info.get("freezeAuthority")
+    # Authority fields live under "tokenInfo" in RugCheck's report shape;
+    # other shapes put them under "token" or at top level — check all
+    # three, and distinguish "key present, value null" (= renounced,
+    # verified) from "key absent" (= unknown, NOT renounced). The old
+    # parser read only "token", missed tokenInfo entirely, and scored
+    # the resulting None as renounced — fail-open (fixed in M2.1 after
+    # the feed probe flagged unknown-authority reports).
+    def _authority(key: str) -> tuple[bool, Any]:
+        for container in (rug_data.get("tokenInfo"), rug_data.get("token"), rug_data):
+            if isinstance(container, dict) and key in container:
+                return True, container.get(key)
+        return False, None
+
+    mint_found, mint_auth = _authority("mintAuthority")
+    freeze_found, freeze_auth = _authority("freezeAuthority")
+    authorities_verified = bool(rug_ok and mint_found and freeze_found)
 
     # Fallback to tokenMeta if name wasn't in DexScreener
     if name == "Unknown Token" and rug_ok:
@@ -144,9 +165,14 @@ def scan_onchain_token(token_address: str) -> TokenAuditReport:
     if not rug_ok:
         # Unknown authorities are NOT renounced authorities (audit B1).
         score += 70
-        red_flags.append("RugCheck unavailable — mint/freeze authorities UNVERIFIED (unknown is not renounced).")
-        mint_auth = None
-        freeze_auth = None
+        detail = f" ({rug_error})" if rug_error else ""
+        red_flags.append(f"RugCheck unavailable{detail} — mint/freeze authorities UNVERIFIED (unknown is not renounced).")
+    elif not authorities_verified:
+        # Report parsed, but authority keys were absent (shape drift or
+        # truncated payload). Absent is NOT renounced: block exactly
+        # like unavailable (base 10 + 70 reaches the executor hard block).
+        score += 70
+        red_flags.append("RugCheck report missing mint/freeze authority fields — UNVERIFIED (unknown is not renounced).")
     else:
         # Check Mint Authority (Can developer print infinite supply?)
         if mint_auth is not None:
@@ -216,4 +242,5 @@ def scan_onchain_token(token_address: str) -> TokenAuditReport:
         is_honeypot=is_honeypot,
         red_flags=red_flags,
         green_flags=green_flags,
+        authorities_verified=authorities_verified,
     )
