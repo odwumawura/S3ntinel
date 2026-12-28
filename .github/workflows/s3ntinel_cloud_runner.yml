@@ -1,9 +1,10 @@
 name: S3ntinel 24/7 Cloud Market Runner
 
 on:
-  schedule:
-    # Runs every 30 minutes at off-peak minutes (:17 and :47) to avoid top-of-the-hour queue delay
-    - cron: '17,47 * * * *'
+  # SCHEDULE REMOVED (GitHub-cron-delay migration, docs/RENDER_RUNTIME.md):
+  # the primary majors tick is Render-resident (start_daemon thread in
+  # engine/render_entry.py). This workflow remains as a MANUAL fallback
+  # only — re-adding a schedule here would double-tick alongside Render.
   workflow_dispatch: # Allows manual trigger and mode filtering via "Run workflow" button
     inputs:
       mode:

@@ -23,6 +23,44 @@ from s3ntinel.execution.operating_mode import AUTONOMOUS, auto_exec_allowed, get
 from s3ntinel.risk.manager import RiskManager
 from s3ntinel.strategies.breakout import MomentumBreakout
 
+# --- Render-resident tick loop status (GitHub-cron migration) ---
+# The majors tick moved from GitHub Actions cron (best-effort delays of
+# minutes-to-hours) into the Render process as a thread calling
+# start_daemon(); see docs/RENDER_RUNTIME.md. Status is module-level so
+# /health and /api/status can report lag honestly instead of hiding it.
+DEFAULT_TICK_INTERVAL_SECONDS = 1800  # parity with the old :17/:47 cron
+
+_TICK_STATUS: dict = {
+    "started_at": None,
+    "interval_seconds": None,
+    "last_tick_at": None,
+    "last_success_at": None,
+    "cycles_completed": 0,
+    "consecutive_errors": 0,
+    "last_error_type": None,
+}
+
+
+def parse_tick_interval(raw) -> int:
+    """Validated MAJORS_TICK_INTERVAL_SECONDS: garbage ⇒ 1800, clamp [60, 3600]."""
+    try:
+        value = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return DEFAULT_TICK_INTERVAL_SECONDS
+    return max(60, min(3600, value))
+
+
+def majors_tick_enabled(raw) -> bool:
+    """Default ON (Render is primary); explicit 0/false/no/off disables."""
+    if raw is None:
+        return True
+    return str(raw).strip().lower() not in ("0", "false", "no", "off")
+
+
+def get_tick_status() -> dict:
+    return dict(_TICK_STATUS)
+
+
 journal = ExecutionJournal()
 risk_manager = RiskManager(settings)
 dispatcher = AlertDispatcher(settings)
@@ -365,14 +403,37 @@ def run_daemon_tick(auto_exec: bool = False) -> dict:
     }
 
 
-def start_daemon(interval_seconds: int = 60, auto_exec: bool = False):
+def start_daemon(interval_seconds: int = DEFAULT_TICK_INTERVAL_SECONDS,
+                 auto_exec: bool = False, max_cycles: int | None = None,
+                 _tick_fn=None, _sleep_fn=None):
+    """Loop calling run_daemon_tick, tracking lag honestly in _TICK_STATUS.
+
+    auto_exec stays False for the Render thread: execution authority is
+    the engine's own gate (can_auto_exec), the legacy flag only ever
+    produced refusal-journal noise (see run_daemon_tick).
+    """
+    tick_fn = _tick_fn or run_daemon_tick
+    sleep_fn = _sleep_fn or time.sleep
+    _TICK_STATUS["started_at"] = time.time()
+    _TICK_STATUS["interval_seconds"] = int(interval_seconds)
     print(f"[daemon] Starting S3ntinel Multi-Asset Daemon (poll interval: {interval_seconds}s, auto_exec={auto_exec})...")
+    cycles = 0
     while True:
+        _TICK_STATUS["last_tick_at"] = time.time()
         try:
-            run_daemon_tick(auto_exec=auto_exec)
+            tick_fn(auto_exec=auto_exec)
+            _TICK_STATUS["last_success_at"] = time.time()
+            _TICK_STATUS["consecutive_errors"] = 0
+            _TICK_STATUS["last_error_type"] = None
         except Exception as e:
-            print(f"[daemon error] Unhandled loop exception: {e}")
-        time.sleep(interval_seconds)
+            _TICK_STATUS["consecutive_errors"] += 1
+            _TICK_STATUS["last_error_type"] = type(e).__name__
+            print(f"[daemon error] Unhandled loop exception ({type(e).__name__})")
+        cycles += 1
+        _TICK_STATUS["cycles_completed"] = cycles
+        if max_cycles is not None and cycles >= max_cycles:
+            return
+        sleep_fn(interval_seconds)
 
 
 if __name__ == "__main__":
