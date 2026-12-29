@@ -146,7 +146,7 @@ shield. Replaces today's per-mode duplication.
 | **Memes** | Scan/audit/approve/execute, moonbag, **hunt results (no seeds)**, **tracked tokens**, meme-gate criteria card | sniper/*, meme/gate, *new tracked read API* |
 | **Listing Watch** | Enabled/venues/last poll, candidate counts, paper positions, judge report (`NOT_STARTED→PASS\|KILLED`, `pilot_blocked` badge always visible) | listing-watch/status+report |
 | **Journal & Reports** | Filterable timeline, summary stats, `/api/report` download/view, gate criteria progress | journal, journal/summary, report |
-| **Learning** | Learner state + insights; **M8 proposal-queue slot** (empty-state until M8) | brain/learning* |
+| **Learning** (inside Majors, D1) | Learner state + insights; **M8 proposal-queue slot** (empty-state until M8), promoted to own view at M8 | brain/learning* |
 | **System** | Feed-health rows (`docs/FEED_HEALTH.md` data via new read endpoint), worker ages, failover decision/reason, env-presence checklist (names only, never values) | *new system endpoint* |
 | **Settings** | Operating mode, enabled types (futures disabled-with-reason until M7), risk sliders/presets, execution-mode request, pace (wire or remove — see D3) | operating-mode, risk/config, execution-mode |
 
@@ -207,18 +207,30 @@ No new engine features in UI-1…UI-5 except §2.4 read endpoints; no auth
 beyond the existing guarded execution-mode request; Telegram bot UX
 unchanged.
 
-## 3. Owner decisions needed
+## 3. Decisions
 
-- **D1 IA:** approve the 8-view structure (§2.2), or fold Learning into
-  Majors / merge Journal into Overview?
-- **D2 Orphan service:** retire the Vercel `api/hunt.js` service
-  (dashboard never calls it), or keep as public fallback?
-- **D3 Pace selector:** wire `tradingPace` to a real engine setting or
-  remove the control? (Currently STUB.)
-- **D4 Simulator:** keep the Moonbag walkthrough (labeled/quarantined), or
-  move it into the Handbook as a static explainer?
-- **D5 Browser-direct data:** confirm removal — header price/FNG must come
-  from the engine (may show "unknown" if engine has no value yet, per F3).
+Agent recommendations recorded 2026-12-29 (owner asked for recommendations;
+lock in by merging this PR, object to any line):
+
+- **D1 IA — Fold Learning into Majors (7 views).** Overview, Majors
+  (incl. learning panel), Memes, Listing Watch, Journal & Reports,
+  System, Settings. Journal stays separate (audit evidence ≠ status).
+  Learning becomes its own view only when M8's proposal queue lands;
+  build it as a separable component from day one.
+- **D2 — Retire the Vercel `api/hunt.js` service** (routing removed in
+  UI-1; engine `/api/sniper/hunt` is canonical). Rationale: dashboard
+  never calls it; duplicate implementations already caused audit
+  bugs B6/B8; git history preserves the code.
+- **D3 — Remove the pace selector.** No intent/milestone defines pace
+  semantics; inventing engine behavior to justify a toggle is fake
+  feature work. Mode + types + risk sliders are the control surface.
+- **D4 — Keep the Moonbag simulator, labeled + quarantined**
+  ("SIMULATOR — teaching aid, no orders", visually separated from
+  Execute). UI-3 must verify its math against the executor's actual
+  2× moonbag rules; drift ⇒ fix or cut.
+- **D5 — Engine-only truth.** Browser-direct BTC price/FNG removed;
+  header values come from the engine or render explicit *unknown*
+  (real-data law, F3).
 
 ## Appendix — endpoint coverage (30 distinct engine paths, dashboard use)
 
