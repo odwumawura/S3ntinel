@@ -221,5 +221,70 @@ class TestShadowCycle(unittest.TestCase):
         self.assertEqual(self.log.records(), [])
 
 
+
+import urllib.error as _urllib_error
+from unittest import mock as _mock
+
+from s3ntinel.modes.listing import announcements as _ann_mod
+from s3ntinel.modes.listing.announcements import fetch_venue_announcements
+
+
+def _bitget_payload():
+    """Real Bitget v3 shape (live-fetched 2026-12-29, data.list schema)."""
+    return {
+        "code": "00000", "msg": "success", "requestTime": 1798549655402,
+        "data": {"list": [
+            {"annId": "12560603904558", "annDesc": "coin_listings",
+             "annTitle": "Bitget spot copy trade now supports rBHE/USDT",
+             "annType": "coin_listings", "annSubType": "copy_trading",
+             "createdTime": "1798515660081", "language": "en_US",
+             "annUrl": "https://www.bitget.com/en/support/articles/12560603904558"},
+            {"annId": "12560603999999", "annDesc": "coin_listings",
+             "annTitle": "Bitget Will List XYZ (XYZUSDT)",
+             "annType": "coin_listings", "annSubType": "spot",
+             "createdTime": "1798540000000", "language": "en_US",
+             "annUrl": "https://www.bitget.com/en/support/articles/12560603999999"},
+            {"annId": "12560603988888", "annDesc": "symbol_delisting",
+             "annTitle": "Bitget to delist ABC/USDT trading pair",
+             "annType": "symbol_delisting", "annSubType": "trading_pair_delisting",
+             "createdTime": "1798530000000", "language": "en_US",
+             "annUrl": "https://www.bitget.com/en/support/articles/12560603988888"},
+        ], "cursor": "12560603904558"},
+    }
+
+
+class TestBitgetParser(unittest.TestCase):
+    def test_official_v3_shape_and_kinds(self):
+        anns = parse_announcements("bitget", _bitget_payload())
+        self.assertEqual(len(anns), 3)
+        self.assertEqual(anns[0].announcement_id, "12560603904558")
+        self.assertIn("support/articles/12560603904558", anns[0].url)
+        self.assertIsNotNone(anns[0].published_at)
+        # copy-trading enablement is NOT a listing (real-feed trap)
+        self.assertEqual(classify_kind(anns[0].title, anns[0].excerpt), "other")
+        self.assertEqual(classify_kind(anns[1].title, anns[1].excerpt), "list")
+        self.assertEqual(classify_kind(anns[2].title, anns[2].excerpt), "delist")
+        self.assertEqual(extract_symbol(anns[1].title, anns[1].excerpt), "XYZ")
+
+    def test_legacy_data_list_shape(self):
+        payload = {"code": "00000", "data": [_bitget_payload()["data"]["list"][1]]}
+        anns = parse_announcements("bitget", payload)
+        self.assertEqual(len(anns), 1)
+        self.assertEqual(anns[0].announcement_id, "12560603999999")
+
+    def test_primary_candidate_is_official_docs_endpoint(self):
+        first = _ann_mod.VENUE_ENDPOINTS["bitget"][0]
+        self.assertIn("api.bitget.com/api/v3/public/annoucements", first["url"])
+        self.assertIn("annType=coin_listings", first["url"])
+
+    def test_fetch_falls_back_to_second_candidate(self):
+        err = _urllib_error.HTTPError("https://api.bitget.com/x", 404, "Not Found", {}, None)
+        with _mock.patch.object(_ann_mod, "_http_json",
+                                side_effect=[err, _bitget_payload()]) as mock_http:
+            anns, endpoint = fetch_venue_announcements("bitget")
+        self.assertEqual(len(anns), 3)
+        self.assertEqual(endpoint, _ann_mod.VENUE_ENDPOINTS["bitget"][1]["url"])
+        self.assertEqual(mock_http.call_count, 2)
+
 if __name__ == "__main__":
     unittest.main()

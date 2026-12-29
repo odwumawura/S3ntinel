@@ -11,11 +11,12 @@ Endpoint knowledge, honestly labelled:
   (``/bapi/composite/v1/public/cms/article/list/query``) is the site's
   own announcement feed; parser targets its catalogs/articles shape
   defensively (also accepts flatter list shapes).
-- OKX / Bitget: no confirmed machine-readable official endpoint is
-  assumed here. Candidates below are *probe hypotheses* on official
-  domains; if the live probe cannot verify one returning a parseable
-  announcement list, that venue remains disabled until a verified
-  endpoint is added (spec §10 expansion gate applies to fixing this too).
+- OKX: verified live 2026-12-28 (feed probe OK, /api/v5/support/announcements).
+- Bitget: official API-docs endpoint found 2026-12-29 —
+  GET https://api.bitget.com/api/v3/public/annoucements (the docs'
+  own spelling) with annType=coin_listings; live response shape
+  confirmed (data.list[] of annId/annTitle/annUrl/annType/createdTime).
+  The probe row re-verifies it from GitHub-hosted runners post-merge.
 """
 from __future__ import annotations
 
@@ -48,9 +49,13 @@ VENUE_ENDPOINTS: dict[str, list[dict[str, Any]]] = {
          "method": "GET", "json": None},
     ],
     "bitget": [
-        {"url": "https://www.bitget.com/api/v2/public/announcements",
+        # Official docs endpoint (note Bitget's own "annoucements"
+        # spelling in the v3 path). annType=coin_listings is the
+        # purpose-built listings feed; subtypes: spot/futures/margin/
+        # copy_trading (copy-trading items classify as "other").
+        {"url": "https://api.bitget.com/api/v3/public/annoucements?language=en_US&annType=coin_listings&limit=10",
          "method": "GET", "json": None},
-        {"url": "https://www.bitget.com/api/v1/public/announcements",
+        {"url": "https://api.bitget.com/api/v3/public/announcements?language=en_US&limit=10",
          "method": "GET", "json": None},
     ],
 }
@@ -93,10 +98,10 @@ def _norm_ts(value: Any) -> str | None:
     return text or None
 
 
-_TITLE_KEYS = ("title", "name", "subject", "headline")
+_TITLE_KEYS = ("title", "name", "subject", "headline", "annTitle")
 _ID_KEYS = ("code", "articleId", "announcementId", "id", "annId")
-_URL_KEYS = ("url", "link", "href")
-_DATE_KEYS = ("releaseDate", "publishTime", "publishedAt", "ctime", "createdAt", "date")
+_URL_KEYS = ("url", "link", "href", "annUrl")
+_DATE_KEYS = ("releaseDate", "publishTime", "publishedAt", "ctime", "createdAt", "date", "createdTime")
 
 
 def _first(d: dict, keys: tuple[str, ...]) -> Any:
@@ -174,9 +179,41 @@ def parse_generic_payload(payload: Any, venue: str) -> list[Announcement]:
     return found[:50]
 
 
+def parse_bitget_payload(payload: Any, venue: str = "bitget") -> list[Announcement]:
+    """Bitget v3 shape: data.list[] (Dec-2026 corrected schema; the
+    legacy data[] list shape is also accepted). Excerpt carries
+    annType/annSubType so classify_kind can route copy_trading items
+    to "other" instead of treating them as listings."""
+    out: list[Announcement] = []
+    data = payload.get("data") if isinstance(payload, dict) else None
+    items: list = []
+    if isinstance(data, dict):
+        items = [x for x in (data.get("list") or []) if isinstance(x, dict)]
+    elif isinstance(data, list):
+        items = [x for x in data if isinstance(x, dict)]
+    elif isinstance(payload, list):
+        items = [x for x in payload if isinstance(x, dict)]
+    for art in items:
+        title = str(art.get("annTitle") or "").strip()
+        ann_id = art.get("annId") or art.get("annUrl")
+        if not title or ann_id is None:
+            continue
+        excerpt = " ".join(str(art.get(k) or "") for k in ("annType", "annSubType")).strip()
+        out.append(Announcement(
+            venue=venue, announcement_id=str(ann_id), title=title,
+            url=str(art.get("annUrl") or ""),
+            published_at=_norm_ts(art.get("createdTime")),
+            excerpt=excerpt[:500],
+        ))
+    return out
+
+
 def parse_announcements(venue: str, payload: Any) -> list[Announcement]:
     if venue == "binance":
         anns = parse_binance_payload(payload, venue)
+        return anns or parse_generic_payload(payload, venue)
+    if venue == "bitget":
+        anns = parse_bitget_payload(payload, venue)
         return anns or parse_generic_payload(payload, venue)
     return parse_generic_payload(payload, venue)
 
@@ -224,8 +261,12 @@ _LIST_WORDS = ("will list", "to list", "listing", "lists ", "now available", "wi
 
 
 def classify_kind(title: str, excerpt: str = "") -> str:
-    """list | delist | other — delist checked first (safety bias)."""
+    """list | delist | other — copy-trading notices first (they are
+    enablements for already-listed tokens, not listings), then delist
+    (safety bias), then list."""
     text = f"{title} {excerpt}".lower()
+    if "copy trade" in text or "copy_trading" in text:
+        return "other"
     if any(w in text for w in _DELIST_WORDS):
         return "delist"
     if any(w in text for w in _LIST_WORDS):
