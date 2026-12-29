@@ -5,7 +5,7 @@ feed-health run was created ~4h after its slot, and the majors tick
 (`17,47 * * * *`) rode the same scheduler. Delays silently stretch the
 30-min tick cadence and every run was a fresh process. The majors tick
 now runs **inside the Render process** on a clock we control; GitHub
-cron is a manual fallback only. (Meme worker and listing watcher were
+cron survives only as a *smart fallback* (below). (Meme worker and listing watcher were
 already Render-resident threads; feed-health stays on GitHub — reporting
 only, delays harmless.)
 
@@ -58,14 +58,34 @@ the one service add CPU/memory bursts (tick collectors), not hours.
 - Loop errors are recorded by exception *type* only (consecutive-error
   counter in status), consistent with the setup page's logging hygiene.
 
-## GitHub cloud runner: manual fallback
+## GitHub cloud runner: smart failover (not a second driver)
 
-`.github/workflows/s3ntinel_cloud_runner.yml` schedule removed; it
-remains dispatchable manually ("Run workflow") for disaster recovery
-only. Re-adding a cron there would double-tick alongside Render. The
-workflow still commits state/journal back to git when manually run;
-the Render process persists via Neon (shared settings/journal sync)
-+ ephemeral local files.
+The workflow has no schedule; an external cron dispatches it every
+~30 min. Its first step is now the **failover gate**
+(`engine/scripts/render_failover_gate.py`), which reads Render's
+`/health` (`RENDER_HEALTH_URL`, repo-variable overridable):
+
+| Render tick state | Gate decision | GitHub behaviour |
+|---|---|---|
+| Fresh (age ≤ 3600s, cycles ≥ 1) | `render_fresh` | **Stands down** — no tick, no Telegram, no DB writes. Render is sole driver |
+| Stale / starting / tick absent / unreachable | `fallback` | Runs the tick itself; alerts Telegram (deduped: ≤1 per 6h episode, state persisted via the workflow's git state-commit) |
+| Fresh again after a fallback episode | `render_fresh` + recovery | One "RENDER RECOVERED" notice, then silence |
+
+Manual override: dispatch input `force_tick=true` runs the tick even
+when Render is fresh. If the gate step itself errors, its outputs are
+empty, which the tick step's condition treats as fallback (paper-safe
+direction). Overlap race: if Render recovers mid-fallback-tick, one
+cycle may double-tick in GitHub+Render — paper-only today; a Neon
+lease/heartbeat would be required before any live pilot (M9/M10).
+
+Scope limits: the fallback covers the **majors tick only**. Meme
+worker and listing watcher remain Render-resident; their staleness
+surfaces via `/health` (DEGRADED + ages) and the failover alert text
+directs checking them, but GitHub does not run their loops.
+
+**Owner setup:** keep the external cron dispatching the workflow every
+~30 min — it is now the fallback's heartbeat trigger, and it standing
+down silently when Render is healthy is the design, not a fault.
 
 ## Persistence caveat (unchanged, now more relevant)
 
@@ -90,10 +110,10 @@ previously deferred item (owner word pending).
 
 ## Evidence
 
-11 new tests (`test_tick_loop.py`): interval/enable parsers, loop
+11 new tests (`test_tick_loop.py`) + 10 failover-gate tests (`test_failover_gate.py`: decision table, 6h alert dedupe, recovery transition, 503-body parsing, GITHUB_OUTPUT/state writing); full suite **248 OK**: interval/enable parsers, loop
 status accounting (success + error paths with injected fakes),
 keepalive interval clamp + URL resolution + loop cycles, health gating
 (legacy unchanged without tick thread; fresh tick healthy; stale/dead
-tick → 503). Full suite **234 OK**; critical ruff clean. Live preview
+tick → 503). Critical ruff clean. Live preview
 verified: `/health` and `/api/status` expose `majors_tick` from the
 running process.
