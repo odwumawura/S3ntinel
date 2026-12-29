@@ -399,12 +399,19 @@ def get_watch_status(log: CandidateLog | None = None) -> dict[str, Any]:
                         "closed": len(_t.closed_positions())}
     except Exception:
         pass
+    records = (log or CandidateLog()).records()
+    recent = [
+        {k: r.get(k) for k in ("ts", "candidate_id", "venue", "kind", "title",
+                                "url", "published_at", "symbol", "contract", "event")}
+        for r in reversed([r for r in records if r.get("event") == "DETECTED"][-8:])
+    ]
     return {
         "enabled": cfg["enabled"],
         "poll_interval_seconds": cfg["poll_interval_seconds"],
         "venues": cfg["venues"],
         "min_liquidity_usd": cfg["min_liquidity_usd"],
-        "phase": "SHADOW_M6_1",
+        "phase": "WATCHING" if cfg["enabled"] else "READY",
+        "recent_candidates": recent,
         "runtime": {k: _STATUS[k] for k in ("started_at", "last_cycle_at", "cycles_completed")},
         "venue_runtime": _STATUS["venues"],
         "candidate_counts": (log or CandidateLog()).counts(),

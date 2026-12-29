@@ -1,5 +1,6 @@
 from __future__ import annotations
 import json
+import os
 import re
 import sys
 import threading
@@ -7,6 +8,7 @@ import time
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 # Add package root to sys.path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -35,6 +37,62 @@ from s3ntinel.execution.operating_mode import (
 )
 
 journal = ExecutionJournal()
+
+# --- UI rebuild read endpoints (cache: upstreams are slow/rate-limited) ---
+_CHART_CACHE: dict = {}
+_FEED_CHECK_CACHE: dict = {"at": 0.0, "result": None}
+_CHART_SYMBOLS = {"BTCUSDT", "ETHUSDT", "SOLUSDT"}
+_CHART_TIMEFRAMES = {"15m", "1h", "4h", "1d"}
+
+
+def _env_presence() -> dict:
+    """Config presence booleans only — values never leave the server."""
+    return {
+        "database_url": bool(os.getenv("DATABASE_URL") or os.getenv("NEON_DATABASE_URL")),
+        "llm_api_key": bool(os.getenv("LLM_API_KEY")),
+        "telegram": bool(os.getenv("TELEGRAM_BOT_TOKEN") and os.getenv("TELEGRAM_CHAT_ID")),
+        "listing_watch_enabled": str(os.getenv("LISTING_WATCH_ENABLED", "")).strip().lower()
+        in {"1", "true", "yes", "on"},
+    }
+
+
+def _chart_payload(symbol: str, timeframe: str, limit: int) -> dict:
+    key = (symbol, timeframe, limit)
+    now = time.time()
+    hit = _CHART_CACHE.get(key)
+    if hit and now - hit[0] < 30:
+        return hit[1]
+    from s3ntinel.core.market_data import get_market_candles
+    df = get_market_candles(symbol=symbol, timeframe=timeframe, limit=limit)
+    candles = [
+        {"t": int(r["timestamp"]), "o": float(r["open"]), "h": float(r["high"]),
+         "l": float(r["low"]), "c": float(r["close"]), "v": float(r.get("volume") or 0.0)}
+        for r in df.to_dict("records")
+    ]
+    payload = {"symbol": symbol, "timeframe": timeframe, "candles": candles,
+               "source": "live exchange candles (Bitget→OKX→Binance fallback)"}
+    _CHART_CACHE[key] = (now, payload)
+    return payload
+
+
+def _feed_check_payload() -> dict:
+    now = time.time()
+    if _FEED_CHECK_CACHE["result"] is not None and now - _FEED_CHECK_CACHE["at"] < 120:
+        return _FEED_CHECK_CACHE["result"]
+    import importlib.util
+    probe_path = Path(__file__).resolve().parents[2] / "scripts" / "probe_feeds.py"
+    spec = importlib.util.spec_from_file_location("_s3ntinel_probe_feeds", probe_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    probes = module.run_probes()
+    result = {
+        "checked_at": datetime.now(timezone.utc).isoformat(),
+        "ok_count": sum(1 for r in probes if r.get("ok")),
+        "total": len(probes),
+        "probes": probes,
+    }
+    _FEED_CHECK_CACHE.update({"at": now, "result": result})
+    return result
 STATE_FILE = settings.state_dir / "engine_state.json"
 
 
@@ -231,13 +289,29 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
         elif self.path == "/api/whales":
             try:
                 from s3ntinel.core.whale_radar import WhaleNetflowRadar
-                radar = WhaleNetflowRadar()
-                alerts = radar.scan_whale_activity()
+                spot = None
+                try:
+                    from s3ntinel.core.market_data import get_market_candles
+                    _df = get_market_candles(symbol="BTCUSDT", timeframe="1h", limit=2)
+                    spot = float(_df["close"].iloc[-1])
+                except Exception:
+                    spot = None  # unknown price beats a fabricated one
+                alerts = WhaleNetflowRadar().scan_whale_activity(spot_price=spot)
                 self._set_headers(200)
-                self.wfile.write(json.dumps({"whale_alerts": [a.to_dict() for a in alerts]}).encode("utf-8"))
+                self.wfile.write(json.dumps({
+                    "whale_alerts": [a.to_dict() for a in alerts],
+                    "available": True,
+                    "spot_price_usd": spot,
+                }).encode("utf-8"))
             except Exception as e:
-                self._set_headers(500)
-                self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+                # Fail-soft structured unavailability (UI panel renders an
+                # honest error state) — never a bare 500 body the client
+                # may never receive.
+                self._set_headers(200)
+                self.wfile.write(json.dumps({
+                    "whale_alerts": [], "available": False,
+                    "error_type": type(e).__name__,
+                }).encode("utf-8"))
 
         elif self.path == "/api/journal":
             journal_path = settings.output_dir / "journal.jsonl"
@@ -250,8 +324,19 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                                 logs.append(json.loads(line))
                 except Exception:
                     pass
+            # UI-1: journal history + expectancy summary + cumulative-PnL
+            # equity curve in one payload (majors + meme exits credited
+            # separately — see merge_journal_summary). No fake curve:
+            # empty until real closes exist.
+            try:
+                from s3ntinel.execution.journal import ExecutionJournal, merge_journal_summary
+                summary = merge_journal_summary(
+                    ExecutionJournal().summary(), logs)
+            except Exception:
+                summary = {}
             self._set_headers(200)
-            self.wfile.write(json.dumps({"logs": logs[-30:]}).encode("utf-8"))
+            self.wfile.write(json.dumps(
+                {"logs": logs[-30:], "summary": summary}).encode("utf-8"))
 
         elif self.path == "/api/listing-watch/report":
             try:
@@ -301,6 +386,73 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                 content = report_path.read_text(encoding="utf-8")
             self._set_headers(200)
             self.wfile.write(json.dumps({"report": content}).encode("utf-8"))
+
+        elif self.path.startswith("/api/chart"):
+            qs = parse_qs(urlparse(self.path).query)
+            symbol = (qs.get("symbol") or ["ETHUSDT"])[0].upper()
+            timeframe = (qs.get("timeframe") or ["1h"])[0]
+            try:
+                limit = int((qs.get("limit") or ["80"])[0])
+            except ValueError:
+                limit = 80
+            limit = max(10, min(200, limit))
+            if symbol not in _CHART_SYMBOLS or timeframe not in _CHART_TIMEFRAMES:
+                self._set_headers(400)
+                self.wfile.write(json.dumps({"error": "unsupported symbol/timeframe",
+                                              "symbols": sorted(_CHART_SYMBOLS),
+                                              "timeframes": sorted(_CHART_TIMEFRAMES)}).encode("utf-8"))
+            else:
+                try:
+                    payload = _chart_payload(symbol, timeframe, limit)
+                    self._set_headers(200)
+                    self.wfile.write(json.dumps(payload).encode("utf-8"))
+                except Exception as e:
+                    self._set_headers(502)
+                    self.wfile.write(json.dumps({"error": str(e), "unavailable": True,
+                                                  "error_type": type(e).__name__}).encode("utf-8"))
+
+        elif self.path == "/api/tokens/tracked":
+            try:
+                from s3ntinel.modes.sniper.tracking import MemeTokenRegistry
+                registry = MemeTokenRegistry()
+                tokens = []
+                for rec in registry.list_by_state("starred"):
+                    d = rec.to_dict()
+                    d["multiple"] = rec.multiple()
+                    tokens.append(d)
+                self._set_headers(200)
+                self.wfile.write(json.dumps({"tokens": tokens}).encode("utf-8"))
+            except Exception as e:
+                self._set_headers(500)
+                self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+
+        elif self.path == "/api/system/health":
+            try:
+                from s3ntinel.daemon import get_tick_status
+                tick = get_tick_status()
+            except Exception:
+                tick = {"available": False}
+            try:
+                from s3ntinel.modes.listing.watcher import get_watch_status
+                listing = get_watch_status()
+                listing = {k: listing.get(k) for k in
+                           ("enabled", "venues", "phase", "poll_interval_seconds",
+                            "paper_positions", "candidate_counts")}
+            except Exception:
+                listing = {"available": False}
+            payload = {"majors_tick": tick, "listing_watch": listing,
+                       "env_presence": _env_presence(), **_mode_echo()}
+            self._set_headers(200)
+            self.wfile.write(json.dumps(payload).encode("utf-8"))
+
+        elif self.path == "/api/system/feed-check":
+            try:
+                payload = _feed_check_payload()
+                self._set_headers(200)
+                self.wfile.write(json.dumps(payload).encode("utf-8"))
+            except Exception as e:
+                self._set_headers(502)
+                self.wfile.write(json.dumps({"error": str(e), "unavailable": True}).encode("utf-8"))
 
         else:
             self._set_headers(404)
