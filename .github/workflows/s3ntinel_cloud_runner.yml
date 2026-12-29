@@ -1,10 +1,12 @@
 name: S3ntinel 24/7 Cloud Market Runner
 
 on:
-  # SCHEDULE REMOVED (GitHub-cron-delay migration, docs/RENDER_RUNTIME.md):
-  # the primary majors tick is Render-resident (start_daemon thread in
-  # engine/render_entry.py). This workflow remains as a MANUAL fallback
-  # only — re-adding a schedule here would double-tick alongside Render.
+  # SMART FAILOVER (docs/RENDER_RUNTIME.md): no GitHub schedule — an
+  # external cron dispatches this workflow every ~30 min, and the
+  # failover gate below checks Render /health freshness first. Render
+  # fresh -> this workflow stands down silently (Render is sole driver:
+  # only it alerts Telegram / writes DB). Render stale/dead -> this
+  # workflow ticks as fallback and alerts (deduped 6h) + recovery notice.
   workflow_dispatch: # Allows manual trigger and mode filtering via "Run workflow" button
     inputs:
       mode:
@@ -20,6 +22,11 @@ on:
           - 'sniper'
       send_telegram_heartbeat:
         description: 'Send Telegram Heartbeat Alert (Default: false to avoid spam)'
+        required: false
+        default: false
+        type: boolean
+      force_tick:
+        description: 'Force tick even when Render tick is fresh (manual override)'
         required: false
         default: false
         type: boolean
@@ -51,8 +58,20 @@ jobs:
           cd engine
           pip install -r requirements.txt
 
-      - name: Run S3ntinel Market Scan & Position Tick
+      - name: Render failover gate (stand down when Render tick is fresh)
+        id: gate
         env:
+          RENDER_HEALTH_URL: ${{ vars.RENDER_HEALTH_URL || 'https://s3ntinel.onrender.com/health' }}
+        run: |
+          cd engine
+          python scripts/render_failover_gate.py
+
+      - name: Run S3ntinel Market Scan & Position Tick
+        if: steps.gate.outputs.decision != 'render_fresh' || inputs.force_tick == true
+        env:
+          FAILOVER_DECISION: ${{ steps.gate.outputs.decision }}
+          FAILOVER_REASON: ${{ steps.gate.outputs.reason }}
+          FAILOVER_SHOULD_ALERT: ${{ steps.gate.outputs.should_alert }}
           LLM_PROVIDER: ${{ secrets.LLM_PROVIDER || 'mock' }}
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -164,13 +183,20 @@ jobs:
           # Telegram alert fires ONLY if:
           # 1. User manually triggered with heartbeat enabled, OR
           # 2. It is the once-a-day 08:00 UTC Daily Briefing
-          should_notify = manual_hb or (event_name == 'schedule' and is_daily_briefing)
+          failover_alert = os.getenv('FAILOVER_DECISION') == 'fallback' and os.getenv('FAILOVER_SHOULD_ALERT') == 'true'
+          should_notify = manual_hb or failover_alert or (event_name == 'schedule' and is_daily_briefing)
 
           if should_notify:
               dispatcher = AlertDispatcher()
-              title = '🌅 S3NTINEL DAILY EXECUTIVE INTELLIGENCE' if is_daily_briefing else '☁️ S3NTINEL CLOUD HEARTBEAT'
+              if failover_alert:
+                  title = '⚠️ S3NTINEL RENDER FAILOVER ACTIVE'
+              elif is_daily_briefing:
+                  title = '🌅 S3NTINEL DAILY EXECUTIVE INTELLIGENCE'
+              else:
+                  title = '☁️ S3NTINEL CLOUD HEARTBEAT'
               tg_text = (
                   f'<b>{title}</b>\n'
+                  f'• <b>Failover:</b> {os.getenv("FAILOVER_REASON", "fallback")} — GitHub executed this tick (Render stale/unreachable).\n' if failover_alert else ''
                   f'• <b>Status:</b> 🟢 18/18 Radar Feeds Synchronized\n'
                   f'• <b>Timestamp:</b> {now_str}\n'
                   f'• <b>Run Mode:</b> {mode.upper()}\n'
@@ -197,6 +223,19 @@ jobs:
               print(f'[cloud runner] Telegram alert dispatched: {ok}')
           else:
               print('[cloud runner] Routine 30-min tick finished silently (no Telegram spam). Next daily briefing at 08:00 UTC.')
+          "
+
+      - name: Telegram Render recovery notice
+        if: steps.gate.outputs.should_alert_recovery == 'true'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          cd engine
+          python -c "
+          from s3ntinel.alerts.dispatcher import AlertDispatcher
+          text = '<b>✅ S3NTINEL RENDER RECOVERED</b>\nRender majors tick is fresh again; GitHub fallback standing down.'
+          print('[failover] recovery notice sent:', AlertDispatcher().send_telegram(text))
           "
 
       - name: Persist Audit Journal and State
