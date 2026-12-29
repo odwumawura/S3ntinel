@@ -1,0 +1,14 @@
+# Core (no compilation needed; all pure-python or wheels)
+# SYNC WARNING: Vercel installs from pyproject.toml [project] dependencies
+# (uv) when that file exists — keep the same pins in BOTH files.
+requests>=2.31.0
+pyyaml>=6.0
+python-dotenv>=1.0.0
+flask>=3.0.0          # serverless entrypoint only (api/app.py on Vercel)
+
+# Dashboard is built on the stdlib http.server (no Flask needed) so the bot
+# runs with zero heavy dependencies. Uncomment if you prefer Flask:
+# flask>=3.0.0
+
+# Execution (live scaffold) uses only requests + the chain SDKs you choose to
+# enable later. Nothing here is required for paper mode.

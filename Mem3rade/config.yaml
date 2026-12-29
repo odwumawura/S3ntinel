@@ -1,0 +1,180 @@
+# ============================================================================
+#  MEMECOIN BOT - CONFIGURATION
+#  Tunables for discovery, verification, scoring, strategies, risk and exits.
+#  All values are SAFE DEFAULTS chosen from practitioner research (paper-first).
+# ============================================================================
+
+bot:
+  name: "memebot"
+  chains: ["solana", "base", "ethereum", "bsc"]   # chains to monitor
+  scan_interval_seconds: 30        # pause between discovery scans
+  log_level: "INFO"
+
+# ---------------------------------------------------------------------------
+# DISCOVERY - where candidate tokens come from
+# ---------------------------------------------------------------------------
+discovery:
+  max_candidates_per_scan: 60
+  # Minimum market-cap band (USD). Below this it's almost always a rug or dust.
+  min_market_cap_usd: 5000
+  max_market_cap_usd: 5000000      # ignore already-pumped mega caps
+  min_liquidity_usd: 8000
+  min_volume_24h_usd: 5000
+  min_age_seconds: 600             # skip tokens younger than 10 min (no history)
+  max_age_seconds: 604800          # 7 days
+  require_socials: false           # RESERVED (not yet enforced) — see docs/ROADMAP.md
+  sources:
+    dexscreener_profiles: true     # free: newly profiled tokens
+    dexscreener_boosts: true       # free: paid/attention boosts (noise filter applied)
+    rugcheck_new: true             # free (Solana): RugCheck recent tokens
+    pump_portal: false             # optional ws feed (set up in code if enabled)
+
+# ---------------------------------------------------------------------------
+# SAFETY / VERIFICATION - the non-negotiable fake-token & rug checks
+# A FAIL on any "hard" check rejects the token outright. Safety score can
+# NEVER be overridden by a high alpha score.
+# ---------------------------------------------------------------------------
+safety:
+  # Hard fails (token rejected):
+  reject_on_danger_risk: true      # RugCheck/GoPlus "danger" level risk present
+  reject_on_honeypot: true         # simulated/flagged honeypot
+  reject_on_unlocked_lp: true      # LP not burned/locked (configurable %)
+  min_lp_locked_pct: 80            # require >= this % LP burned/locked (Solana)
+  reject_on_bad_authority: true    # mint or freeze authority still active
+  reject_token_2022_danger: true   # Token-2022 extensions: transfer fee/hook,
+                                   # permanent delegate, pausable, non-transferable,
+                                   # default-frozen (see docs/IMPROVEMENTS.md)
+  max_top10_holder_pct: 35         # top-10 holders (excl. pool) above this -> reject
+  max_dev_holder_pct: 10           # creator/dev above this -> reject
+  max_single_holder_pct: 20
+  max_sell_tax_pct: 10             # EVM/Solana sell tax above this -> reject
+  max_buy_tax_pct: 10
+  # Soft warnings (reduce score, may still trade):
+  min_holder_count: 50             # RESERVED (not yet enforced) — see docs/ROADMAP.md
+  min_unique_buyers_1h: 20         # RESERVED (not yet enforced) — see docs/ROADMAP.md
+  # Bundled launch (insider cluster) heuristic:
+  max_insider_pct: 20              # % of supply held by linked/insider wallets
+  # Wash-trading guard:
+  min_buy_sell_ratio: 0.2          # if sells ~ 0 while buys high -> suspicious
+
+# ---------------------------------------------------------------------------
+# SCORING - weighted alpha score 0..100 (higher = better candidate)
+# ---------------------------------------------------------------------------
+scoring:
+  weights:
+    safety: 40          # from safety checks (dominant)
+    liquidity: 12       # liquidity depth & liquidity/mcap ratio
+    volume: 16          # 24h & 5m volume, buy pressure
+    holders: 10         # distribution health
+    momentum: 12        # price action / acceleration
+    social: 10          # social presence + LLM narrative score
+  entry_threshold: 62   # alpha score needed to recommend a BUY
+
+# ---------------------------------------------------------------------------
+# STRATEGIES - each is independently enabled. The engine evaluates all that
+# pass the safety gate and picks the best-scoring actionable candidate.
+# ---------------------------------------------------------------------------
+strategies:
+  momentum:
+    enabled: true
+    min_market_cap_usd: 100000
+    max_market_cap_usd: 6000000
+    min_liquidity_usd: 20000
+    min_buy_sell_ratio_5m: 1.2
+    min_volume_5m_usd: 2000
+    min_age_seconds: 7200          # 2h+
+    min_price_change_1h_pct: 3
+  bonding_curve:                  # Solana pump.fun early entry
+    enabled: true
+    curve_progress_min: 0.20
+    curve_progress_max: 0.85
+    min_market_cap_usd: 50000     # no dust: mcap floor (WRAW @ $19.5k lesson)
+    max_1h_drawdown_pct: -15      # falling-knife guard (WRAW -53.7% lesson)
+    min_buyers_5m: 15
+    min_volume_5m_sol: 3
+    max_dev_sell_pct: 0
+  migration:                     # just graduated to a real DEX pool
+    enabled: true
+    min_age_after_grad_seconds: 180
+    max_age_after_grad_seconds: 1800
+    min_liquidity_usd: 20000
+    max_1h_drawdown_pct: -15      # falling-knife guard
+    min_volume_5m_usd: 5000
+    min_buy_sell_ratio_5m: 1.2
+  copy_trade:
+    enabled: false               # turn on once you add tracked_wallets
+    tracked_wallets: []          # ["0x...", "0x..."] smart-money addresses
+    min_smart_buy_usd: 500
+    exit_when_wallet_sells: true
+
+# ---------------------------------------------------------------------------
+# RISK MANAGEMENT - the discipline that makes low win-rate profitable
+# ---------------------------------------------------------------------------
+risk:
+  mode: "paper"                  # paper | live  (live requires env + flag)
+  starting_bankroll_usd: 1000.0  # paper balance; real mode reads wallet
+  risk_per_trade_pct: 1.5        # % of bankroll risked per stop-loss
+  max_open_positions: 6
+  max_position_pct: 5.0          # cap any single position at 5% of bankroll
+  daily_loss_limit_pct: 8.0      # pause NEW entries for the day past this
+  kill_switch_drawdown_pct: 25.0 # stop EVERYTHING past this drawdown
+  loss_streak_cooldown: 5        # pause after N consecutive losing trades
+  loss_streak_cooldown_minutes: 120
+  token_reentry_cooldown_hours: 24
+  fee_reserve_pct: 5.0           # keep this % in reserve for exit costs
+  # Round-trip cost check: skip a token if buy+sell at size loses > this %
+  max_roundtrip_cost_pct: 14.0
+  # Slippage model (paper fills + round-trip guard): constant-product impact
+  # size/(liquidity/2) x impact_multiplier + routing overhead; falls back to
+  # the fixed slippage_pct_each_way when liquidity is unknown.
+  slippage_impact_multiplier: 1.5
+  slippage_overhead_pct: 0.3
+  # Solana fills: use Jupiter's REAL route price impact for the traded amount
+  # when a route exists (pool fees included in the route); falls back to the
+  # CPMM model above when there is no route (pre-graduation) or on EVM.
+  use_real_quotes: true
+
+# ---------------------------------------------------------------------------
+# EXITS - take-profit ladder + MOON BAG (trailing remainder) + stops
+# ---------------------------------------------------------------------------
+exits:
+  stop_loss_pct: -30.0           # hard stop
+  take_profits:                  # ladder; the LAST tranche becomes the moon bag
+    - {pct_of_position: 0.50, at_multiple: 2.0}
+    - {pct_of_position: 0.25, at_multiple: 4.0}
+    - {pct_of_position: 0.25, at_multiple: 8.0}
+  trailing_stop_pct: 25.0        # trailing stop on the moon bag once in profit
+  break_even_after_first_tp: true
+  time_stop_minutes: 180         # exit if not +10% within this window
+  emergency_exit_on:
+    dev_sells: true               # ENFORCED (Helius): watch wallet (creator > insider > top holder) sells -> bail
+    liquidity_drop_pct: 60        # LP drops this much -> bail (ENFORCED)
+    only_buys_no_sells_minutes: 5 # ENFORCED: zero sells while buys continue, position older than this -> bail
+
+# ---------------------------------------------------------------------------
+# LLM (Deepseek by default; pluggable). Secondary signal only.
+# ---------------------------------------------------------------------------
+llm:
+  provider: "deepseek"
+  enabled: true
+  use_for_narrative: true
+  use_for_reasoning: true        # generate human-readable recommendation text
+  min_confidence: 0.3
+  narrative_weight: 0.6          # how much narrative_score folds into social
+  # --- quota protection (all enforced by src/llm/engine.py) ---------------
+  cache_ttl_hours: 6             # reuse narrative per token within this window
+                                 # (memory + recent reports; no repeat calls)
+  max_calls_per_day: 150         # successful API calls per UTC day; past this
+                                 # the LLM goes silent until midnight
+  auth_failures_to_disable: 2    # 401/403 x N -> LLM disabled until key fixed
+  rate_limit_cooldown_minutes: 60  # 429 / persistent 5xx -> timed cooldown
+  transient_backoff_seconds: 30  # exponential backoff start (30s, 60s, ... 15m cap)
+
+# ---------------------------------------------------------------------------
+# NOTIFICATIONS
+# ---------------------------------------------------------------------------
+notify:
+  telegram: false                # set true once TELEGRAM_BOT_TOKEN is set
+  alert_on_recommendation: true
+  alert_on_trade: true
+  alert_on_risk_breach: true

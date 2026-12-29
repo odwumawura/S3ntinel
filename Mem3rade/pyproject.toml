@@ -1,0 +1,24 @@
+[project]
+# NOTE: Vercel's Python build (uv) prefers THIS file's [project] dependencies
+# when pyproject.toml exists — requirements.txt alone is silently ignored for
+# the deployment. Keep this list in sync with requirements.txt (which the
+# GitHub Actions workflow and local installs use).
+name = "mem3rade"
+version = "0.2.0"
+requires-python = ">=3.12"
+dependencies = [
+  "requests>=2.31.0",
+  "pyyaml>=6.0",
+  "python-dotenv>=1.0.0",
+  "flask>=3.0.0",          # serverless entrypoint only (api/app.py on Vercel)
+]
+
+[tool.uv]
+# the deployment is NOT an installable package — uv sync should install
+# only [project] dependencies into the build venv (no build-system needed)
+package = false
+
+[tool.vercel]
+# Vercel Python backend (docs/frameworks/backend/flask): ONE WSGI app.
+# The entrypoint must expose a Flask instance named `app` in api/app.py.
+entrypoint = "api.app:app"

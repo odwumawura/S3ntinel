@@ -1,0 +1,574 @@
+"""The engine — orchestrates the full pipeline every cycle:
+
+    discover → market gates → SAFETY CHECKS → strategy match → LLM narrative
+    → alpha scoring → risk gates → recommend / (paper) execute → manage exits
+
+Exit management runs the TP ladder, moon-bag trailing stop, hard stop,
+break-even raise and time stop for every open position.
+"""
+from __future__ import annotations
+
+import json
+import time
+from typing import Dict, List, Optional, Tuple
+
+from .config import Config, load_config
+from .db import (get_conn, get_open_positions, add_blacklist, is_blacklisted,
+                 save_position, save_report, save_trade, set_risk, get_risk)
+from .execution.guard import LiveGuard
+from .execution.paper import PaperBroker, estimate_slippage_pct
+from .log import logger
+from .llm.engine import NarrativeEngine
+from .models import Chain, TokenCandidate, TokenReport
+from .notify.telegram import Notifier
+from .risk.manager import RiskManager
+from .safety.checker import SafetyChecker
+from .scoring.scorer import Scorer
+from .sources.discovery import Discovery
+
+
+class Engine:
+    def __init__(self, config: Config, cli_live_flag: bool = False):
+        self.config = config
+        self.conn = get_conn()
+        self.discovery = Discovery(config)
+        self.checker = SafetyChecker(config)
+        self.scorer = Scorer(config)
+        self.strategies = None  # built lazily below (avoid circular import cost)
+        from .strategies.strategies import build_strategies
+        self.strategies = build_strategies(config)
+        self.llm = NarrativeEngine(config, self.conn)
+        self.guard = LiveGuard(config, cli_live_flag)
+        self.broker = PaperBroker(config, self.conn)
+        self.risk = RiskManager(config, self.conn)
+        self.notifier = Notifier(config)
+        from .safety.helius import HeliusClient
+        self.helius = HeliusClient(config.secrets.get("HELIUS_API_KEY", ""))
+        self._watch_last_check: Dict[str, float] = {}   # trade_id -> ts (throttle)
+        self.exit_cfg = config.get("exits", default={}) or {}
+        self.mode = "live" if (self.guard.enabled and
+                               config.get("risk", "mode") == "live") else "paper"
+        self.last_reports: List[Dict] = []
+        self._seen: Dict[str, float] = {}   # token key -> last scan ts
+        self._digest_day: Optional[str] = None   # UTC day of last auto-digest
+        self._cli_live_flag = cli_live_flag
+        self._env_sig = self._env_signature()
+
+    # ------------------------------------------------------------------ #
+    # ENV HOT-RELOAD (keys saved via dashboard /setup take effect live)
+    # ------------------------------------------------------------------ #
+    def _env_signature(self):
+        import os
+        path = os.path.join(os.path.dirname(os.path.dirname(__file__)), ".env")
+        try:
+            st = os.stat(path)
+            return (st.st_mtime_ns, st.st_size)
+        except OSError:
+            return None
+
+    def _maybe_reload_env(self) -> None:
+        sig = self._env_signature()
+        if sig == self._env_sig:
+            return
+        self._env_sig = sig
+        cfg = load_config()
+        self.config = cfg
+        self.llm = NarrativeEngine(cfg, self.conn)
+        from .safety.helius import HeliusClient
+        self.helius = HeliusClient(cfg.secrets.get("HELIUS_API_KEY", ""))
+        self.notifier = Notifier(cfg)
+        self.guard = LiveGuard(cfg, self._cli_live_flag)
+        self.mode = "live" if (self.guard.enabled and
+                               cfg.get("risk", "mode") == "live") else "paper"
+        logger.info("env changed → hot-reloaded config, LLM, notifier, guard "
+                    "(mode=%s)", self.mode)
+        self.notifier.summary(["keys updated — hot reload done",
+                               f"mode: {self.mode}"])
+
+    # ------------------------------------------------------------------ #
+    # SCANNING
+    # ------------------------------------------------------------------ #
+    def scan_once(self) -> List[TokenReport]:
+        t0 = time.time()
+        candidates = self.discovery.discover()
+        logger.info("scan: %d candidates after market gates (%.1fs)",
+                    len(candidates), time.time() - t0)
+        reports: List[TokenReport] = []
+        open_addrs = {p["address"].lower() for p in get_open_positions(self.conn)}
+        reentry_h = float(self.config.get("risk", "token_reentry_cooldown_hours", default=24))
+
+        for c in candidates:
+            # already holding? never re-enter
+            if c.address.lower() in open_addrs:
+                continue
+            # blacklisted (failed safety / recently exited)?
+            bl = is_blacklisted(self.conn, c.chain, c.address)
+            if bl:
+                continue
+            # recent full-exit cooldown
+            last_exit = self.conn.execute(
+                "SELECT MAX(closed_at) FROM positions WHERE address=?",
+                (c.address,)).fetchone()[0]
+            if last_exit and time.time() - last_exit < reentry_h * 3600:
+                continue
+
+            report = self._evaluate(c)
+            reports.append(report)
+            save_report(self.conn, report)
+
+            if report.decision == "BUY":
+                self._enter(c, report)
+
+        self.last_reports = [r.to_dict() for r in reports]
+        buys = sum(1 for r in reports if r.decision == "BUY")
+        logger.info("scan done: %d evaluated, %d BUY in %.1fs",
+                    len(reports), buys, time.time() - t0)
+        return reports
+
+    # ------------------------------------------------------------------ #
+    def _evaluate(self, c: TokenCandidate) -> TokenReport:
+        report = TokenReport(candidate=c)
+        safety = self.checker.run(c)
+        report.checks = safety.get("results", [])
+        report.safety_score = safety.get("safety_score", 0.0)
+
+        if safety.get("rejected"):
+            report.decision = "REJECT"
+            report.reasons = safety.get("fail_reasons", [])
+            add_blacklist(self.conn, c.chain, c.address,
+                          "; ".join(report.reasons)[:200],
+                          hours=int(float(self.config.get(
+                              "risk", "token_reentry_cooldown_hours",
+                              default=24))))
+            logger.info("REJECT %s (%s): %s", c.symbol or c.address[:10],
+                        c.chain.value, report.reasons[0] if report.reasons else "?")
+            return report
+
+        # score everything that passed safety (dashboard shows alpha always)
+        score = self.scorer.score(c, None)
+        report.alpha_score = score["alpha_score"]
+        report.reasons += score.get("reasons", [])
+
+        # strategy match (best eligible; fallback info for WATCH).
+        # Runs BEFORE the LLM: narrative costs API calls, so it is only
+        # requested for strategy-eligible candidates where it can matter.
+        best_name, best_fit, best_reasons = "", 0.0, []
+        eligible_any = False
+        for s in self.strategies:
+            if not s.enabled:
+                continue
+            ok, reasons, fit = s.evaluate(c)
+            if ok:
+                eligible_any = True
+                if fit >= best_fit:
+                    best_name, best_fit, best_reasons = s.name, fit, reasons
+            elif fit > best_fit and not best_name:
+                best_reasons = reasons
+        report.strategy = best_name
+        if not eligible_any:
+            report.decision = "WATCH"
+            report.reasons.append(f"no strategy match: {best_reasons}")
+            return report
+
+        # LLM narrative (secondary signal; folds into social component).
+        # NarrativeEngine caches per token (memory + recent reports) and
+        # enforces budget/breaker — no key, no quota burn, no error spam.
+        narrative = self.llm.narrative(c)
+        narrative_score = None
+        if narrative:
+            narrative_score = narrative["narrative_score"]
+            report.narrative_score = narrative_score
+            if narrative.get("hype_vs_organic") == "discordant":
+                narrative_score = min(narrative_score, 0.3)
+                report.reasons.append("LLM: story discordant with on-chain data")
+            c.extra["narrative"] = narrative
+        if narrative_score is not None:
+            score = self.scorer.score(c, narrative_score)   # re-blend social
+            report.alpha_score = score["alpha_score"]
+
+        # never BUY what we could not verify (missing RugCheck/GoPlus data)
+        if not c.extra.get("safety_data_ok", False):
+            report.decision = "WATCH"
+            report.reasons.append("safety data incomplete — no verification, no buy")
+            return report
+
+        if not score.get("passes_threshold"):
+            report.decision = "WATCH"
+            report.reasons.append(
+                f"alpha {report.alpha_score:.0f} < threshold "
+                f"{self.scorer.entry_threshold:.0f}")
+            return report
+
+        report.decision = "BUY"
+        return report
+
+    # ------------------------------------------------------------------ #
+    def _enter(self, c: TokenCandidate, report: TokenReport) -> None:
+        stop_pct = float(self.exit_cfg.get("stop_loss_pct", -30))
+        starting = float(self.config.get("risk", "starting_bankroll_usd", default=1000))
+        open_n = len(get_open_positions(self.conn))
+
+        # risk gate: never hold two CONCURRENT positions on the same token
+        # (seen live in run-2: same token entered twice within seconds)
+        for p in get_open_positions(self.conn):
+            if p["chain"] == c.chain.value and p["address"] == c.address:
+                logger.info("risk gate blocked duplicate entry on %s "
+                            "(position already open)", c.symbol)
+                report.reasons.append("risk gate: duplicate position already open")
+                report.decision = "WATCH"
+                return
+
+        gate = self.risk.can_enter(starting, open_n, c.key)
+        if not gate.allowed:
+            logger.info("risk gate blocked entry on %s: %s", c.symbol, gate.reason)
+            report.reasons.append(f"risk gate: {gate.reason}")
+            report.decision = "WATCH"
+            return
+
+        size = self.risk.position_size(starting, stop_pct)
+        if size < 5:
+            report.reasons.append("position size below minimum")
+            report.decision = "WATCH"
+            return
+
+        # round-trip cost guard (slippage+fees+taxes must leave room to exit)
+        est = self._roundtrip_cost(c, size)
+        if not self.risk.roundtrip_ok(est):
+            report.reasons.append(f"round-trip cost ~{est:.0f}% too high")
+            report.decision = "WATCH"
+            return
+
+        if self.mode == "live":
+            from .execution.live import LiveExecutor
+            executor = LiveExecutor(self.config, self.guard)
+            try:
+                if c.chain.family == "solana":
+                    executor.buy_solana(c, size)
+                else:
+                    executor.buy_evm(c.chain, c, size)
+            except NotImplementedError as e:
+                logger.error("live execution not implemented: %s — staying paper", e)
+                report.reasons.append("live executor not implemented; no trade")
+                report.decision = "WATCH"
+                return
+
+        trade = self.broker.buy(c, size, strategy=report.strategy)
+        # stamp entry metadata on the position row
+        self.conn.execute(
+            "UPDATE positions SET stop_loss_price=?, liq_at_entry=?, tp_hit=? "
+            "WHERE trade_id=?",
+            (c.price_usd * (1 + stop_pct / 100), c.liquidity_usd,
+             json.dumps([False] * len(self.exit_cfg.get("take_profits", []))),
+             trade.id))
+        self.conn.commit()
+
+        # LLM rationale — fires ONCE per actual entry (never in scan loops);
+        # internally guarded by breaker + budget so it can't burn quota.
+        rationale = self.llm.rationale({
+            "symbol": c.symbol, "chain": c.chain.value,
+            "strategy": report.strategy,
+            "alpha": round(report.alpha_score, 1),
+            "safety": round(report.safety_score, 1),
+            "mcap_usd": c.market_cap, "liq_usd": c.liquidity_usd,
+            "vol_24h_usd": c.volume_24h, "chg_1h_pct": c.price_change_1h_pct,
+            "warnings": (c.extra.get("safety") or {}).get("warnings", []),
+            "exit_plan": {"stop_loss_pct": stop_pct,
+                          "tps": self.exit_cfg.get("take_profits", []),
+                          "trailing_stop_pct":
+                              self.exit_cfg.get("trailing_stop_pct", 25)},
+        })
+
+        self.notifier.trade(c.symbol, "buy", size, c.price_usd, self.mode,
+                            reason=report.strategy, rationale=rationale)
+        self._assign_watch_wallet(c, trade.id)
+        report.reasons.append(f"entered {self.mode} at ${size:.2f}")
+        logger.info("ENTER %s %s %.2f USD strategy=%s", c.symbol, self.mode,
+                    size, report.strategy)
+
+    def _assign_watch_wallet(self, c: TokenCandidate, trade_id: str) -> None:
+        """Pick the wallet to watch for dev/whale-sell exits (Solana only).
+        Priority: token creator (while it still holds supply) > flagged
+        insider > largest holder. ONE extra RugCheck call per ENTRY —
+        never per cycle."""
+        if c.chain.family != "solana" or not self.helius.enabled:
+            return
+        try:
+            report = self.checker.rugcheck.full_report(c.address)
+        except Exception:
+            report = None
+        if not report:
+            return
+        watch, why = "", ""
+        if (report.get("creator") or "") and (report.get("creatorBalance") or 0) > 0:
+            watch, why = report["creator"], "creator"
+        else:
+            th = report.get("topHolders") or []
+            insider = next((h for h in th
+                            if h.get("insider") and h.get("owner")), None)
+            if insider:
+                watch, why = insider["owner"], "insider"
+            elif th and th[0].get("owner"):
+                watch, why = th[0]["owner"], "largest holder"
+        if watch:
+            self.conn.execute(
+                "UPDATE positions SET watch_wallet=?, watch_wallet_since=? "
+                "WHERE trade_id=?", (watch, time.time(), trade_id))
+            self.conn.commit()
+            logger.info("watch wallet assigned (%s %s…) for %s — Helius "
+                        "dev/whale-sell monitoring active", why, watch[:8],
+                        c.symbol)
+
+    def _roundtrip_cost(self, c: TokenCandidate, size_usd: float) -> float:
+        """Estimated one full buy+sell cycle cost, percent of the position:
+        2x liquidity-aware slippage + 2x dex fee + worst tax (GoPlus when
+        present, else a 3% allowance for Solana tokens with unknown tax)."""
+        slip = estimate_slippage_pct(
+            size_usd, c.liquidity_usd, self.broker.slippage_overhead_pct,
+            self.broker.slippage_impact_multiplier, self.broker.slippage_pct)
+        fee = self.broker.dex_fee_pct
+        taxes = 0.0
+        gp = c.extra.get("goplus") or {}
+        if gp:
+            taxes = max(gp.get("buy_tax", 0), gp.get("sell_tax", 0))
+        else:
+            taxes = 3.0  # Solana unknown tax allowance
+        return 2 * slip + 2 * fee + taxes
+
+    # ------------------------------------------------------------------ #
+    # EXIT MANAGEMENT
+    # ------------------------------------------------------------------ #
+    def manage_open_positions(self) -> None:
+        positions = get_open_positions(self.conn)
+        if not positions:
+            return
+        pairs = self.discovery.ds.get_pairs([p["address"] for p in positions])
+        starting = float(self.config.get("risk", "starting_bankroll_usd", default=1000))
+
+        for pos in positions:
+            pair = pairs.get(pos["address"].lower())
+            if not pair:
+                continue
+            price = float(pair.get("priceUsd") or 0)
+            liq = float((pair.get("liquidity") or {}).get("usd") or 0)
+            if price <= 0:
+                continue
+            self._manage_one(pos, price, liq, starting, pair)
+
+    def _manage_one(self, pos: Dict, price: float, liq: float,
+                    starting: float, pair: Optional[Dict] = None) -> None:
+        entry = pos["entry_price"]
+        multiple = price / entry if entry > 0 else 0
+        sold = pos.get("sold_fraction") or 0
+        tp_hit = json.loads(pos.get("tp_hit") or "[]")
+        peak = max(pos.get("trailing_peak") or 0, price)
+        stop = pos.get("stop_loss_price") or 0
+        stop = self._raise_stop(pos, stop, multiple)
+        reasons: List[Tuple[float, str]] = []   # (fraction_of_remaining, reason)
+
+        # 1. emergency: liquidity collapse
+        liq_entry = pos.get("liq_at_entry") or 0
+        drop_pct = float(self.exit_cfg.get("emergency_exit_on", {})
+                         .get("liquidity_drop_pct", 60))
+        if liq_entry > 0 and liq < liq_entry * (1 - drop_pct / 100):
+            reasons.append((1.0, f"liquidity collapsed {drop_pct}%"))
+
+        # 1b. emergency: watch wallet (dev/whale) sold — Helius feed,
+        #     throttled to one check per position per 60 s.
+        emergency = self.exit_cfg.get("emergency_exit_on", {}) or {}
+        if emergency.get("dev_sells") and pos.get("watch_wallet"):
+            trade_id = pos["trade_id"]
+            now = time.time()
+            if now - self._watch_last_check.get(trade_id, 0) >= 60:
+                self._watch_last_check[trade_id] = now
+                res = self.helius.wallet_sold_token(
+                    pos["watch_wallet"], pos["address"],
+                    pos.get("watch_wallet_since") or pos.get("opened_at") or 0)
+                if res.get("sold"):
+                    logger.warning("watch wallet %s… SOLD %s (%s)",
+                                   pos["watch_wallet"][:8], pos["symbol"],
+                                   res.get("detail"))
+                    reasons.append((1.0, "watch wallet sold (dev/whale exit)"))
+
+        # 1c. emergency: only-buys stall — sells have gone to zero while buys
+        #     continue; classic pre-sell-block / manipulated flow signal.
+        stall_min = float(emergency.get("only_buys_no_sells_minutes", 0) or 0)
+        if stall_min > 0 and pair:
+            age_s = time.time() - (pos.get("opened_at") or 0)
+            txns = pair.get("txns") or {}
+            sells_now = int((txns.get("m5") or {}).get("sells") or 0) + \
+                int((txns.get("h1") or {}).get("sells") or 0)
+            buys_now = int((txns.get("m5") or {}).get("buys") or 0) + \
+                int((txns.get("h1") or {}).get("buys") or 0)
+            if age_s > stall_min * 60 and sells_now == 0 and buys_now > 0:
+                reasons.append((1.0, f"no sell-side activity {age_s/60:.0f}m "
+                                     f"(possible sell-block)"))
+
+        # 2. hard stop / break-even / trailing moon bag
+        if stop > 0 and price <= stop:
+            if sold > 0 and multiple >= 1.0 and stop >= entry * 0.999:
+                reasons.append((1.0, "trailing/moon-bag stop"))
+            else:
+                reasons.append((1.0, "stop loss"))
+
+        # 3. time stop
+        ts_min = float(self.exit_cfg.get("time_stop_minutes", 180))
+        opened = pos.get("opened_at") or 0
+        if opened and time.time() - opened > ts_min * 60 and multiple < 1.10 \
+                and not reasons:
+            reasons.append((1.0, "time stop (no momentum)"))
+
+        # 4. TP ladder (only if nothing above triggered a full exit)
+        if not reasons:
+            tps = self.exit_cfg.get("take_profits") or []
+            # cumulative sold target = sum of tranche sizes up to this level
+            for i, tp in enumerate(tps):
+                if i < len(tp_hit) and tp_hit[i]:
+                    continue
+                if multiple >= float(tp.get("at_multiple", 2.0)):
+                    target_cum = sum(float(t.get("pct_of_position", 0))
+                                     for t in tps[:i + 1])
+                    frac_remaining = (target_cum - sold) / max(1 - sold, 1e-9)
+                    if frac_remaining <= 0:   # already sold past this level
+                        tp_hit[i] = True
+                        continue
+                    reasons.append((min(1.0, frac_remaining),
+                                    f"TP{i+1} at {tp.get('at_multiple')}x"))
+                    tp_hit[i] = True
+
+        if not reasons:
+            # persist peak/stop updates only
+            self.conn.execute(
+                "UPDATE positions SET current_price=?, trailing_peak=?, "
+                "stop_loss_price=?, tp_hit=? WHERE trade_id=?",
+                (price, peak, stop, json.dumps(tp_hit), pos["trade_id"]))
+            self.conn.commit()
+            return
+
+        close_reason = None
+        for frac, reason in reasons:
+            t = self.broker.sell(pos["trade_id"], price, frac, reason,
+                                 liquidity_usd=liq)
+            if not t:
+                continue
+            if close_reason is None:
+                close_reason = reason   # first trigger that actually filled
+            self.conn.execute(
+                "UPDATE positions SET realized_pnl = realized_pnl + ?, "
+                "current_price=?, trailing_peak=?, stop_loss_price=?, tp_hit=? "
+                "WHERE trade_id=?",
+                (t.pnl_usd, price, peak, stop, json.dumps(tp_hit),
+                 pos["trade_id"]))
+            self.conn.commit()
+            self.notifier.trade(pos["symbol"], "sell", t.size_usd, t.price_usd,
+                                pos.get("mode", "paper"), reason)
+
+        # fully closed?
+        row = self.conn.execute(
+            "SELECT sold_fraction, realized_pnl FROM positions WHERE trade_id=?",
+            (pos["trade_id"],)).fetchone()
+        if row and (row[0] or 0) >= 0.999:
+            close_reason = close_reason or reasons[-1][1]
+            self.conn.execute(
+                "UPDATE positions SET closed=1, closed_at=?, exit_reason=? "
+                "WHERE trade_id=?",
+                (time.time(), close_reason, pos["trade_id"]))
+            self.conn.commit()
+            res = self.risk.record_close(starting, row[1] or 0)
+            for ev in res.get("events", []):
+                self.notifier.risk_event(ev)
+            logger.info("CLOSE %s pnl=%.2f (%s)", pos["symbol"], row[1] or 0,
+                        close_reason)
+        else:
+            # arm break-even / trail immediately with the NEW tp_hit state
+            pos2 = dict(pos, tp_hit=json.dumps(tp_hit), trailing_peak=peak,
+                        sold_fraction=row[0] if row else sold)
+            new_stop = self._raise_stop(pos2, stop, multiple)
+            self.conn.execute(
+                "UPDATE positions SET current_price=?, trailing_peak=?, "
+                "stop_loss_price=?, tp_hit=? WHERE trade_id=?",
+                (price, peak, new_stop, json.dumps(tp_hit), pos["trade_id"]))
+            self.conn.commit()
+
+
+    def _raise_stop(self, pos: Dict, stop: float, multiple: float) -> float:
+        """Break-even after first TP; trailing stop on the moon bag."""
+        entry = pos["entry_price"]
+        tp_hit = json.loads(pos.get("tp_hit") or "[]")
+        if self.exit_cfg.get("break_even_after_first_tp") and any(tp_hit):
+            stop = max(stop, entry)
+        trail = float(self.exit_cfg.get("trailing_stop_pct", 25))
+        peak = pos.get("trailing_peak") or 0
+        if any(tp_hit) and peak > 0:
+            stop = max(stop, peak * (1 - trail / 100))
+        return stop
+
+    # ------------------------------------------------------------------ #
+    # DAILY DIGEST (DB-guarded so it works locally AND on stateless serverless)
+    # ------------------------------------------------------------------ #
+    def _daily_digest_if_new_day(self) -> None:
+        day = time.strftime("%Y%m%d", time.gmtime())
+        key = f"digest_sent_{day}"
+        if get_risk(self.conn, key, 0.0):
+            return
+        try:
+            from .stats import compute
+            starting = float(self.config.get(
+                "risk", "starting_bankroll_usd", default=1000))
+            s = compute(self.conn, starting, days=1)
+            if s["closed_trades"]:
+                pf = "inf" if s["profit_factor"] == float("inf") \
+                    else f"{s['profit_factor']:.2f}"
+                text = (f"📋 <b>Daily digest</b> (UTC)\n"
+                        f"trades {s['closed_trades']} · wins {s['wins']} · "
+                        f"win rate {s['win_rate']*100:.0f}%\n"
+                        f"pnl ${s['realized_pnl']:,.2f} · expectancy "
+                        f"${s['expectancy_usd']:,.2f}/trade · PF {pf}\n"
+                        f"open positions {s['open_positions']}")
+            else:
+                text = (f"📋 <b>Daily digest</b> (UTC)\nno closed trades in "
+                        f"the last 24h · open positions {s['open_positions']}")
+            if self.notifier.send(text):
+                set_risk(self.conn, key, 1.0)   # sent — once per UTC day
+                logger.info("daily digest sent (trades=%d)", s["closed_trades"])
+        except Exception:
+            logger.exception("daily digest failed — continuing")
+
+    # ------------------------------------------------------------------ #
+    # ONE FULL CYCLE (shared by the local loop, bot.py --once and the
+    # Vercel serverless endpoint)
+    # ------------------------------------------------------------------ #
+    def run_cycle(self) -> Dict:
+        self._maybe_reload_env()
+        self._daily_digest_if_new_day()
+        self.manage_open_positions()
+        reports = self.scan_once()
+        set_risk(self.conn, "last_scan_ts", time.time())
+        return {
+            "evaluated": len(reports),
+            "buys": sum(1 for r in reports if r.decision == "BUY"),
+            "open_positions": len(get_open_positions(self.conn)),
+            "mode": self.mode,
+        }
+
+    # ------------------------------------------------------------------ #
+    # MAIN LOOP
+    # ------------------------------------------------------------------ #
+    def run_forever(self) -> None:
+        interval = int(self.config.get("bot", "scan_interval_seconds", default=30))
+        logger.info("engine starting: mode=%s chains=%s interval=%ds",
+                    self.mode, [ch.value for ch in self.config.chains], interval)
+        self.notifier.summary([
+            f"mode: {self.mode}",
+            f"chains: {', '.join(ch.value for ch in self.config.chains)}",
+            f"scan interval: {interval}s",
+        ])
+        while True:
+            try:
+                self.run_cycle()
+                set_risk(self.conn, "last_scan_ts", time.time())
+                # dashboard "scan now" button
+                if get_risk(self.conn, "scan_requested", 0) == 1:
+                    set_risk(self.conn, "scan_requested", 0)
+            except Exception:
+                logger.exception("cycle error — continuing")
+            time.sleep(interval)

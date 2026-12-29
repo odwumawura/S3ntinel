@@ -1,0 +1,58 @@
+# ============================================================================
+#  SECRETS — never track. .env holds live API keys and wallet private keys.
+# ============================================================================
+.env
+.env.*
+!.env.example
+
+# ============================================================================
+#  RUNTIME DATA — paper-trading history, risk state, blacklist (it's money)
+# ============================================================================
+data/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# ============================================================================
+#  PYTHON ARTIFACTS
+# ============================================================================
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# ============================================================================
+#  LOGS & TEMP
+# ============================================================================
+*.log
+logs/
+*.tmp
+*.swp
+*~
+
+# ============================================================================
+#  EDITOR / OS NOISE
+# ============================================================================
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# NOTE for auditors (see docs/AUDIT.md):
+#  - .env.example MUST stay value-free (template only) — checked by the
+#    secret scan in scripts/check_keys.py --audit (and manually before push).
+#  - tests contain literal stubs like "test-key" — they are NOT secrets.

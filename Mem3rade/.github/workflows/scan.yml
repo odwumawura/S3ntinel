@@ -1,0 +1,72 @@
+# Free-tier cloud scanner: one paper-scan cycle per scheduled run.
+#
+# HOW IT WORKS (see docs/DEPLOY.md):
+#   - GitHub Actions cron (min 15-min granularity, sometimes delayed) runs
+#     `python bot.py --once`: exits + one discovery/safety/entry cycle.
+#   - The SQLite DB (positions, trades, risk state, blacklist) PERSISTS
+#     between runs via actions/cache: each run restores the newest cache,
+#     and the post-run step saves it back. Cache refreshes on every run, so
+#     it stays alive as long as the schedule runs.
+#   - Alerts (Telegram) + LLM narrative + Helius exits work because the
+#     keys come from repo SECRETS (Settings → Secrets and variables →
+#     Actions). Never commit keys — .env is gitignored and this workflow
+#     only reads secrets.
+#   - A currency note: this file is tracked by git but contains no secrets.
+#
+# COST: public repo = free. Private repo = billed Actions minutes; ~40s per
+# run at 15-min cadence ≈ 1.4k min/month — under the 2k free tier, tighten
+# the cron to */30 if you get close.
+
+name: paper-scan
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch: {}     # manual run button
+
+permissions:
+  contents: read
+
+concurrency:
+  group: paper-scan
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Restore paper DB
+        uses: actions/cache@v4
+        with:
+          path: data/
+          key: paper-db-v1-${{ github.run_id }}
+          restore-keys: |
+            paper-db-v1-
+
+      - name: Install deps
+        run: pip install -r requirements.txt
+
+      - name: Run one scan cycle (exits + entries)
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          DEEPSEEK_BASE_URL: ${{ secrets.DEEPSEEK_BASE_URL }}
+          DEEPSEEK_MODEL: ${{ secrets.DEEPSEEK_MODEL }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          HELIUS_API_KEY: ${{ secrets.HELIUS_API_KEY }}
+          LOG_LEVEL: INFO
+        run: python bot.py --once
+
+      - name: Save paper DB back to cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: data/
+          key: paper-db-v1-${{ github.run_id }}
