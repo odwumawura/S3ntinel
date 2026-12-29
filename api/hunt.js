@@ -5,6 +5,13 @@ import { pathToFileURL } from 'node:url';
 // api/api/hunt.js, api/index.js and dashboard/api/hunt.js were duplicates
 // (three byte-identical Express copies + one divergent http twin) and
 // have been deleted.
+//
+// FALLBACK-ONLY ROLE (owner decision 2026-12-29, UI_REDESIGN_SPEC D2):
+// the Render engine's /api/sniper/hunt is primary. This function probes
+// the engine /health first and refuses to hunt while the engine answers
+// (503 ENGINE_ONLINE, zero upstream calls) — it only hunts when the
+// engine is unreachable, and marks payloads fallback:true. Execution
+// (approve/execute) always requires the engine; this is discovery only.
 
 const CACHE_TTL_MS = 45_000;
 let huntCache = { at: 0, data: null };
@@ -89,6 +96,7 @@ async function auditBoostedToken(b) {
       price_usd: price,
       liquidity_usd: liq,
       volume_24h_usd: vol24h,
+      volume_24h_usd: vol24h,
       safety_percentage: safetyPct,
       is_honeypot: isHoneypot,
       mint_renounced: mintRenounced,
@@ -160,8 +168,33 @@ app.get('/health', (req, res) => {
   res.json({ status: 'ok', service: 's3ntinel-api' });
 });
 
+// Engine reachability gate: any HTTP answer from our own /health
+// (200 HEALTHY or 503 DEGRADED) means the engine is present and its
+// /api/sniper/hunt is canonical — stand down. Timeout/unreachable
+// (incl. Render free-tier sleep) is the only path to a fallback hunt.
+const ENGINE_HEALTH_URL = () =>
+  process.env.RENDER_HEALTH_URL || 'https://s3ntinel.onrender.com/health';
+
+async function engineReachable() {
+  try {
+    const res = await fetch(ENGINE_HEALTH_URL(), { signal: AbortSignal.timeout(4000) });
+    return res.status === 200 || res.status === 503;
+  } catch {
+    return false;
+  }
+}
+
 app.get('/api/hunt', async (req, res) => {
+  if (await engineReachable()) {
+    return res.status(503).json({
+      status: 'ENGINE_ONLINE',
+      fallback: false,
+      message: 'Render engine is reachable; use GET /api/sniper/hunt on the engine.',
+    });
+  }
   const data = await huntTokens();
+  data.fallback = true;
+  data.engine = 'vercel-serverless';
   res.status(httpStatusFor(data)).json(data);
 });
 

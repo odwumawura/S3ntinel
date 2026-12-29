@@ -10,6 +10,8 @@ const it = (name, fn) => test(name, { concurrency: false }, fn);
 
 const state = {
   calls: 0,
+  boostsCalls: 0,
+  engineUp: false, // Render /health probe: default unreachable => fallback hunts (pre-existing tests)
   boostsOk: true,
   rugOk: true,
   rugMarkets: [{ lp: { lpLockedPct: 90 } }],
@@ -17,6 +19,8 @@ const state = {
 
 function resetUpstream() {
   state.calls = 0;
+  state.boostsCalls = 0;
+  state.engineUp = false;
   state.boostsOk = true;
   state.rugOk = true;
   state.rugMarkets = [{ lp: { lpLockedPct: 90 } }];
@@ -30,7 +34,12 @@ const realFetch = globalThis.fetch.bind(globalThis);
 globalThis.fetch = async (url) => {
   state.calls += 1;
   const u = String(url);
+  if (u.includes('onrender.com/health')) {
+    if (state.engineUp) return { ok: true, status: 200, json: async () => ({ status: 'HEALTHY' }) };
+    throw new Error('connect ECONNREFUSED (engine down)');
+  }
   if (u.includes('token-boosts/top')) {
+    state.boostsCalls += 1;
     if (!state.boostsOk) return { ok: false, status: 503, json: async () => ({}) };
     return {
       ok: true, status: 200,
@@ -124,6 +133,20 @@ it('happy path picks the highest-liquidity pair', async () => {
   assert.equal(body.gems[0].symbol, 'GOOD');
   // RugCheck OK, authorities renounced, LP 90% locked: base score 15 → 85%.
   assert.equal(body.gems[0].safety_percentage, 85);
+  // Engine unreachable in this mock => served as marked fallback (D2).
+  assert.equal(body.fallback, true);
+  assert.equal(body.gems[0].volume_24h_usd, 9000);
+});
+
+it('engine online => 503 ENGINE_ONLINE and zero hunt upstream calls', async () => {
+  resetUpstream();
+  state.engineUp = true;
+  const res = await realFetch(`${base}/api/hunt`);
+  const body = await res.json();
+  assert.equal(res.status, 503);
+  assert.equal(body.status, 'ENGINE_ONLINE');
+  assert.equal(body.fallback, false);
+  assert.equal(state.boostsCalls, 0);
 });
 
 it('unknown LP lock status is penalised like the Python scanner', async () => {

@@ -785,59 +785,50 @@ export default function App() {
 
   const handleHuntTokens = async () => {
     setHunting(true);
-    setAlertNotif('Scanning DexScreener & Pump.fun for verified anti-rug meme gems...');
+    setAlertNotif('Scanning for verified anti-rug meme gems via the engine...');
     try {
+      // Primary: the Render engine hunt (single audit implementation).
       const res = await fetch(`${API_URL}/api/sniper/hunt`);
       if (res.ok) {
-        const data = await res.json();
-        if (data.hunted_tokens && data.hunted_tokens.length > 0) {
-          setHuntedTokens(data.hunted_tokens);
-          setAlertNotif(`Radar updated: Discovered ${data.hunted_tokens.length} verified SAFE trending tokens.`);
+        const data = await res.json().catch(() => ({}));
+        const tokens = Array.isArray(data.hunted_tokens) ? data.hunted_tokens : [];
+        setHuntedTokens(tokens);
+        setAlertNotif(tokens.length > 0
+          ? `Radar updated: Discovered ${tokens.length} verified SAFE trending tokens.`
+          : 'Engine hunt complete: no verified SAFE gems right now.');
+        return;
+      }
+      throw new Error(`engine hunt HTTP ${res.status}`);
+    } catch (e) {
+      // Engine sensed down (fetch failed or non-OK): gated Vercel
+      // fallback only (UI_REDESIGN_SPEC D2). hunt.js itself re-probes
+      // Render /health and refuses (503 ENGINE_ONLINE) if the engine
+      // is actually reachable, so answers can never diverge silently.
+      // NOTE: no browser-direct DexScreener fallback any more (D5) —
+      // the crude liquidity-guessed risk scores were engine-truth lies.
+      try {
+        const fb = await fetch('/api/hunt');
+        const fbData = await fb.json().catch(() => ({}));
+        if (fb.ok && Array.isArray(fbData.gems) && fbData.gems.length > 0) {
+          setHuntedTokens(fbData.gems.map(g => {
+            const risk = 100 - (Number(g.safety_percentage ?? 100));
+            return {
+              address: g.address, name: g.name, symbol: g.symbol,
+              price_usd: g.price_usd, liquidity_usd: g.liquidity_usd,
+              volume_24h_usd: g.volume_24h_usd || 0,
+              risk_score: risk, risk_level: risk <= 35 ? 'SAFE' : 'CAUTION',
+              dex_id: g.dex_id,
+            };
+          }));
+          setAlertNotif('⚠️ Engine offline — Vercel fallback hunt (serverless audit; scores may differ, execution still needs the engine).');
           return;
         }
-      }
-    } catch (e) {
-      // Direct client-side fallback to DexScreener trending boosts API
-      try {
-        const boostRes = await fetch('https://api.dexscreener.com/token-boosts/top/v1');
-        if (boostRes.ok) {
-          const boosts = await boostRes.json();
-          const solBoosts = boosts.filter(b => b.chainId === 'solana').slice(0, 3);
-          const results = [];
-          for (const item of solBoosts) {
-            try {
-              const dRes = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${item.tokenAddress}`);
-              if (dRes.ok) {
-                const dData = await dRes.json();
-                const pairs = dData.pairs || [];
-                if (pairs.length > 0) {
-                  const p = pairs[0];
-                  const liq = Number(p.liquidity?.usd || 0);
-                  const vol = Number(p.volume?.h24 || 0);
-                  const riskScore = liq >= 50000 ? 10 : liq >= 10000 ? 25 : 60;
-                  results.push({
-                    address: item.tokenAddress,
-                    name: p.baseToken?.name || 'Trending Token',
-                    symbol: p.baseToken?.symbol || 'MEME',
-                    price_usd: Number(p.priceUsd || 0),
-                    liquidity_usd: liq,
-                    volume_24h_usd: vol,
-                    risk_score: riskScore,
-                    risk_level: riskScore <= 25 ? 'SAFE' : 'CAUTION',
-                    dex_id: p.dexId || 'pumpswap',
-                  });
-                }
-              }
-            } catch (err) {}
-          }
-          if (results.length > 0) {
-            setHuntedTokens(results);
-            setAlertNotif(`Live DexScreener Scan: Discovered ${results.length} active trending tokens!`);
-            return;
-          }
+        if (fbData.status === 'ENGINE_ONLINE') {
+          setAlertNotif('Engine is reachable but its hunt failed — please retry in a moment.');
+          return;
         }
-      } catch (err) {}
-      setAlertNotif('Hunter feed offline.');
+      } catch (err) { /* same-origin fallback unavailable (e.g. local dev) */ }
+      setAlertNotif('Hunter feed offline (engine unreachable, fallback unavailable).');
     } finally {
       setHunting(false);
       setTimeout(() => setAlertNotif(null), 5000);
