@@ -22,8 +22,8 @@ Endpoint candidates (`modes/listing/announcements.py`), honestly labelled:
 | Venue | Candidate(s) | Confidence |
 |---|---|---|
 | Binance | `www.binance.com/bapi/composite/v1/public/cms/article/list/query` (POST, fallback GET) — the site's own CMS announcement feed | Known shape (catalogs/articles); parser defensive |
-| OKX | `www.okx.com/api/v5/support/announcements`, `/priapi/v1/support/announcements` | **Hypotheses to probe** — unverified until a probe row passes |
-| Bitget | `www.bitget.com/api/v2/public/announcements`, `/api/v1/public/announcements` | **Hypotheses to probe** — unverified until a probe row passes |
+| OKX | `www.okx.com/api/v5/support/announcements` | **Verified live 2026-12-28** (feed probe OK, 20 parsed) |
+| Bitget | `api.bitget.com/api/v3/public/annoucements?language=en_US&annType=coin_listings&limit=10` (official API docs; Bitget's own "annoucements" spelling) | **Found 2026-12-29** in Bitget's official API docs [3]; live response shape fetched + parsed in tests. Probe row re-verifies from GitHub runners post-merge. Feed is coin_listings-only (delistings not logged from Bitget; `copy_trading` subtype classifies as other) |
 
 Unverified hypotheses are not a failure of the milestone — they're the
 gate working. A venue joins the watcher only when its row passes with a
