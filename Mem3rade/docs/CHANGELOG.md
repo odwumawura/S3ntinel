@@ -28,6 +28,13 @@ Format: keep-an-ansible-style, newest first. Dates are UTC.
 ## Unreleased (2026-12-29, later) — CUTOVER COMPLETE: cloud-only live
 
 ### Achieved
+- **First mirror landed in `Odwumawura/S3ntinel`** (user configured
+  GITHUB2 keys on the 🔑 page): dry-run (63 files staged) → real push →
+  verified via API — S3ntinel's own project (PROJECT_CHARTER, Procfile,
+  render.yaml, run_s3ntinel scripts, engine/genesis dirs) untouched at
+  root; Mem3rade/ folder holds the full snapshot; latest commit touches
+  only Mem3rade/. Both repos active from here on: every primary push
+  auto-mirrors.
 - **cron-job.org → Vercel cycle CONFIRMED WORKING** (user fixed a secret
   MISMATCH — special characters in the query-string secret; URL-encoding /
   alphanumeric secrets are the fix). Verified objectively: `last_scan_ts`
