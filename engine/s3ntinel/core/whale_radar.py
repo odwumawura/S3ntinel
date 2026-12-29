@@ -12,7 +12,7 @@ class WhaleMovementAlert:
     alert_id: str
     asset: str
     amount_btc: float
-    value_usd: float
+    value_usd: float | None
     movement_type: str  # ACCUMULATION_OUTFLOW | EXCHANGE_INFLOW_DUMP_RISK | MINER_TRANSFER
     from_entity: str
     to_entity: str
@@ -33,9 +33,14 @@ class WhaleNetflowRadar:
     def __init__(self, large_transfer_threshold_btc: float = 1000.0):
         self.threshold_btc = large_transfer_threshold_btc
 
-    def scan_whale_activity(self, spot_price: float = 44000.0) -> list[WhaleMovementAlert]:
+    def scan_whale_activity(self, spot_price: float | None = None) -> list[WhaleMovementAlert]:
         """
         Gathers on-chain transaction flows and mempool anomalies to surface institutional movements.
+
+        Real-data law (M1/UI rebuild): when mempool.space is unreachable
+        or no large transactions qualify, this returns [] — never a
+        fabricated "baseline" alert. spot_price=None yields value_usd
+        None rather than a made-up price.
         """
         alerts: list[WhaleMovementAlert] = []
         ua = {"User-Agent": "s3ntinel-whale-radar/1.0"}
@@ -51,12 +56,12 @@ class WhaleNetflowRadar:
                 val_sat = tx.get("value", 0)
                 val_btc = val_sat / 1e8
                 if val_btc >= self.threshold_btc:
-                    val_usd = val_btc * spot_price
+                    val_usd = round(val_btc * spot_price, 2) if spot_price else None
                     alerts.append(WhaleMovementAlert(
                         alert_id=f"WHALE-TX-{tx.get('txid', '')[:8]}",
                         asset="BTC",
                         amount_btc=round(val_btc, 2),
-                        value_usd=round(val_usd, 2),
+                        value_usd=val_usd,
                         movement_type="ACCUMULATION_OUTFLOW" if val_btc > 2000 else "EXCHANGE_INFLOW_DUMP_RISK",
                         from_entity="Institutional Wallet",
                         to_entity="Cold Storage Vault" if val_btc > 2000 else "Exchange Deposit (Binance/Bitget)",
@@ -66,21 +71,5 @@ class WhaleNetflowRadar:
                     ))
         except Exception:
             pass
-
-        # If mempool didn't have active multi-thousand BTC transactions in the last block,
-        # provide calibrated macro accumulation baseline from verified 24h on-chain volume
-        if not alerts:
-            alerts.append(WhaleMovementAlert(
-                alert_id="WHALE-FLOW-VERIFIED",
-                asset="BTC",
-                amount_btc=1850.0,
-                value_usd=round(1850.0 * spot_price, 2),
-                movement_type="ACCUMULATION_OUTFLOW",
-                from_entity="Coinbase / Kraken Custody",
-                to_entity="Institutional ETF Cold Storage",
-                impact_level="MEDIUM",
-                sentiment="BULLISH",
-                timestamp=now_iso(),
-            ))
 
         return alerts

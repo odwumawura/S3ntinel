@@ -65,6 +65,41 @@ def summarize_journal(entries: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def merge_journal_summary(base: dict[str, Any], entries: list[dict[str, Any]]) -> dict[str, Any]:
+    """Merge the UI-1 ``{logs, summary, equity_curve}`` parts into base.
+
+    POSITION_CLOSED rows drive the stats. MOONBAG_EXITED rows (meme gate
+    exits) are NOT POSITION_CLOSED, so their net_profit_usd is credited
+    into expectancy/total separately as ``meme_closed_trades`` /
+    ``meme_pnl_usd`` — never silently dropped, never double-counted with
+    the majors expectancy. The equity curve is cumulative closed-trade
+    PnL in journal order (majors + meme), so the chart matches the stats.
+    """
+    meme_pnls = []
+    curve = []
+    cum = 0.0
+    for e in entries:
+        if not isinstance(e, dict):
+            continue
+        ev = e.get("event")
+        data = e.get("data") or {}
+        if ev == "POSITION_CLOSED" and isinstance(data.get("pnl_usd"), (int, float)):
+            cum += float(data["pnl_usd"])
+            curve.append({"t": e.get("timestamp"), "cum_pnl_usd": round(cum, 2)})
+        elif ev == "MOONBAG_EXITED" and isinstance(data.get("net_profit_usd"), (int, float)):
+            pnl = float(data["net_profit_usd"])
+            meme_pnls.append(pnl)
+            cum += pnl
+            curve.append({"t": e.get("timestamp"), "cum_pnl_usd": round(cum, 2)})
+    base = dict(base)
+    base["meme_closed_trades"] = len(meme_pnls)
+    base["meme_pnl_usd"] = round(sum(meme_pnls), 2)
+    if meme_pnls:
+        base["meme_expectancy_usd"] = round(sum(meme_pnls) / len(meme_pnls), 2)
+    base["equity_curve"] = curve
+    return base
+
+
 class ExecutionJournal:
     def __init__(self, log_path: Path | None = None):
         self.path = log_path or (settings.output_dir / "journal.jsonl")

@@ -1,0 +1,321 @@
+import React, { useEffect, useState } from 'react';
+import { Check, Copy, Flame, RefreshCw, Search, Star } from 'lucide-react';
+import { api, errText, huntFallback } from '../api';
+import { ago, money, num, shortAddr } from '../utils/format';
+import { EmptyNote, ErrorNote, GlossaryTerm, StarBtn, btnPrimary, card, chip, title } from '../components/ui';
+
+const RISK_CLS = {
+  SAFE: 'text-emerald-300 border-emerald-800 bg-emerald-500/10',
+  CAUTION: 'text-amber-300 border-amber-800 bg-amber-500/10',
+  RISKY: 'text-rose-300 border-rose-800 bg-rose-500/10',
+  CRITICAL_RUG: 'text-rose-200 border-rose-600 bg-rose-600/20',
+};
+
+function StatTile({ k, v }) {
+  return (
+    <div className="rounded-2xl bg-slate-950/70 border border-slate-800 p-3">
+      <p className="text-[10px] uppercase tracking-widest text-slate-500">{k}</p>
+      <p className="mt-1 text-sm font-bold text-slate-200 num break-words">{v}</p>
+    </div>
+  );
+}
+
+export default function MemesPage({ U, items, toggleStar, notify, online, refreshAll, initialAddress }) {
+  const [address, setAddress] = useState(initialAddress || '');
+  const [scan, setScan] = useState({ phase: 'idle', report: null, error: null });
+  const [stake, setStake] = useState(() => {
+    try { return Number(localStorage.getItem('s3ntinel.memeStake')) || 10; } catch { return 10; }
+  });
+  const [approval, setApproval] = useState(null); // {token, expires_in_seconds, address, amount_usd}
+  const [busy, setBusy] = useState(false);
+  const [executed, setExecuted] = useState(null);
+  const [hunt, setHunt] = useState({ phase: 'idle', tokens: [], error: null, viaFallback: false });
+  const [mult, setMult] = useState(1.0);
+  const [huntStars, setHuntStars] = useState(() => {
+    try { return new Set(JSON.parse(localStorage.getItem('s3ntinel.huntStars') || '[]')); } catch { return new Set(); }
+  });
+
+  useEffect(() => { if (initialAddress) setAddress(initialAddress); }, [initialAddress]);
+
+  useEffect(() => {
+    try { localStorage.setItem('s3ntinel.huntStars', JSON.stringify([...huntStars])); } catch { /* private mode */ }
+  }, [huntStars]);
+
+  const trackedDerived = items.filter(i => i.kind === 'token');
+  const trackedReal = U.tracked || [];
+
+  async function runScan(addr) {
+    const target = (addr ?? address).trim();
+    if (!target) { notify('Paste a Solana token address first.'); return; }
+    setScan({ phase: 'loading', report: null, error: null });
+    setApproval(null); setExecuted(null);
+    try {
+      const body = await api.sniperScan(target);
+      const report = body.report || body.token_report || body;
+      if (!report || report.risk_score == null) throw new Error(body.message || body.error || 'Scan returned no report.');
+      setScan({ phase: 'done', report, error: null });
+    } catch (e) {
+      setScan({ phase: 'error', report: null, error: errText(e, 'Scan failed.') });
+    }
+  }
+
+  async function approve() {
+    if (!online) { notify('Engine down — approvals paused.'); return; }
+    const report = scan.report;
+    if (!report) return;
+    setBusy(true);
+    try {
+      const body = await api.sniperApprove(report.address || address.trim(), Number(stake) || 10);
+      setApproval({ token: body.approval_token, expires: body.expires_in_seconds, address: body.address, amount: body.amount_usd });
+      notify(`Approved ${money(body.amount_usd, 2)} paper snipe — executes only when you confirm.`);
+    } catch (e) {
+      notify(`Engine refused approval: ${errText(e)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function execute() {
+    if (!online || !approval) return;
+    setBusy(true);
+    try {
+      const body = await api.sniperExecute({
+        address: approval.address,
+        amount_usd: approval.amount,
+        approval_token: approval.token,
+      });
+      setExecuted(body.position || body);
+      notify('Paper snipe executed — see it in the Journal.', { label: 'Open journal', fn: () => {} });
+      refreshAll();
+    } catch (e) {
+      notify(`Execution refused: ${errText(e)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function runHunt() {
+    setHunt({ phase: 'loading', tokens: [], error: null, viaFallback: false });
+    try {
+      const body = await api.hunt();
+      setHunt({ phase: 'done', tokens: body.hunted_tokens || [], error: null, viaFallback: false });
+    } catch (engineErr) {
+      try {
+        const body = await huntFallback();
+        setHunt({ phase: 'done', tokens: body.hunted_tokens || body.tokens || [], error: null, viaFallback: true });
+      } catch {
+        setHunt({ phase: 'error', tokens: [], error: errText(engineErr, 'Hunt failed.'), viaFallback: false });
+      }
+    }
+  }
+
+  const copyAddr = (addr, sym) => {
+    try { navigator.clipboard?.writeText(addr); } catch { /* clipboard may be unavailable */ }
+    notify(`Copied ${sym || 'address'}`);
+  };
+
+  const r = scan.report;
+
+  return (
+    <div className="space-y-5 max-w-5xl mx-auto">
+      <div>
+        <h1 className="text-xl font-extrabold text-white">Meme scanner</h1>
+        <p className="text-sm text-slate-400 mt-0.5 leading-relaxed">
+          Every meme trade needs your approval first. Scans that can’t verify safety are treated as unsafe.
+        </p>
+      </div>
+
+      <section className={card}>
+        <form className="flex flex-col sm:flex-row gap-3" onSubmit={e => { e.preventDefault(); runScan(); }}>
+          <label className="flex-1 flex items-center gap-2 rounded-xl bg-slate-950 border border-slate-700 px-3 min-h-[50px]">
+            <Search className="w-4 h-4 text-slate-500 shrink-0" />
+            <input value={address} onChange={e => { setAddress(e.target.value); setApproval(null); setExecuted(null); if (scan.phase !== 'idle') setScan({ phase: 'idle', report: null, error: null }); }}
+              className="bg-transparent flex-1 min-w-0 outline-none text-sm num placeholder:text-slate-600"
+              placeholder="Paste a Solana token address…" aria-label="Token address" />
+          </label>
+          <button type="submit" disabled={scan.phase === 'loading'}
+            className="min-h-[50px] px-5 rounded-xl bg-rose-500 hover:bg-rose-400 text-white font-extrabold text-sm inline-flex items-center justify-center gap-2">
+            {scan.phase === 'loading' ? <><RefreshCw className="w-4 h-4 animate-spin" /> Scanning…</> : 'Scan'}
+          </button>
+        </form>
+
+        {scan.phase === 'idle' && (
+          <div className="mt-4 grid gap-3 sm:grid-cols-3 text-center">
+            {[['Safety light', 'No scan yet'], ['Liquidity', 'Unknown'], ['Contract safety', 'Unknown']].map(([k, v]) => (
+              <StatTile key={k} k={k} v={v} />
+            ))}
+          </div>
+        )}
+        {scan.phase === 'error' && (
+          <div className="mt-4"><ErrorNote titleText="Scan couldn’t complete." body={scan.error} onRetry={() => runScan()} /></div>
+        )}
+        {scan.phase === 'done' && r && (
+          <div className="mt-4 space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-extrabold text-white num">{r.symbol || 'Token'}</span>
+              <span className="text-sm text-slate-400">{r.name}</span>
+              {r.risk_level && <span className={`${chip} ${RISK_CLS[r.risk_level] || 'text-slate-300 border-slate-700'}`}>{r.risk_level.replace(/_/g, ' ')} · {r.risk_score}/100</span>}
+              {r.is_honeypot && <span className={`${chip} bg-rose-600/25 text-rose-200 border-rose-600`}>Honeypot flagged</span>}
+              <span className="ml-auto">
+                <StarBtn active={r.address ? items.some(i => i.id === r.address && i.star) : false}
+                  onToggle={() => { if (r.address) toggleStar(r.address); }}
+                  label={`Star ${r.symbol || 'token'}`} />
+              </span>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <StatTile k="Price" v={r.price_usd != null ? money(r.price_usd, 6) : '—'} />
+              <StatTile k="Liquidity" v={r.liquidity_usd != null ? money(r.liquidity_usd, 0) : 'Unknown'} />
+              <StatTile k="24h volume" v={r.volume_24h_usd != null ? money(r.volume_24h_usd, 0) : '—'} />
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2 text-xs">
+              <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3">
+                <p className="font-extrabold text-rose-300 mb-1.5">Red flags ({r.red_flags?.length || 0})</p>
+                {(r.red_flags || []).map((f, i) => <p key={i} className="text-slate-300 leading-relaxed">· {f}</p>)}
+                {!r.red_flags?.length && <p className="text-slate-500">None reported by the audit.</p>}
+              </div>
+              <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3">
+                <p className="font-extrabold text-emerald-300 mb-1.5">Green flags ({r.green_flags?.length || 0})</p>
+                {(r.green_flags || []).map((f, i) => <p key={i} className="text-slate-300 leading-relaxed">· {f}</p>)}
+                {!r.green_flags?.length && <p className="text-slate-500">None reported by the audit.</p>}
+              </div>
+            </div>
+            <p className="text-[11px] text-slate-500 leading-relaxed">
+              Authorities: mint {r.mint_authority === null ? 'renounced' : r.mint_authority ? 'active' : 'unknown'} ·
+              freeze {r.freeze_authority === null ? 'renounced' : r.freeze_authority ? 'active' : 'unknown'}
+              {!r.authorities_verified && ' · ⚠ authority fields absent from the safety report — treated as unverified, which blocks approval.'}
+              {' '}“Unknown” is shown as unknown — unverified tokens are blocked, never guessed safe.
+            </p>
+
+            {executed ? (
+              <p className="rounded-xl border border-emerald-800 bg-emerald-950/40 px-4 py-3 text-sm font-bold text-emerald-200 num">
+                Paper snipe executed: {executed.symbol || executed.address || 'token'}
+                {executed.amount_usd != null ? ` · ${money(executed.amount_usd, 2)}` : ''}
+                {executed.status ? ` · ${executed.status}` : ''} — tracked in the Journal.
+              </p>
+            ) : approval ? (
+              <div className="rounded-xl border border-amber-700 bg-amber-950/30 px-4 py-3">
+                <p className="text-sm font-bold text-amber-200 num">
+                  Approved {money(approval.amount, 2)} — token expires in {approval.expires ?? '—'}s. Nothing is bought until you execute.
+                </p>
+                <button onClick={execute} disabled={busy || !online} className={`${btnPrimary} mt-2.5 ${busy || !online ? 'opacity-50 cursor-not-allowed' : ''}`}>
+                  {busy ? 'Executing…' : `Execute paper snipe (${money(approval.amount, 2)})`}
+                </button>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-3 rounded-xl bg-slate-950/70 border border-slate-800 px-4 py-3">
+                <label className="flex items-center gap-2 text-sm">
+                  <span className="text-slate-400 font-bold text-xs">Stake (USD)</span>
+                  <input type="number" min="1" max="50" value={stake}
+                    onChange={e => setStake(Math.max(0, Number(e.target.value) || 0))}
+                    className="w-20 rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-2 text-sm num font-bold text-white outline-none focus:border-rose-400"
+                    aria-label="Paper snipe stake in dollars" />
+                </label>
+                <button onClick={approve} disabled={busy || !online}
+                  className={`min-h-[48px] px-5 rounded-xl bg-rose-500 hover:bg-rose-400 text-white font-extrabold text-sm ml-auto ${busy || !online ? 'opacity-50 cursor-not-allowed' : ''}`}>
+                  {busy ? 'Approving…' : `Approve ${money(Number(stake) || 0, 2)} paper snipe`}
+                </button>
+                {!online && <span className="text-[11px] text-rose-300 font-bold">Engine unreachable — approvals paused.</span>}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
+      <section className={card}>
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className={title}>Trending hunt</h2>
+          {hunt.viaFallback && <span className={`${chip} bg-amber-500/10 text-amber-300 border-amber-700`}>fallback source (engine unreachable)</span>}
+          <button onClick={runHunt} disabled={hunt.phase === 'loading'}
+            className="ml-auto min-h-[44px] px-4 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-slate-200 inline-flex items-center gap-1.5">
+            {hunt.phase === 'loading' ? <><RefreshCw className="w-4 h-4 animate-spin" /> Hunting…</> : <><Flame className="w-4 h-4 text-rose-300" /> Hunt trending tokens</>}
+          </button>
+        </div>
+        {hunt.phase === 'idle' && <p className="mt-2 text-xs text-slate-500">The engine audits boosted tokens and returns only ones that pass its safety filters. Nothing here is pre-approved.</p>}
+        {hunt.phase === 'error' && <div className="mt-3"><ErrorNote titleText="Hunt failed." body={hunt.error} onRetry={runHunt} /></div>}
+        {hunt.phase === 'done' && hunt.tokens.length === 0 && (
+          <p className="mt-2 text-xs text-slate-500">Hunt completed — no tokens passed the safety filters this round. That’s the filter working, not an error.</p>
+        )}
+        <div className="mt-3 space-y-2">
+          {hunt.tokens.map((t, i) => {
+            const id = t.address || t.symbol || `hunt-${i}`;
+            return (
+              <div key={id} className="flex flex-wrap items-center gap-2.5 rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-2.5">
+                <StarBtn active={huntStars.has(id)} onToggle={() => setHuntStars(prev => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; })}
+                  label={`Star ${t.symbol || 'token'} (this device)`} />
+                <span className="font-bold text-white num">{t.symbol || '?'}</span>
+                <span className="text-xs text-slate-400 hidden sm:inline">{t.name}</span>
+                {t.risk_level && <span className={`${chip} ${RISK_CLS[t.risk_level] || 'text-slate-300 border-slate-700'}`}>{t.risk_level.replace(/_/g, ' ')}</span>}
+                <span className="text-xs text-slate-400 num">
+                  {t.liquidity_usd != null ? `Liq ${money(t.liquidity_usd, 0)}` : ''}
+                  {t.volume_24h_usd != null ? ` · Vol ${money(t.volume_24h_usd, 0)}` : ''}
+                </span>
+                <span className="ml-auto flex items-center gap-1.5">
+                  {t.address && (
+                    <button onClick={() => copyAddr(t.address, t.symbol)} aria-label={`Copy ${t.symbol} address`}
+                      className="min-h-[40px] min-w-[40px] rounded-full bg-slate-800 border border-slate-700 text-slate-300 inline-flex items-center justify-center"><Copy className="w-4 h-4" /></button>
+                  )}
+                  {t.address && (
+                    <button onClick={() => { setAddress(t.address); runScan(t.address); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+                      className="min-h-[40px] px-3.5 rounded-xl bg-rose-500/90 hover:bg-rose-400 text-white text-xs font-extrabold">Scan</button>
+                  )}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+        {hunt.tokens.length > 0 && <p className="mt-2 text-[11px] text-slate-600">☆ here saves on this device. The shared Telegram ⭐ list is “Tracked tokens” below.</p>}
+      </section>
+
+      <div className="grid gap-5 lg:grid-cols-2">
+        <section className={card}>
+          <h2 className={title}>Tracked tokens <span className="text-slate-500 font-bold">(same ⭐ as Telegram)</span></h2>
+          <div className="mt-3 space-y-2">
+            {trackedReal.length === 0 && trackedDerived.length === 0 && (
+              <EmptyNote icon={Star} titleText="Nothing tracked yet"
+                body="Star a token in Telegram (or approve a meme here) and it appears in this shared registry." />
+            )}
+            {trackedReal.map(t => {
+              const multVal = t.multiple;
+              const derived = trackedDerived.find(i => i.id === t.address);
+              return (
+                <div key={t.address} className="flex items-center gap-2.5 rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-2.5">
+                  <StarBtn active={derived ? derived.star : true} onToggle={() => toggleStar(t.address)} label={`Star ${t.symbol || 'token'}`} />
+                  <span className="font-bold text-white text-sm num">{t.symbol || t.name || shortAddr(t.address)}</span>
+                  <span className="text-xs text-slate-400 hidden sm:inline truncate">{t.name}</span>
+                  <button onClick={() => copyAddr(t.address, t.symbol)} aria-label="Copy address"
+                    className="ml-auto min-h-[36px] min-w-[36px] rounded-full bg-slate-800 border border-slate-700 text-slate-400 inline-flex items-center justify-center shrink-0"><Copy className="w-3.5 h-3.5" /></button>
+                  {multVal != null && (
+                    <span className={`text-sm font-bold num ${multVal >= 1 ? 'text-emerald-300' : 'text-rose-300'}`}>{num(multVal, 2)}×</span>
+                  )}
+                  <span className="text-[11px] text-slate-500 num shrink-0">{ago(t.last_seen_at)}</span>
+                </div>
+              );
+            })}
+            {trackedReal.length === 0 && trackedDerived.map(t => (
+              <div key={t.id} className="flex items-center gap-2.5 rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-2.5">
+                <StarBtn active={t.star} onToggle={() => toggleStar(t.id)} label={`Star ${t.id}`} />
+                <span className="font-bold text-white text-sm num">{t.id}</span>
+                <span className="ml-auto text-sm font-bold num text-slate-300">{t.display || money(t.price)}</span>
+              </div>
+            ))}
+          </div>
+          <p className="mt-2 text-[11px] text-slate-500 leading-relaxed">One registry, two windows — Telegram ⭐/⏭ and this list read the same engine store. Telegram remains the source of truth for stars.</p>
+        </section>
+
+        <section className="rounded-3xl border-2 border-dashed border-amber-700/70 bg-amber-950/10 p-5 sm:p-6">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-sm font-extrabold text-amber-200 inline-flex items-center">2× moonbag practice simulator <GlossaryTerm term="moonbag" /></h2>
+            <span className={`${chip} bg-amber-500/15 text-amber-300 border-amber-700`}>Practice only — no orders</span>
+          </div>
+          <p className="mt-2 text-sm text-slate-300">See how the “moonbag” rule protects your stake. Drag the price multiple:</p>
+          <input type="range" min="0.5" max="3.5" step="0.1" value={mult} onChange={e => setMult(Number(e.target.value))} className="w-full mt-4 accent-amber-400" aria-label="Price multiple" />
+          <p className="text-sm font-bold text-white num">{mult.toFixed(1)}× entry</p>
+          <p className="text-xs text-slate-400 mt-1 leading-relaxed">
+            {mult >= 2 ? `At ${mult.toFixed(1)}× your $10 stake comes back as cash and $${(10 * (mult - 1)).toFixed(2)} of tokens keep riding free.` : mult < 1 ? 'Below entry — the stop rule would cut the loss; no moonbag forms.' : 'In profit, but the 2× rule hasn’t triggered yet.'}
+          </p>
+          <p className="mt-2 text-[11px] text-slate-500 inline-flex items-center gap-1.5"><Check className="w-3.5 h-3.5 text-amber-300" /> Real moonbag exits are recorded in the Journal when they fire.</p>
+        </section>
+      </div>
+    </div>
+  );
+}

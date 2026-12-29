@@ -1,0 +1,97 @@
+/* Engine-only data access (docs/UI_REDESIGN_SPEC.md §2/§3).
+ *
+ * Every figure in the UI comes from these endpoints. No seeded data,
+ * no browser-direct exchange calls, no invented numbers: failures throw
+ * with the engine's own message so panels can show an honest error.
+ * Production sets VITE_API_URL to the Render engine origin; dev uses
+ * the vite proxy (/api → localhost:8000).
+ */
+const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+
+async function request(path, opts = {}) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 30000);
+  let res;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      headers: { 'Content-Type': 'application/json' },
+      signal: ctl.signal,
+      ...opts,
+    });
+  } catch (e) {
+    clearTimeout(timer);
+    const err = new Error(e?.name === 'AbortError'
+      ? 'Engine took too long to answer (it may be waking up).'
+      : 'Could not reach the engine.');
+    err.code = 'network';
+    throw err;
+  }
+  clearTimeout(timer);
+  let body = null;
+  try { body = await res.json(); } catch { body = null; }
+  if (!res.ok) {
+    const err = new Error(
+      body?.message || body?.reason || body?.error || `Engine returned ${res.status}`,
+    );
+    err.status = res.status;
+    err.body = body;
+    err.path = path;
+    throw err;
+  }
+  return body;
+}
+
+const get = (path) => request(path);
+const post = (path, data) => request(path, {
+  method: 'POST',
+  body: JSON.stringify(data || {}),
+});
+
+export const api = {
+  status: () => get('/api/status'),
+  telemetry: () => get('/api/telemetry'),
+  watchlistScan: () => get('/api/watchlist'),
+  chart: (symbol, timeframe, limit = 80) =>
+    get(`/api/chart?symbol=${encodeURIComponent(symbol)}&timeframe=${encodeURIComponent(timeframe)}&limit=${limit}`),
+
+  copilotApprove: (payload) => post('/api/copilot/approve', payload || {}),
+  copilotDismiss: () => post('/api/copilot/dismiss', {}),
+  operatingMode: (payload) => post('/api/operating-mode', payload),
+  riskConfig: () => get('/api/risk/config'),
+  riskUpdate: (profile) => post('/api/risk/config', profile),
+
+  systemHealth: () => get('/api/system/health'),
+  feedCheck: () => get('/api/system/feed-check'),
+  trackedTokens: () => get('/api/tokens/tracked'),
+  listingReport: () => get('/api/listing-watch/report'),
+  journal: () => get('/api/journal'),
+  memeGate: () => get('/api/meme/gate'),
+  learner: () => get('/api/brain/learning'),
+
+  sniperScan: (address) => post('/api/sniper/scan', { address }),
+  sniperApprove: (address, amount_usd) => post('/api/sniper/approve', { address, amount_usd }),
+  sniperExecute: (payload) => post('/api/sniper/execute', payload),
+  hunt: () => get('/api/sniper/hunt'),
+
+  manualEntry: (payload) => post('/api/expert/manual-entry', payload),
+  fundingCarry: (payload) => post('/api/funding-carry/simulate', payload),
+  whales: () => get('/api/whales'),
+  backtest: (payload) => post('/api/backtest/custom', payload),
+};
+
+/* Gated hunt fallback (PR #26): only reached when the engine hunt fails.
+ * The Vercel function refuses while the engine answers, so this can
+ * never shadow the primary path. Same-origin deployments only. */
+export async function huntFallback() {
+  const res = await fetch('/api/hunt');
+  const body = await res.json().catch(() => null);
+  if (!res.ok || !body) throw new Error('Fallback hunt unavailable');
+  return body;
+}
+
+export function errText(e, fallback = 'Something went wrong.') {
+  if (!e) return fallback;
+  if (e.body?.message) return e.body.message;
+  if (e.body?.error && typeof e.body.error === 'string') return e.body.error;
+  return e.message || fallback;
+}

@@ -1,0 +1,321 @@
+import React, { useEffect, useState } from 'react';
+import {
+  ArrowUpRight, Bot, Check, Database, Flame, Gauge, Lock, RefreshCw,
+  Sparkles, TrendingUp, UserCheck, X,
+} from 'lucide-react';
+import { api, errText } from '../api';
+import { ago } from '../utils/format';
+import { ErrorNote, Toggle, btnGhost, card, chip, title } from '../components/ui';
+
+const MODES_UI = {
+  autonomous: { label: 'Autonomous', icon: Bot, accent: 'text-violet-300', desc: 'Chat with S3ntinel — it explains what it’s doing and asks only when it must. Acts within your risk rules.', home: 'Chat' },
+  copilot: { label: 'Co-Pilot', icon: UserCheck, accent: 'text-emerald-300', desc: 'You approve every trade. Charts + rationale + one-tap decisions. The recommended default.', home: 'Decisions' },
+  expert: { label: 'Expert', icon: Gauge, accent: 'text-cyan-300', desc: 'Full cockpit: candlesticks, market radar, manual paper entry, calculators, journal tail.', home: 'Cockpit' },
+};
+
+const PRESETS = {
+  Cautious: { risk_per_trade_pct: 0.5, max_system_exposure_pct: 10, max_daily_loss_pct: 1.5, max_open_positions: 2 },
+  Balanced: { risk_per_trade_pct: 1, max_system_exposure_pct: 20, max_daily_loss_pct: 3, max_open_positions: 3 },
+  Bold: { risk_per_trade_pct: 2, max_system_exposure_pct: 35, max_daily_loss_pct: 5, max_open_positions: 4 },
+};
+
+function RiskSlider({ label, value, setValue, min, max, step, format, hint }) {
+  return (
+    <div>
+      <div className="flex justify-between text-sm">
+        <span className="font-bold text-slate-200">{label}</span>
+        <span className="num font-extrabold text-white">{format(value)}</span>
+      </div>
+      <input type="range" min={min} max={max} step={step} value={value ?? min}
+        onChange={e => setValue(Number(e.target.value))} className="w-full accent-cyan-400 mt-1" aria-label={label} />
+      <p className="text-[11px] text-slate-500">{hint}</p>
+    </div>
+  );
+}
+
+function loadJson(key, fallback) {
+  try { const v = JSON.parse(localStorage.getItem(key) || 'null'); return v ?? fallback; } catch { return fallback; }
+}
+
+export default function SettingsPage({ U, mode, setModeRequest, toggleTypesRequest, goHome, notify, onReplayTour, online, refreshAll }) {
+  const [stake, setStake] = useState(() => { try { return Number(localStorage.getItem('s3ntinel.memeStake')) || 10; } catch { return 10; } });
+  const [notifyPrefs, setNotifyPrefs] = useState(() => loadJson('s3ntinel.notifyPrefs', { telegram: true, briefing: true }));
+  const [risks, setRisks] = useState(null);
+  const [savingRisk, setSavingRisk] = useState(false);
+  const [savedPresets, setSavedPresets] = useState(() => loadJson('s3ntinel.riskPresets', []));
+  const [feed, setFeed] = useState({ phase: 'idle', data: null, error: null });
+
+  const profile = U.riskProfile;
+  useEffect(() => {
+    if (profile && risks == null) {
+      setRisks({
+        risk_per_trade_pct: profile.risk_per_trade_pct,
+        max_system_exposure_pct: profile.max_system_exposure_pct,
+        max_daily_loss_pct: profile.max_daily_loss_pct,
+        max_open_positions: profile.max_open_positions,
+      });
+    }
+  }, [profile, risks]);
+
+  useEffect(() => { try { localStorage.setItem('s3ntinel.riskPresets', JSON.stringify(savedPresets)); } catch { /* ignore */ } }, [savedPresets]);
+
+  async function runFeedCheck() {
+    setFeed(f => ({ ...f, phase: 'loading', error: null }));
+    try {
+      const data = await api.feedCheck();
+      setFeed({ phase: 'done', data, error: null });
+    } catch (e) {
+      setFeed({ phase: 'error', data: null, error: errText(e, 'Feed check failed.') });
+    }
+  }
+
+  useEffect(() => { runFeedCheck(); /* auto-load once; engine caches 2 min */ }, []);
+
+  const types = U.enabledTypes || {};
+  const spotOn = types.spot !== false;
+  const memeOn = types.meme !== false;
+  const health = U.health || {};
+  const tick = health.majors_tick || {};
+  const listing = health.listing_watch || {};
+  const presence = health.env_presence || {};
+
+  const activePreset = risks ? (Object.entries(PRESETS).find(([, v]) =>
+    v.risk_per_trade_pct === risks.risk_per_trade_pct &&
+    v.max_system_exposure_pct === risks.max_system_exposure_pct &&
+    v.max_daily_loss_pct === risks.max_daily_loss_pct &&
+    v.max_open_positions === risks.max_open_positions)?.[0] || 'Custom') : '—';
+  const set = k => v => setRisks(r => ({ ...r, [k]: v }));
+
+  async function saveRisks() {
+    if (!risks) return;
+    setSavingRisk(true);
+    try {
+      await api.riskUpdate(risks);
+      notify('Risk guardrails saved on the engine.');
+      refreshAll();
+    } catch (e) {
+      notify(`Engine refused risk update: ${errText(e)}`);
+    } finally {
+      setSavingRisk(false);
+    }
+  }
+
+  function changeStake(v) {
+    setStake(v);
+    try { localStorage.setItem('s3ntinel.memeStake', String(v)); } catch { /* ignore */ }
+  }
+
+  function changeNotifyPref(k) {
+    setNotifyPrefs(p => {
+      const next = { ...p, [k]: !p[k] };
+      try { localStorage.setItem('s3ntinel.notifyPrefs', JSON.stringify(next)); } catch { /* ignore */ }
+      return next;
+    });
+  }
+
+  const presenceRows = [
+    ['Database (Neon)', presence.database_url],
+    ['AI provider key', presence.llm_api_key],
+    ['Telegram alerts', presence.telegram],
+    ['Listing watcher switch', presence.listing_watch_enabled],
+  ];
+
+  return (
+    <div className="space-y-6 max-w-5xl mx-auto">
+      <div className="flex flex-wrap items-start gap-3">
+        <div>
+          <h1 className="text-xl font-extrabold text-white">Settings</h1>
+          <p className="text-sm text-slate-400 mt-0.5">Everything you can configure, in one place.</p>
+        </div>
+        <button onClick={onReplayTour} className="ml-auto min-h-[44px] px-3.5 rounded-xl bg-slate-800 border border-slate-700 text-xs font-bold text-slate-200 inline-flex items-center gap-1.5">
+          <Sparkles className="w-4 h-4 text-violet-300" /> Replay mode intro
+        </button>
+      </div>
+
+      {!online && (
+        <p className="text-xs font-bold text-rose-300 rounded-xl border border-rose-800 bg-rose-950/30 px-3 py-2.5" role="alert">
+          Engine unreachable — changes are paused. The values below are the last ones the engine reported.
+        </p>
+      )}
+
+      <section className={card}>
+        <h2 className={title}>Operating mode</h2>
+        <p className="text-xs text-slate-500 mt-1 leading-relaxed">This changes your home screen instantly. Meme trades always ask for your approval first — in every mode. The engine validates and records every change.</p>
+        <div className="mt-4 grid gap-3 md:grid-cols-3" role="radiogroup" aria-label="Operating mode">
+          {Object.entries(MODES_UI).map(([id, m]) => {
+            const Icon = m.icon;
+            const active = mode === id;
+            return (
+              <button key={id} role="radio" aria-checked={active} disabled={!online} onClick={() => setModeRequest(id)}
+                className={`text-left rounded-2xl border p-4 min-h-[44px] transition-colors disabled:opacity-50 ${active ? 'border-cyan-400 bg-cyan-500/10 ring-1 ring-cyan-400/50' : 'border-slate-700 bg-slate-950/70 hover:border-slate-500'}`}>
+                <p className="flex items-center gap-2 font-extrabold text-white">
+                  <Icon className={`w-5 h-5 ${m.accent}`} />{m.label}
+                  {id === 'copilot' && <span className={`${chip} bg-slate-800 text-slate-300 border-slate-700 ml-auto`}>Default</span>}
+                  {active && <Check className="w-4 h-4 text-cyan-300 ml-auto" />}
+                </p>
+                <p className="mt-1.5 text-xs text-slate-400 leading-relaxed">{m.desc}</p>
+              </button>
+            );
+          })}
+        </div>
+        <button onClick={goHome} className={`${btnGhost} mt-4`}>
+          Go to {MODES_UI[mode]?.label || 'Co-Pilot'} home <ArrowUpRight className="w-4 h-4" />
+        </button>
+      </section>
+
+      <div className="grid gap-5 lg:grid-cols-2">
+        <section className={card}>
+          <h2 className={title}>Trading types</h2>
+          <div className="mt-3 space-y-2">
+            <div className="flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-3">
+              <TrendingUp className="w-4 h-4 text-cyan-300 shrink-0" />
+              <div><p className="text-sm font-bold text-white">Spot majors</p><p className="text-xs text-slate-500">BTC / ETH / SOL suggestions</p></div>
+              <span className="ml-auto"><Toggle on={spotOn} disabled={!online} label="Spot majors" onClick={() => toggleTypesRequest({ spot: !spotOn, meme: memeOn })} /></span>
+            </div>
+            <div className="flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-3">
+              <Flame className="w-4 h-4 text-rose-300 shrink-0" />
+              <div><p className="text-sm font-bold text-white">Meme scanner</p><p className="text-xs text-slate-500">Always asks before any buy</p></div>
+              <span className="ml-auto"><Toggle on={memeOn} disabled={!online} label="Meme scanner" onClick={() => toggleTypesRequest({ spot: spotOn, meme: !memeOn })} /></span>
+            </div>
+            <div className="flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-950/40 px-3 py-3 opacity-80">
+              <Lock className="w-4 h-4 text-slate-500 shrink-0" />
+              <div><p className="text-sm font-bold text-white">Futures</p><p className="text-xs text-slate-500">Not built yet — arrives with the M7 paper loop. Shown locked, never faked.</p></div>
+              <span className="ml-auto"><Toggle on={false} disabled label="Futures (not available yet)" /></span>
+            </div>
+          </div>
+
+          <label className="block mt-5">
+            <span className="text-sm font-bold text-slate-200">Default meme stake</span>
+            <span className="mt-1.5 flex items-center gap-2 rounded-xl bg-slate-950 border border-slate-700 px-3 min-h-[48px] max-w-[220px]">
+              <span className="text-slate-400 font-bold">$</span>
+              <input type="number" min="1" max="50" value={stake} onChange={e => changeStake(Math.max(0, Number(e.target.value) || 0))}
+                className="bg-transparent flex-1 min-w-0 outline-none text-sm num font-bold text-white" aria-label="Default meme stake in dollars" />
+              <span className="text-[11px] text-slate-500">USD</span>
+            </span>
+            <span className="text-[11px] text-slate-500">Saved on this device and prefilled in the meme approve flow. The server enforces its own ceilings regardless.</span>
+          </label>
+        </section>
+
+        <section className={card}>
+          <h2 className={title}>Risk guardrails</h2>
+          {risks == null ? (
+            <p className="mt-3 text-xs text-slate-500 inline-flex items-center gap-2"><RefreshCw className="w-4 h-4 animate-spin text-cyan-300" /> Loading engine risk profile…</p>
+          ) : (
+            <>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <span className="text-xs text-slate-400 font-bold">Preset:</span>
+                {Object.keys(PRESETS).map(name => (
+                  <button key={name} onClick={() => { setRisks(PRESETS[name]); notify(`${name} preset loaded — tap Save to apply.`); }} aria-pressed={activePreset === name}
+                    className={`min-h-[40px] px-3.5 rounded-full text-xs font-extrabold border ${activePreset === name ? 'bg-cyan-500 text-slate-950 border-cyan-400' : 'bg-slate-800 text-slate-300 border-slate-700'}`}>{name}</button>
+                ))}
+                <span className="text-[11px] text-slate-500">now: <b className="text-slate-200">{activePreset}</b></span>
+                <button onClick={() => { setSavedPresets(prev => [...prev.slice(-2), { name: `My preset ${prev.length + 1}`, values: { ...risks } }]); notify('Preset saved on this device.'); }}
+                  className="min-h-[40px] px-3 rounded-full text-[11px] font-bold border border-dashed border-slate-600 text-slate-300 hover:border-cyan-400">+ Save current sliders</button>
+                {savedPresets.map((sp, i) => (
+                  <span key={i} className="inline-flex items-center gap-1 rounded-full bg-slate-800 border border-slate-600 pl-3 pr-1 py-1 text-[11px] font-bold text-slate-200">
+                    <button onClick={() => setRisks(sp.values)} aria-label={`Apply ${sp.name}`}>{sp.name}</button>
+                    <button onClick={() => setSavedPresets(prev => prev.filter((_, j) => j !== i))} aria-label={`Remove ${sp.name}`}
+                      className="min-h-[28px] min-w-[28px] rounded-full inline-flex items-center justify-center text-slate-400 hover:text-rose-300"><X className="w-3 h-3" /></button>
+                  </span>
+                ))}
+              </div>
+              <div className="mt-4 space-y-4">
+                <RiskSlider label="Risk per trade" value={risks.risk_per_trade_pct} setValue={set('risk_per_trade_pct')} min={0.25} max={5} step={0.25} format={v => `${Number(v).toFixed(2).replace(/0$/, '')}%`} hint="Allowed range 0.25% – 5% · default 1%" />
+                <RiskSlider label="Max exposure" value={risks.max_system_exposure_pct} setValue={set('max_system_exposure_pct')} min={10} max={50} step={1} format={v => `${v}%`} hint="Allowed range 10% – 50% · default 20%" />
+                <RiskSlider label="Daily safety limit" value={risks.max_daily_loss_pct} setValue={set('max_daily_loss_pct')} min={1.5} max={10} step={0.5} format={v => `${Number(v).toFixed(1)}%`} hint="Trading pauses for the day past this loss. Range 1.5% – 10%" />
+                <RiskSlider label="Max open trades" value={risks.max_open_positions} setValue={set('max_open_positions')} min={1} max={5} step={1} format={v => `${v}`} hint="Range 1 – 5" />
+              </div>
+              <button onClick={saveRisks} disabled={!online || savingRisk}
+                className="mt-4 min-h-[48px] px-5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-sm font-extrabold inline-flex items-center gap-2 disabled:opacity-50">
+                {savingRisk ? 'Saving…' : 'Save risk guardrails'}
+              </button>
+            </>
+          )}
+          <p className="mt-3 text-[11px] text-slate-500 leading-relaxed">The server enforces hard ceilings — the app can never widen them, and UI hiding is never the security mechanism.</p>
+
+          <h2 className={`${title} mt-6`}>Notifications</h2>
+          <div className="mt-2 space-y-2">
+            {[['telegram', 'Telegram alerts', 'Suggestions, fills and safety warnings'], ['briefing', 'Morning briefing', 'One summary at 08:00 UTC — routine checks stay silent']].map(([k, name, note]) => (
+              <div key={k} className="flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-3">
+                <div><p className="text-sm font-bold text-white">{name}</p><p className="text-xs text-slate-500">{note}</p></div>
+                <span className="ml-auto"><Toggle on={!!notifyPrefs[k]} label={name} onClick={() => { changeNotifyPref(k); notify(`${name} preference saved on this device.`); }} /></span>
+              </div>
+            ))}
+          </div>
+          <p className="mt-2 text-[11px] text-slate-600 leading-relaxed">Device preferences for honesty's sake: the engine’s Telegram delivery itself is configured on the server (see Technical details). There is intentionally no switch here to flip server delivery.</p>
+        </section>
+      </div>
+
+      <section className="rounded-3xl border border-slate-800 bg-slate-950/50 p-5 sm:p-6">
+        <h2 className="text-sm font-extrabold text-slate-300 tracking-wide flex items-center gap-2"><Database className="w-4 h-4 text-slate-500" /> Technical details</h2>
+        <p className="text-xs text-slate-500 mt-1">Everything about servers, schedules and data feeds lives here so the rest of the app can stay in plain words.</p>
+        <div className="grid gap-5 lg:grid-cols-2 mt-4">
+          <div>
+            <h3 className="text-xs font-extrabold uppercase tracking-widest text-slate-500">Connection & reliability</h3>
+            <dl className="mt-2 space-y-2 text-sm">
+              {[
+                ['App ↔ engine', online ? 'Connected' : 'Unreachable — showing last-known', online ? 'text-emerald-300' : 'text-rose-300'],
+                ['Paper/live ceiling', U.simulated ? 'Paper only (simulated) — live locked in this build' : `Mode: ${U.execution_mode || '—'}`, 'text-amber-300'],
+                ['Majors market check', tick.last_success_at ? `Last ok ${ago(tick.last_success_at)} · every ${tick.interval_seconds ? `${Math.round(tick.interval_seconds / 60)} min` : '—'}` : (U.loaded ? 'No successful check recorded yet' : 'Loading…'), 'text-slate-200'],
+                ['Check errors', tick.consecutive_errors ? `${tick.consecutive_errors} in a row (${tick.last_error_type || 'unknown'})` : tick.last_success_at ? 'None recent' : '—', tick.consecutive_errors ? 'text-rose-300' : 'text-slate-200'],
+                ['Meme scanner', 'Hosted on the engine (25s cycle when running)', 'text-slate-200'],
+                ['Listing watcher', listing.enabled ? `Watching ${(listing.venues || []).join(', ') || 'venues'} every ${listing.poll_interval_seconds || '—'}s` : 'Off — switched on at the server (Render environment), not from this app', listing.enabled ? 'text-emerald-300' : 'text-amber-300'],
+              ].map(([k, v, cls]) => (
+                <div key={k} className="flex gap-3 rounded-xl bg-slate-900/80 border border-slate-800 px-3 py-2.5">
+                  <dt className="text-slate-400 shrink-0 w-36">{k}</dt>
+                  <dd className={`font-bold ${cls} leading-relaxed`}>{v}</dd>
+                </div>
+              ))}
+            </dl>
+            <p className="mt-2 text-[11px] text-slate-600 leading-relaxed">
+              Technically: the resident daemon on Render is primary; the GitHub runner is a health-gated fallback that stands down while Render is fresh and alerts once per 6-hour episode if it ever takes over. Meme/listing workers are Render-resident.
+            </p>
+            <h3 className="text-xs font-extrabold uppercase tracking-widest text-slate-500 mt-5">Configuration</h3>
+            <div className="mt-2 space-y-1.5 text-sm">
+              {presenceRows.map(([k, v]) => (
+                <p key={k} className="flex items-center gap-2 text-slate-300">
+                  {v ? <Check className="w-4 h-4 text-emerald-300" /> : <X className="w-4 h-4 text-slate-500" />}
+                  {k}<span className={`ml-auto text-xs font-bold ${v ? 'text-emerald-300' : 'text-slate-500'}`}>{U.loaded ? (v ? 'Set' : 'Not set') : '—'}</span>
+                </p>
+              ))}
+            </div>
+            <p className="mt-2 text-[11px] text-slate-600">Present/not-set only — secret values never appear in the app.</p>
+          </div>
+          <div>
+            <div className="flex items-center gap-2">
+              <h3 className="text-xs font-extrabold uppercase tracking-widest text-slate-500">Data sources</h3>
+              <button onClick={runFeedCheck} disabled={feed.phase === 'loading'}
+                className="ml-auto min-h-[36px] px-3 rounded-full bg-slate-800 border border-slate-700 text-[11px] font-bold text-slate-200 inline-flex items-center gap-1.5 disabled:opacity-50">
+                <RefreshCw className={`w-3.5 h-3.5 ${feed.phase === 'loading' ? 'animate-spin' : ''}`} /> Run feed check now
+              </button>
+            </div>
+            {feed.phase === 'idle' && <p className="mt-2 text-xs text-slate-500">Not run yet this session.</p>}
+            {feed.phase === 'loading' && <p className="mt-2 text-xs text-slate-400 inline-flex items-center gap-2"><RefreshCw className="w-4 h-4 animate-spin text-cyan-300" /> Probing every feed (can take a minute on a cold engine)…</p>}
+            {feed.phase === 'error' && <div className="mt-2"><ErrorNote titleText="Feed check failed." body={feed.error} onRetry={runFeedCheck} /></div>}
+            {feed.phase === 'done' && feed.data && (
+              <>
+                <p className="mt-2 text-xs font-bold text-slate-300">
+                  {feed.data.ok_count} of {feed.data.total} healthy
+                  <span className="text-slate-500 font-normal"> · checked {ago(feed.data.checked_at)} (engine caches 2 min)</span>
+                </p>
+                <div className="mt-2 space-y-1.5 max-h-[380px] overflow-y-auto pr-1">
+                  {(feed.data.probes || []).map(p => (
+                    <p key={p.name} className="flex items-center gap-2 rounded-xl bg-slate-900/80 border border-slate-800 px-3 py-2 text-xs">
+                      <span className={`w-2 h-2 rounded-full shrink-0 ${p.ok ? 'bg-emerald-400' : 'bg-rose-400'}`} />
+                      <span className="text-slate-200 font-semibold truncate">{p.name}</span>
+                      <span className={`ml-auto shrink-0 font-bold ${p.ok ? 'text-emerald-300' : 'text-rose-300'}`}>{p.ok ? 'Healthy' : 'Down'}</span>
+                    </p>
+                  ))}
+                </div>
+                {(feed.data.probes || []).filter(p => !p.ok).slice(0, 3).map(p => (
+                  <p key={`e-${p.name}`} className="mt-1 text-[11px] text-rose-300/80 break-words num">{p.name}: {p.error}</p>
+                ))}
+              </>
+            )}
+            <p className="mt-2 text-[11px] text-slate-600 leading-relaxed">Verified on demand here; the scheduled twice-daily probe writes docs/FEED_HEALTH.md in the repo.</p>
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+}
