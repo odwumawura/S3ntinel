@@ -121,7 +121,7 @@ Set each var **where its service runs**. Secrets belong only on the server-side 
 |---|---|---|
 | **Render** — engine (API + 24/7 meme worker) | Render dashboard → your service → **Environment** | Read at process start → **restart/redeploy** after changing |
 | **Vercel** — dashboard (static Vite app) | Vercel dashboard → project → Settings → **Environment Variables** | **Build-time** → **redeploy** after changing |
-| **Vercel** — `api/hunt.js` (serverless hunt function) | — | **Nothing to set** (proxies public DexScreener/RugCheck APIs; `PORT` is only for local `node` runs) |
+| **Vercel** — `api/hunt.js` (gated fallback hunt) | `RENDER_HEALTH_URL` (optional) | Fallback only: hunts only when the Render engine `/health` is unreachable (default `https://s3ntinel.onrender.com/health`); `PORT` is only for local `node` runs |
 | Local dev | `engine/.env` (auto-loaded, gitignored) · optional `dashboard/.env.local` | Restart the dev processes |
 
 ### Render — engine service (root directory: `engine/`)

@@ -1,7 +1,7 @@
 # UI/UX Redesign Spec — Truth Map First
 
-> **Status:** DRAFT for owner approval (2026-12-29). No UI code changes until
-> approved. Sequence decision (owner, 2026-12-29): **truth map + spec first,
+> **Status:** DRAFT for owner approval (2026-12-29). No UI *redesign* code
+> until approved; the D2 hunt-fallback gate shipped ahead of UI-1. Sequence decision (owner, 2026-12-29): **truth map + spec first,
 > then shell redesign, then features into the new shell, cosmetic polish last.**
 >
 > Intent refs: `USER_INTENT.md` #13 (enterprise-grade UI, Binance
@@ -100,9 +100,9 @@ never built on either side.
 - **F4 Invisible subsystems:** listing epoch, meme gate, tick/failover,
   feed health — all backend-only (§1.2/§1.3).
 - **F5 Dead weight:** `App.css` is unmodified Vite-template CSS
-  (`.counter/.hero`, react.svg); Vercel `api/hunt.js` service is routed at
-  `/api/*` but the dashboard only calls the Render engine — orphaned
-  duplicate surface (canonical-copy note in its header notwithstanding).
+  (`.counter/.hero`, react.svg); Vercel `api/hunt.js` was an orphaned
+  duplicate surface (dashboard only called the Render engine) — now
+  gated (D2).
 - **F6 Styling drift:** design tokens exist in `index.css` (`--bg-dark`
   etc.) but components hardcode hex (`bg-[#090d16]`) throughout.
 - **F7 Stale labels:** watcher status still reports `phase: SHADOW_M6_1`
@@ -182,7 +182,7 @@ use tabular figures; no component invents defaults for engine-owned fields.
    (`tracking.py`): address, symbol, multiple, milestones, star/skip state.
 3. Fix stale `phase` label in listing-watch status (cosmetic truth).
 Out of scope for UI phases: auth (M9), any write beyond existing endpoints,
-retiring `api/hunt.js` (decision D2).
+the `hunt.js` fallback gate (D2, implemented).
 
 ### 2.5 Migration sequence (each = one PR, CI green, preview-verified)
 
@@ -217,10 +217,16 @@ lock in by merging this PR, object to any line):
   System, Settings. Journal stays separate (audit evidence ≠ status).
   Learning becomes its own view only when M8's proposal queue lands;
   build it as a separable component from day one.
-- **D2 — Retire the Vercel `api/hunt.js` service** (routing removed in
-  UI-1; engine `/api/sniper/hunt` is canonical). Rationale: dashboard
-  never calls it; duplicate implementations already caused audit
-  bugs B6/B8; git history preserves the code.
+- **D2 — `hunt.js` becomes a gated fallback (owner-amended
+  2026-12-29; implemented ahead of UI-1).** Engine `/api/sniper/hunt`
+  is primary. `api/hunt.js` probes Render `/health` first
+  (`RENDER_HEALTH_URL` env on Vercel, default the public service URL,
+  4 s timeout): reachable (200/503) → `503 ENGINE_ONLINE`, zero hunt
+  upstream calls; unreachable (incl. free-tier sleep) → hunts, payload
+  marked `fallback:true`. Dashboard calls it **only** when the engine
+  hunt fetch fails/non-OK; a healthy-but-empty engine result is
+  respected. Execution always requires the engine (discovery only).
+  Duplicates caused audit bugs B6/B8 — one canonical copy stays, gated.
 - **D3 — Remove the pace selector.** No intent/milestone defines pace
   semantics; inventing engine behavior to justify a toggle is fake
   feature work. Mode + types + risk sliders are the control surface.
