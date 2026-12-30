@@ -326,6 +326,18 @@ market speed from day one.
   rule (Raw 5) → USER_INTENT §6 gate 10 + root `AGENTS.md`. This entry
   is the rule's first application; routine instructions are excluded
   by design.
+- **2026-12-30 (later):** mobile polish round from owner phone
+  screenshots → PR #33 (feed-check path fix on Render, header/chat/nav
+  overflow, badge caps, full-app responsiveness incl. chart touch
+  scrolling). Owner asks: hamburger needed? (assessed unnecessary —
+  bottom tab bar + header star cover destinations; optional mobile
+  quick-actions button open); PWA installability (basics completed
+  same day: PNG icon set + app-shell service worker, /api never
+  cached); light/dark/other theme toggle (idea logged here; scope
+  and sequencing vs the rebrand open — surfaces are currently
+  dark-only with hardcoded slate classes, so themes need a token
+  migration first); rebrand commissioned via a separate agent →
+  factual brief at `docs/REBRAND_BRIEF.md` (facts only, no direction).
 
 This doc is the living Trading-AI plan until the owner declares it
 frozen and green-lights build slices (§8 order, §9 sequencing).
