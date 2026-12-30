@@ -317,6 +317,35 @@ export default function SettingsPage({ U, mode, setModeRequest, toggleTypesReque
           </div>
         </div>
       </section>
+      <section className={card}>
+        <h2 className={title}>Handbook &amp; docs</h2>
+        <p className="mt-1 text-xs text-slate-400 leading-relaxed">
+          The long-form principles and plans behind this cockpit, on GitHub. The in-app <span className="text-slate-200 font-bold">?</span> help stays the short version.
+        </p>
+        <div className="mt-3 space-y-2">
+            <a key={'docs/USER_INTENT.md'} href={`https://github.com/odwumawura/S3ntinel/blob/main/docs/USER_INTENT.md`} target="_blank" rel="noreferrer"
+              className="flex items-center gap-2 rounded-xl bg-slate-950/70 border border-slate-800 px-3.5 py-3 text-sm font-bold text-slate-200 hover:border-cyan-500 min-h-[48px]">
+              User intent &amp; principles
+              <ArrowUpRight className="w-4 h-4 ml-auto text-slate-500 shrink-0" />
+            </a>
+            <a key={'docs/MILESTONE_PLAN.md'} href={`https://github.com/odwumawura/S3ntinel/blob/main/docs/MILESTONE_PLAN.md`} target="_blank" rel="noreferrer"
+              className="flex items-center gap-2 rounded-xl bg-slate-950/70 border border-slate-800 px-3.5 py-3 text-sm font-bold text-slate-200 hover:border-cyan-500 min-h-[48px]">
+              Milestone plan
+              <ArrowUpRight className="w-4 h-4 ml-auto text-slate-500 shrink-0" />
+            </a>
+            <a key={'docs/UI_REDESIGN_SPEC.md'} href={`https://github.com/odwumawura/S3ntinel/blob/main/docs/UI_REDESIGN_SPEC.md`} target="_blank" rel="noreferrer"
+              className="flex items-center gap-2 rounded-xl bg-slate-950/70 border border-slate-800 px-3.5 py-3 text-sm font-bold text-slate-200 hover:border-cyan-500 min-h-[48px]">
+              UI redesign spec
+              <ArrowUpRight className="w-4 h-4 ml-auto text-slate-500 shrink-0" />
+            </a>
+            <a key={'docs/FEED_HEALTH.md'} href={`https://github.com/odwumawura/S3ntinel/blob/main/docs/FEED_HEALTH.md`} target="_blank" rel="noreferrer"
+              className="flex items-center gap-2 rounded-xl bg-slate-950/70 border border-slate-800 px-3.5 py-3 text-sm font-bold text-slate-200 hover:border-cyan-500 min-h-[48px]">
+              Feed health log
+              <ArrowUpRight className="w-4 h-4 ml-auto text-slate-500 shrink-0" />
+            </a>
+        </div>
+      </section>
+
     </div>
   );
 }

@@ -238,7 +238,7 @@ export default function CopilotHome({ U, notify, go, isStarred, toggleStar, item
       </section>
 
       {pending && !decided && (
-        <div className="fixed inset-x-0 bottom-[62px] lg:hidden z-30 border-t border-slate-700 bg-[#0b101c]/95 backdrop-blur px-4 py-3 flex gap-2" style={{ paddingBottom: 'calc(12px + env(safe-area-inset-bottom))' }}>
+        <div className="fixed inset-x-0 bottom-[62px] lg:hidden z-30 border-t border-slate-700 bg-panel/95 backdrop-blur px-4 py-3 flex gap-2" style={{ paddingBottom: 'calc(12px + env(safe-area-inset-bottom))' }}>
           <button onClick={() => decide('approved')} disabled={!online || busy || U.kill_switch} className={`${btnPrimary} flex-1 ${!online || busy || U.kill_switch ? 'opacity-50 cursor-not-allowed' : ''}`}>
             <Check className="w-4 h-4" />Approve {pending.symbol} {side || ''}
           </button>

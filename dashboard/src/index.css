@@ -1,18 +1,23 @@
 @import "tailwindcss";
 
+/* UI-5 design tokens: the single source for raw colors on the class
+   side (bg-ink, bg-panel, bg-bar, bg-deep, ...). SVG-side values live
+   in src/utils/tokens.js (CHART) — keep the two in sync. */
+@theme {
+  --color-ink: #070a12;
+  --color-paper: #f1f5f9;
+  --color-bar: #090d16;
+  --color-panel: #0b101c;
+  --color-deep: #0e1626;
+  --color-track: #0f172a;
+  --color-axis: #334155;
+  --color-focus: #22d3ee;
+}
+
 @layer base {
-  :root {
-    --bg-dark: #090d16;
-    --card-dark: #0f172a;
-    --border-dark: #1e293b;
-    --accent-blue: #38bdf8;
-    --accent-green: #10b981;
-    --accent-amber: #f59e0b;
-    --accent-red: #ef4444;
-  }
   body {
-    background-color: #070a12;
-    color: #f1f5f9;
+    background-color: var(--color-ink);
+    color: var(--color-paper);
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
     margin: 0;
     overflow-x: hidden;
@@ -20,8 +25,8 @@
 }
 
 ::-webkit-scrollbar { width: 6px; height: 6px; }
-::-webkit-scrollbar-track { background: #0f172a; }
-::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
+::-webkit-scrollbar-track { background: var(--color-track); }
+::-webkit-scrollbar-thumb { background: var(--color-axis); border-radius: 3px; }
 
 .num { font-variant-numeric: tabular-nums; }
 
@@ -42,6 +47,6 @@
 a:focus-visible, button:focus-visible, input:focus-visible,
 select:focus-visible, textarea:focus-visible, summary:focus-visible,
 .kb-focus:focus-visible {
-  outline: 2px solid #22d3ee;
+  outline: 2px solid var(--color-focus);
   outline-offset: 2px;
 }

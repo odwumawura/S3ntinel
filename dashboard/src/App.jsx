@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { api, errText } from './api';
 import { cap, money, num } from './utils/format';
+import { CHART } from './utils/tokens';
 const AutoChat = lazy(() => import('./components/Chat')); // autonomous mode only
 import CopilotHome from './pages/Copilot';
 /* UI-3 perf: non-default views load on first navigation (Copilot stays
@@ -39,7 +40,7 @@ function Palette({ open, onClose, commands }) {
   const run = c => { c.action?.(); onClose(); };
   return (
     <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm px-4" onClick={onClose} role="dialog" aria-modal="true" aria-label="Quick actions">
-      <div className="mx-auto mt-[10vh] max-w-lg rounded-3xl border border-slate-700 bg-[#0b101c] shadow-2xl overflow-hidden" onClick={e => e.stopPropagation()}>
+      <div className="mx-auto mt-[10vh] max-w-lg rounded-3xl border border-slate-700 bg-panel shadow-2xl overflow-hidden" onClick={e => e.stopPropagation()}>
         <div className="flex items-center gap-2.5 px-4 border-b border-slate-800">
           <Command className="w-5 h-5 text-cyan-300 shrink-0" />
           <input autoFocus value={q} onChange={e => { setQ(e.target.value); setIdx(0); }} placeholder="Jump to a page, switch mode, star ETH…"
@@ -79,7 +80,7 @@ function Onboarding({ open, initial, onDone }) {
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Choose how to trade">
-      <div className="w-full max-w-2xl rounded-3xl border border-slate-700 bg-[#0b101c] p-5 sm:p-7 shadow-2xl max-h-[92dvh] overflow-y-auto">
+      <div className="w-full max-w-2xl rounded-3xl border border-slate-700 bg-panel p-5 sm:p-7 shadow-2xl max-h-[92dvh] overflow-y-auto">
         <p className="text-[11px] font-extrabold tracking-widest uppercase text-cyan-300">Welcome to S3ntinel</p>
         <h2 className="mt-1 text-xl sm:text-2xl font-extrabold text-white">How do you want to trade?</h2>
         <p className="mt-1 text-sm text-slate-400">Pick a style — you can switch any time in Settings. Everything is paper rehearsal in this build; live trading is locked.</p>
@@ -98,7 +99,7 @@ function Onboarding({ open, initial, onDone }) {
                 )}
                 {id === 'copilot' && (
                   <span className="block mt-2">
-                    <svg viewBox="0 0 120 36" className="w-full h-9" aria-hidden><polyline points="0,28 20,24 40,26 60,18 80,20 100,10 120,12" fill="none" stroke="#34d399" strokeWidth="2.5" strokeLinejoin="round" /></svg>
+                    <svg viewBox="0 0 120 36" className="w-full h-9" aria-hidden><polyline points="0,28 20,24 40,26 60,18 80,20 100,10 120,12" fill="none" stroke={CHART.up} strokeWidth="2.5" strokeLinejoin="round" /></svg>
                     <span className="block text-[10px] text-emerald-300 font-bold mt-1">Approve / Dismiss</span>
                   </span>
                 )}
@@ -135,7 +136,10 @@ export default function App() {
   });
   const [online, setOnline] = useState(false);
   const [firstLoadDone, setFirstLoadDone] = useState(false);
-  const [page, setPage] = useState('home');
+  const [page, setPage] = useState(() => {
+    const v = new URLSearchParams(window.location.search).get('view');
+    return ['home', 'memes', 'listing', 'journal', 'watchlist', 'settings'].includes(v) ? v : 'home';
+  });
   const [stopArmed, setStopArmed] = useState(false);
   const [panicArmed, setPanicArmed] = useState(false);
   const [panicking, setPanicking] = useState(false);
@@ -415,8 +419,15 @@ export default function App() {
     return () => window.removeEventListener('keydown', h);
   }, []);
 
-  const go = p => setPage(p);
-  const goHome = () => setPage('home');
+  const go = p => {
+    setPage(p);
+    try {
+      const params = new URLSearchParams(window.location.search);
+      params.set('view', p);
+      window.history.replaceState(null, '', `${window.location.pathname}?${params.toString()}`);
+    } catch { /* history unavailable — in-app navigation still works */ }
+  };
+  const goHome = () => go('home');
   const starCount = items.filter(i => i.star).length;
 
   const navItems = [
@@ -471,7 +482,7 @@ export default function App() {
   const takeover = firstLoadDone && !data.loaded;
 
   return (
-    <div className="min-h-screen bg-[#070a12] text-slate-100 pb-[76px] lg:pb-0">
+    <div className="min-h-screen bg-ink text-slate-100 pb-[76px] lg:pb-0">
       <a href="#main-content"
         className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-[60] focus:rounded-xl focus:bg-cyan-500 focus:px-4 focus:py-2 focus:text-sm focus:font-extrabold focus:text-slate-950">
         Skip to main content
@@ -491,7 +502,7 @@ export default function App() {
         </div>
       )}
 
-      <header className="sticky top-0 z-20 backdrop-blur bg-[#090d16]/95 border-b border-slate-800">
+      <header className="sticky top-0 z-20 backdrop-blur bg-bar/95 border-b border-slate-800">
         <div className="max-w-[1440px] mx-auto px-4 h-[60px] flex items-center gap-2 sm:gap-3">
           <span className="text-base font-black tracking-widest text-white">S3NTINEL</span>
           <button onClick={() => go('settings')} aria-label={`Current mode: ${modeLabel}. Open settings to change.`}
@@ -520,7 +531,7 @@ export default function App() {
                 {notifs.unread > 0 && <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-extrabold inline-flex items-center justify-center num">{notifs.unread}</span>}
               </button>
               {notifOpen && (
-                <span className="absolute right-0 top-full mt-2 z-40 w-[330px] max-w-[86vw] rounded-3xl border border-slate-700 bg-[#0b101c] shadow-2xl block overflow-hidden">
+                <span className="absolute right-0 top-full mt-2 z-40 w-[330px] max-w-[86vw] rounded-3xl border border-slate-700 bg-panel shadow-2xl block overflow-hidden">
                   <span className="flex items-center justify-between px-4 py-3 border-b border-slate-800">
                     <span className="text-sm font-extrabold text-white">Notifications</span>
                     <button onClick={markAllNotifsRead} className="text-[11px] font-bold text-cyan-300 min-h-[36px]">Mark all read</button>
@@ -636,14 +647,14 @@ export default function App() {
              </Suspense>
 
               <footer className="mt-10 text-center text-[11px] text-slate-600 leading-relaxed">
-                S3ntinel UI-4 · paper rehearsal build · every figure comes straight from the engine · configuration & technical details in Settings
+                S3ntinel UI-5 · paper rehearsal build · every figure comes straight from the engine · configuration & technical details in Settings
               </footer>
             </>
           )}
         </main>
       </div>
 
-      <nav className="fixed bottom-0 inset-x-0 z-40 lg:hidden bg-[#0b101c]/95 backdrop-blur border-t border-slate-800" aria-label="Main"
+      <nav className="fixed bottom-0 inset-x-0 z-40 lg:hidden bg-panel/95 backdrop-blur border-t border-slate-800" aria-label="Main"
         style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}>
         <div className="flex">
           {[...navItems.slice(0, 4), ['settings', GearIcon, 'Settings']].map(([id, Icon, label]) => (
@@ -665,7 +676,7 @@ export default function App() {
 
       {toast && (
         <div className="fixed left-1/2 -translate-x-1/2 bottom-[84px] lg:bottom-8 z-[60] w-[min(92vw,480px)]" role="status" aria-live="polite">
-          <div className="toast-in rounded-2xl border border-slate-600 bg-[#0e1626]/95 backdrop-blur shadow-2xl px-4 py-3 flex items-center gap-3">
+          <div className="toast-in rounded-2xl border border-slate-600 bg-deep/95 backdrop-blur shadow-2xl px-4 py-3 flex items-center gap-3">
             <Check className="w-[18px] h-[18px] text-emerald-300 shrink-0" />
             <p className="flex-1 text-sm font-bold text-white leading-snug">{toast.msg}</p>
             {toast.action && (
