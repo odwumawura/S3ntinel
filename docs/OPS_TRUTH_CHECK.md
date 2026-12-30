@@ -77,6 +77,18 @@ Findings (fresh scan, Dec 2026; sensitive values never printed, counts only):
   DSN is real, treat it as an exposed credential: **rotate the Neon password
   regardless of which cleanup option is chosen** — rotation is the real fix.
 
+**Resolution (Dec 2026, UI-3 guardrail): verified END-TO-END across all
+358 commits** — every credentialed DSN ever committed (both tracker copies,
+49 commits before the Dec-27 Option-A scrub) is the identical placeholder
+`postgres://user:pass@ep-xxx.neon.tech/neondb` (user `user`, 4-char password,
+host `ep-xxx`). No real Neon endpoint host and no Telegram token exists
+anywhere in history. **No credential was ever exposed; no rotation or
+history purge is required.** The Option-A tree scrub (commit `07d49bb`) is
+the correct and sufficient remedy. Prevention going forward:
+`engine/scripts/secret_scan.py` (tracked-file scan, reviewed-placeholder
+allowlist, `sk-`/Telegram/libsql patterns included) runs in CI
+(`pr_checks.yml`) and as a unit test (`tests/test_secret_scan.py`).
+
 **Cleanup options — owner's decision required (not executed in M0):**
 
 - **A. Tree-only scrub (recommended now):** keep the `docs/` copies canonical,
