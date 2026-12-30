@@ -163,6 +163,33 @@ export default function CopilotHome({ U, notify, go, isStarred, toggleStar, item
                   {side && <b className={side === 'LONG' ? 'text-emerald-300' : 'text-rose-300'}>{side}</b>}{' '}
                   · confidence {pending.deepseek_confidence != null ? `${Math.round(pending.deepseek_confidence)}%` : '—'} · risk {money(pending.risk_usd, 2)}
                 </p>
+                <details className="mt-3 rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-2.5">
+                  <summary className="text-xs font-extrabold text-cyan-300 cursor-pointer min-h-[36px] inline-flex items-center">
+                    Why this suggestion?
+                  </summary>
+                  <dl className="mt-2 space-y-1.5 text-xs">
+                    {[
+                      ['Strategy', [pending.strategy, pending.timeframe].filter(Boolean).join(' · ') || '—'],
+                      ['Brain verdict', pending.deepseek_decision ? `${pending.deepseek_decision}${pending.deepseek_confidence != null ? ` at ${Math.round(pending.deepseek_confidence)}% confidence` : ''}` : '—'],
+                      ['Cross-checks', pending.contradiction_status || '—'],
+                      ['Entry', pending.price != null ? money(pending.price, 2) : '—'],
+                      ['Stop', pending.stop_loss != null ? `${money(pending.stop_loss, 2)}${pending.stop_distance_pct != null ? ` (${pending.stop_distance_pct}% away)` : ''}` : '—'],
+                      ['Planned size', pending.size_usd != null ? money(pending.size_usd, 2) : '—'],
+                      ['Planned risk', pending.risk_usd != null ? money(pending.risk_usd, 2) : '—'],
+                    ].map(([k, v]) => (
+                      <div key={k} className="flex justify-between gap-3">
+                        <dt className="text-slate-500 shrink-0">{k}</dt>
+                        <dd className="font-bold text-slate-200 num text-right">{v}</dd>
+                      </div>
+                    ))}
+                    <p className="pt-1 text-[11px] leading-relaxed text-slate-400">
+                      {pending.deepseek_rationale || 'No rationale recorded for this suggestion.'}
+                    </p>
+                    <p className="text-[10px] leading-relaxed text-slate-600">
+                      Every figure comes from the engine's own record for this suggestion — missing values show as —, never invented.
+                    </p>
+                  </dl>
+                </details>
                 <div className="mt-3 hidden lg:flex gap-2">
                   <button onClick={() => decide('approved')} disabled={!online || busy || U.kill_switch} className={`${btnPrimary} flex-1 ${!online || busy || U.kill_switch ? 'opacity-50 cursor-not-allowed' : ''}`}>
                     <Check className="w-4 h-4" />{busy ? 'Placing…' : 'Approve'}
