@@ -117,7 +117,7 @@ export default function MemesPage({ U, items, toggleStar, notify, online, refres
   const r = scan.report;
 
   return (
-    <div className="space-y-5 max-w-5xl mx-auto">
+    <div className="space-y-5 max-w-6xl mx-auto">
       <div>
         <h1 className="text-xl font-extrabold text-white">Meme scanner</h1>
         <p className="text-sm text-slate-400 mt-0.5 leading-relaxed">

@@ -45,7 +45,7 @@ export default function JournalPage({ U, lastSync, now, onRefresh, refreshAll, n
   }
 
   return (
-    <div className="space-y-5 max-w-4xl mx-auto" {...pull.handlers}>
+    <div className="space-y-5 max-w-5xl mx-auto" {...pull.handlers}>
       {pull.indicator}
       <div className="flex flex-wrap items-center gap-3">
         <div>

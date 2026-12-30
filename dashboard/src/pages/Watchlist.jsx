@@ -57,7 +57,7 @@ export default function WatchlistPage({ items, toggleStar, go, notify, refreshAl
   }
 
   return (
-    <div className="space-y-5 max-w-4xl mx-auto">
+    <div className="space-y-5 max-w-5xl mx-auto">
       <div>
         <h1 className="text-xl font-extrabold text-white">Watchlist</h1>
         <p className="text-sm text-slate-400 mt-0.5 leading-relaxed">

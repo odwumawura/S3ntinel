@@ -22,7 +22,7 @@ export default function ListingPage({ U, toggleStar, isStarred, lastSync, now, o
   const candidates = listing.recent_candidates || [];
 
   return (
-    <div className="space-y-5 max-w-5xl mx-auto" {...pull.handlers}>
+    <div className="space-y-5 max-w-6xl mx-auto" {...pull.handlers}>
       {pull.indicator}
       <div className="flex flex-wrap items-start gap-3">
         <div>
