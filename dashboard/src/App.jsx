@@ -659,8 +659,8 @@ export default function App() {
         <div className="flex">
           {[...navItems.slice(0, 4), ['settings', GearIcon, 'Settings']].map(([id, Icon, label]) => (
             <button key={id} onClick={() => go(id)} aria-current={page === id}
-              className={`flex-1 min-h-[62px] py-1.5 flex flex-col items-center justify-center gap-1 text-[10px] font-bold relative ${page === id ? 'text-cyan-300' : 'text-slate-400'}`}>
-              <Icon className="w-5 h-5" />{label.replace(' home', '')}
+              className={`flex-1 min-w-0 min-h-[62px] py-1.5 px-0.5 flex flex-col items-center justify-center gap-1 text-[10px] font-bold relative ${page === id ? 'text-cyan-300' : 'text-slate-400'}`}>
+              <Icon className="w-5 h-5" /><span className="block max-w-full truncate">{label.replace(' home', '')}</span>
               {id === 'home' && <span className="sr-only">{modeLabel}</span>}
             </button>
           ))}
