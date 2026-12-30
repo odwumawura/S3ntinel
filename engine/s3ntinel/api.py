@@ -369,6 +369,23 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                 self._set_headers(500)
                 self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
 
+        elif self.path == "/api/reflection/report":
+            # Phase A2: deterministic reflection report derived from the
+            # journal only. Fail-soft like other optional panels: the
+            # dashboard degrades to an honest unavailable note, never
+            # invented numbers.
+            try:
+                from s3ntinel.execution.reflection import build_report
+                from s3ntinel.modes.sniper.gate import read_journal_entries
+                entries, _corrupt = read_journal_entries()
+                self._set_headers(200)
+                self.wfile.write(json.dumps(build_report(entries)).encode("utf-8"))
+            except Exception as e:
+                self._set_headers(200)
+                self.wfile.write(json.dumps(
+                    {"available": False, "error_type": type(e).__name__,
+                     "error": str(e)}).encode("utf-8"))
+
         elif self.path == "/api/risk/config":
             try:
                 self._set_headers(200)
