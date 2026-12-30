@@ -226,8 +226,8 @@ export default function AutoChat({ go, notify, isStarred, toggleStar, lastSync, 
   const tickAge = U.health?.majors_tick?.last_success_at ? ago(U.health.majors_tick.last_success_at, now) : null;
 
   return (
-    <div className="max-w-6xl mx-auto grid xl:grid-cols-[minmax(0,1fr)_300px] gap-5 items-start">
-      <div className={`${card} !p-0 overflow-hidden flex flex-col h-[calc(100dvh-235px)] lg:h-[calc(100vh-185px)] min-h-[400px]`}>
+    <div className="w-full grid xl:grid-cols-[minmax(0,1fr)_340px] gap-6 items-start">
+      <div className={`${card} !p-0 overflow-hidden flex flex-col h-[calc(100dvh-235px)] lg:h-[calc(100vh-168px)] min-h-[400px]`}>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 sm:px-5 py-3 border-b border-slate-800 bg-slate-950/60 shrink-0">
           <span className="w-10 h-10 rounded-full bg-gradient-to-br from-violet-500 to-cyan-400 flex items-center justify-center shrink-0"><Bot className="w-5 h-5 text-white" /></span>
           <div className="min-w-0 flex-1 basis-40">
@@ -259,7 +259,7 @@ export default function AutoChat({ go, notify, isStarred, toggleStar, lastSync, 
           {msgs.map((m, i) => {
             if (m.from === 'user') return (
               <div key={i} className="flex justify-end gap-2.5">
-                <div className="max-w-[85%] sm:max-w-[75%] rounded-2xl rounded-br-md bg-emerald-500 text-slate-950 px-4 py-2.5 text-sm font-semibold">{m.text}</div>
+                <div className="max-w-[88%] sm:max-w-[80%] xl:max-w-[85%] rounded-2xl rounded-br-md bg-emerald-500 text-slate-950 px-4 py-2.5 text-sm font-semibold">{m.text}</div>
                 <span className="w-8 h-8 rounded-full bg-slate-700 flex items-center justify-center shrink-0 mt-0.5"><User className="w-4 h-4 text-slate-200" /></span>
               </div>
             );
@@ -298,7 +298,7 @@ export default function AutoChat({ go, notify, isStarred, toggleStar, lastSync, 
                 )}
               </div>, i);
             return bubble(
-              <div className="max-w-[85%] sm:max-w-[75%]">
+              <div className="max-w-[88%] sm:max-w-[80%] xl:max-w-[85%]">
                 <div className="rounded-2xl rounded-bl-md bg-slate-800/90 border border-slate-700 px-4 py-2.5 text-sm text-slate-100 leading-relaxed">{m.text}</div>
                 {m.action && (
                   <button onClick={() => go(m.action.page)} className="mt-2 min-h-[44px] px-4 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-sm font-extrabold inline-flex items-center gap-1.5">

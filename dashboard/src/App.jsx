@@ -510,7 +510,7 @@ export default function App() {
       )}
 
       <header className="sticky top-0 z-20 backdrop-blur bg-bar/95 border-b border-slate-800">
-        <div className="max-w-[1440px] mx-auto px-4 min-h-[60px] py-2 flex flex-wrap items-center gap-x-2 gap-y-2 sm:gap-x-3">
+        <div className="max-w-[1760px] mx-auto px-4 sm:px-6 xl:px-8 min-h-[60px] py-2 flex flex-wrap items-center gap-x-2 gap-y-2 sm:gap-x-3">
           <span className="shrink-0 text-base font-black tracking-widest text-white">S3NTINEL</span>
           <button onClick={() => go('settings')} aria-label={`Current mode: ${modeLabel}. Open settings to change.`}
             className={`${chip} bg-slate-900 text-slate-300 border-slate-700 hover:border-slate-500 min-h-[36px] whitespace-nowrap`}>
@@ -523,18 +523,18 @@ export default function App() {
               <Command className="w-4 h-4" /> Quick actions <kbd className="text-[10px] text-slate-500 border border-slate-700 rounded px-1">⌘K</kbd>
             </button>
             <button onClick={refreshAll} aria-label="Refresh data"
-              className="min-h-[44px] min-w-[44px] rounded-xl bg-slate-900 border border-slate-700 text-slate-300 inline-flex items-center justify-center hover:border-cyan-500">
-              <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
+              className="min-h-[44px] min-w-[44px] lg:min-h-[48px] lg:min-w-[48px] rounded-xl bg-slate-900 border border-slate-700 text-slate-300 inline-flex items-center justify-center hover:border-cyan-500">
+              <RefreshCw className={`w-[18px] h-[18px] lg:w-5 lg:h-5 ${refreshing ? 'animate-spin' : ''}`} />
             </button>
             <button onClick={() => go('watchlist')} aria-label={`Watchlist, ${starCount} starred`}
-              className="relative min-h-[44px] min-w-[44px] rounded-xl bg-slate-900 border border-slate-700 text-amber-300 inline-flex items-center justify-center hover:border-amber-500">
-              <Star className={`w-4 h-4 ${starCount ? 'fill-amber-300' : ''}`} />
+              className="relative min-h-[44px] min-w-[44px] lg:min-h-[48px] lg:min-w-[48px] rounded-xl bg-slate-900 border border-slate-700 text-amber-300 inline-flex items-center justify-center hover:border-amber-500">
+              <Star className={`w-[18px] h-[18px] lg:w-5 lg:h-5 ${starCount ? 'fill-amber-300' : ''}`} />
               {starCount > 0 && <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-amber-400 text-slate-950 text-[10px] font-extrabold inline-flex items-center justify-center num">{starCount > 99 ? '99+' : starCount}</span>}
             </button>
             <span className="relative inline-flex">
               <button onClick={() => setNotifOpen(o => !o)} aria-label={`Notifications, ${notifs.unread} unread`} aria-expanded={notifOpen}
-                className="relative min-h-[44px] min-w-[44px] rounded-xl bg-slate-900 border border-slate-700 text-slate-300 inline-flex items-center justify-center hover:border-cyan-500">
-                <Bell className="w-4 h-4" />
+                className="relative min-h-[44px] min-w-[44px] lg:min-h-[48px] lg:min-w-[48px] rounded-xl bg-slate-900 border border-slate-700 text-slate-300 inline-flex items-center justify-center hover:border-cyan-500">
+                <Bell className="w-[18px] h-[18px] lg:w-5 lg:h-5" />
                 {notifs.unread > 0 && <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-extrabold inline-flex items-center justify-center num">{notifs.unread > 99 ? '99+' : notifs.unread}</span>}
               </button>
               {notifOpen && (
@@ -559,9 +559,10 @@ export default function App() {
                 </span>
               )}
             </span>
-            <span className="hidden md:inline-flex items-center gap-1.5 text-xs text-slate-300">
-              <span className={`w-2 h-2 rounded-full inline-block ${online ? 'bg-emerald-400' : 'bg-rose-400'}`} />
-              {online ? 'Connected' : 'Offline'}
+            <span className="hidden md:inline-flex items-center" role="status"
+              title={online ? 'Engine connected' : 'Engine offline'}>
+              <span className={`w-2.5 h-2.5 rounded-full inline-block ${online ? 'bg-emerald-400' : 'bg-rose-400'}`} />
+              <span className="sr-only">{online ? 'Engine connected' : 'Engine offline'}</span>
             </span>
             {data.simulated !== false && (
               <span className={`${chip} bg-slate-800 text-slate-200 border-slate-700 hidden sm:inline-flex`}><Shield className="w-3 h-3 text-amber-300" /> Paper trading</span>
@@ -574,8 +575,8 @@ export default function App() {
         </div>
       </header>
 
-      <div className="max-w-[1440px] mx-auto flex items-start pb-24 lg:pb-10">
-        <aside className="hidden lg:flex flex-col gap-1 w-56 shrink-0 p-4 sticky top-[60px] h-[calc(100vh-60px)]" aria-label="Main">
+      <div className="max-w-[1760px] mx-auto flex items-start pb-24 lg:pb-10">
+        <aside className="hidden lg:flex flex-col gap-1 w-60 shrink-0 p-4 sticky top-[65px] h-[calc(100vh-65px)]" aria-label="Main">
           {navItems.map(([id, Icon, label]) => (
             <button key={id} onClick={() => go(id)} aria-current={page === id}
               className={`min-h-[48px] rounded-xl px-3.5 text-sm font-bold inline-flex items-center gap-2.5 text-left ${page === id ? 'bg-slate-800 text-white border border-slate-600' : 'text-slate-400 hover:text-white hover:bg-slate-900 border border-transparent'}`}>
