@@ -5,6 +5,16 @@
 # ============================================================================
 
 bot:
+  # Copilot mode (docs/S3NTINEL_LESSONS.md A-1): "autopilot" = current
+  # behavior (full-auto entries); "copilot" = every entry sends a Telegram
+  # 1-tap Approve/Dismiss card and waits copilot_wait_seconds — no tap ⇒
+  # no entry (fail-closed on any Telegram failure too). Exits ALWAYS stay
+  # machine-enforced in both modes. Requires exactly ONE running instance
+  # (two pollers fight over Telegram getUpdates) and TELEGRAM_CHAT_ID to be
+  # your PRIVATE chat (only taps from that exact chat + your account are
+  # honored).
+  entry_mode: autopilot
+  copilot_wait_seconds: 45
   name: "memebot"
   chains: ["solana", "base", "ethereum", "bsc"]   # chains to monitor
   scan_interval_seconds: 30        # pause between discovery scans

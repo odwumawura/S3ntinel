@@ -6,6 +6,7 @@ bot still runs.
 """
 from __future__ import annotations
 
+import time
 from typing import Dict, List, Optional
 
 import requests
@@ -84,3 +85,102 @@ class Notifier:
 
     def summary(self, lines: List[str]) -> bool:
         return self.send("📊 <b>STATUS</b>\n" + "\n".join(lines))
+
+    # ============================================================== #
+    # COPILOT MODE — 1-tap Opportunity Cards (S3ntinel LESSONS A-1)
+    # Human approves the ENTRY; the EXIT law stays machine-enforced.
+    # Any Telegram failure ⇒ "timeout" (fail-closed: no blind entries).
+    # ============================================================== #
+    def _tg(self, method: str, payload: dict) -> Optional[dict]:
+        """POST to the Bot API; returns the parsed `result` or None.
+        Exceptions are token-scrubbed before logging (same drill as send)."""
+        if not self.enabled:
+            return None
+        try:
+            r = requests.post(API.format(token=self.token, method=method),
+                              json=payload, timeout=15)
+            if r.status_code != 200:
+                logger.warning("telegram %s failed: HTTP %s", method,
+                               r.status_code)
+                return None
+            data = r.json()
+            return data.get("result") if data.get("ok") else None
+        except Exception as e:
+            msg = str(e).replace(self.token, "***") if self.token else str(e)
+            logger.warning("telegram %s failed: %s", method, msg)
+            return None
+
+    def send_opportunity_card(self, card: Dict, card_id: str) -> bool:
+        """Send an Approve/Dismiss card. `card` holds the display fields.
+        Returns True iff the message (with keyboard) was accepted."""
+        if not self.enabled:
+            return False
+        kb = {"inline_keyboard": [[
+            {"text": "⚡ Approve", "callback_data": f"copilot:{card_id}:yes"},
+            {"text": "✕ Dismiss", "callback_data": f"copilot:{card_id}:no"},
+        ]]}
+        tps = card.get("tps") or []
+        lines = [
+            "🃏 <b>OPPORTUNITY — needs your tap</b>",
+            f"<b>{card.get('symbol')}</b> ({card.get('chain')}) · "
+            f"{card.get('strategy')}",
+            f"mcap ${card.get('mcap_usd', 0):,.0f} · "
+            f"liq ${card.get('liq_usd', 0):,.0f} · "
+            f"1h {card.get('chg_1h_pct', 0):+.1f}%",
+            f"alpha {card.get('alpha', 0):.0f}/100 · "
+            f"safety {card.get('safety', 0):.0f}/100",
+            f"size ${card.get('size_usd', 0):,.2f} · stop "
+            f"{card.get('stop_loss_pct', 0):.0f}% · "
+            f"TPs {'/'.join(str(t) for t in tps)} · trail "
+            f"{card.get('trail_pct', 0):.0f}%",
+            "",
+            f"<i>auto-dismiss in {card.get('wait_s', 45)}s · exits stay "
+            f"automatic either way</i>",
+        ]
+        res = self._tg("sendMessage", {
+            "chat_id": self.chat_id, "text": "\n".join(lines),
+            "parse_mode": "HTML", "reply_markup": kb,
+        })
+        return bool(res and res.get("message_id"))
+
+    def wait_for_approval(self, card_id: str, timeout_s: int = 45) -> str:
+        """Poll getUpdates for the card's button tap. Returns
+        "approved" | "dismissed" | "timeout". Security: only callbacks from
+        OUR chat are honored (callback_data is guessable). Any API failure
+        ⇒ "timeout" (fail-closed)."""
+        if not self.enabled:
+            return "timeout"
+        deadline = time.time() + timeout_s
+        offset = getattr(self, "_tg_offset", 0)
+        verdict = "timeout"
+        while time.time() < deadline:
+            poll_s = max(1, min(8, int(deadline - time.time())))
+            res = self._tg("getUpdates", {
+                "offset": offset, "timeout": poll_s,
+                "allowed_updates": ["callback_query"],
+            })
+            if res is None:
+                return "timeout"     # API failure ⇒ fail-closed
+            for upd in res or []:
+                offset = max(offset, int(upd.get("update_id", 0)) + 1)
+                cq = upd.get("callback_query") or {}
+                data = cq.get("data") or ""
+                if not data.startswith(f"copilot:{card_id}:"):
+                    continue
+                chat = str(((cq.get("message") or {}).get("chat") or {}).get("id"))
+                frm = str((cq.get("from") or {}).get("id"))
+                our = str(self.chat_id)
+                # strict: BOTH the chat and the tapper must be our configured
+                # chat id (owner's private chat) — group members / strangers
+                # / forwarded-card taps are all ignored
+                if not (frm == our and chat == our):
+                    continue
+                self._tg("answerCallbackQuery",
+                         {"callback_query_id": cq.get("id")})
+                verdict = ("approved" if data.endswith(":yes")
+                           else "dismissed")
+                break
+            if verdict != "timeout":
+                break
+        self._tg_offset = offset
+        return verdict

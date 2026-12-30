@@ -1,0 +1,73 @@
+# CI quality gate — runs on PUSH and PRs (event-triggered Actions is
+# reliable; ONLY scheduled Actions is unreliable — that distinction is the
+# whole point: see docs/DEPLOY.md "GitHub Actions — demoted to fallback").
+#
+# SECRET-FREE BY DESIGN: the test suites are offline (they hard-disable the
+# Telegram notifier, use temp DBs, mock Turso/Telegram servers). No repo
+# secrets are referenced here, ever. Adding a secret to this file violates
+# AGENTS.md.
+name: ci
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: python -m pip install --quiet -r requirements.txt
+
+      - name: Compile all
+        run: python -m compileall -q src dashboard bot.py tests api
+
+      - name: Test suites (9, all offline)
+        run: |
+          python tests/test_offline.py
+          python tests/test_emergency_exits.py
+          python tests/test_llm_hardening.py
+          python tests/test_db_remote.py
+          python tests/test_vercel_app.py
+          python tests/test_duplicate_guard.py
+          python tests/test_copilot.py
+          python tests/test_token2022_gate.py
+          python tests/test_scan_secrets.py
+
+      - name: Config.get misuse scan (positional defaults)
+        run: |
+          python - <<'EOF'
+          import ast, pathlib, sys
+          bad = []
+          for f in pathlib.Path(".").rglob("*.py"):
+              if "test" in str(f):
+                  continue
+              try:
+                  tree = ast.parse(f.read_text())
+              except Exception:
+                  continue
+              for node in ast.walk(tree):
+                  if isinstance(node, ast.Call) and getattr(node.func, "attr", "") == "get" \
+                     and getattr(node.func, "value", None) is not None \
+                     and getattr(node.func.value, "id", "") == "cfg":
+                      if len(node.args) >= 3:
+                          bad.append(f"{f}:{node.lineno}")
+          if bad:
+              print("positional-default violations:", bad)
+              sys.exit(1)
+          print("AST scan clean")
+          EOF
+
+      - name: Secrets-in-docs scan (same gate as git_push)
+        run: python scripts/scan_secrets.py --path .

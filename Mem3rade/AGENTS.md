@@ -57,10 +57,24 @@ deliberately unimplemented scaffold behind a hard guard.
 | Turso / cloud DB | `src/db_remote.py` + `get_conn()` dispatch in `src/db.py` | backend switches ONLY on `TURSO_DATABASE_URL`+`TURSO_AUTH_TOKEN` env; Turso HTTP API is **/v2/pipeline ONLY** (no /v2/execute; integer args as JSON strings); `libsql://` must be rewritten to `https://`; `TursoError` subclasses `sqlite3.OperationalError` (catch-compatible); rows support BOTH dict and positional access; schema init must stay idempotent — it runs on both backends; local `data/bot.db` stays the run of record until cutover |
 | serverless cycle | `api/app.py` (ONE Flask entrypoint) + `pyproject.toml` + `vercel.json` | Vercel Python runtime requires a SINGLE framework app named `app` — never add another `app` variable in api/ or the build fails (FLASK_ENTRYPOINT_NOT_FOUND); **Vercel installs deps from pyproject [project] dependencies (uv) when it exists — requirements.txt is silently ignored then; keep both in sync**; endpoint must stay CRON_SECRET-guarded; single-flight locks (threading + `cycle_lock_until`) prevent overlapping 1-min pings from double-buying; Engine imported lazily; use `cfg()` not `load_config()` in handlers; the import-failure self-diagnosis mode (raw WSGI app printing traceback + bundle listing) is the tool for any future FUNCTION_INVOCATION_FAILED |
 | daily digest | `engine._daily_digest_if_new_day` | guard is DB-persisted (`digest_sent_YYYYMMDD`, set only on notifier success) — never go back to in-memory day tracking (breaks stateless serverless); tests must hard-disable the notifier |
+| copilot entries | `bot.entry_mode` (autopilot/copilot) + `engine._enter` + `notifier.send_opportunity_card/wait_for_approval` | human approves ENTRIES via 1-tap Telegram card; EXITS stay machine-enforced in BOTH modes; every card/poll failure is FAIL-CLOSED (no entry); only taps from the configured chat id AND account are honored; exactly ONE running instance (getUpdates conflict); `bot.py --once` in copilot waits up to `copilot_wait_seconds` |
 | paper fill costs | `src/execution/paper.py::_fill_costs` + `src/sources/jupiter.py` | Jupiter hosts change — client tries lite-api then legacy v6; real-quote path must NOT add dex fee (pool fees are inside the route) |
 | DB schema | `src/db.py` `_init` + the ALTER TABLE migration block | bump `docs/CHANGELOG.md`; never ship a breaking migration without the ALTER fallback |
 
 ## 4. Hard-won conventions (violating these = re-introducing fixed bugs)
+
+- **LLM gates FAIL CLOSED** (S3ntinel LESSONS A-7): if the LLM ever becomes
+  a gate (today it is narrative-only, a secondary signal), every failure
+  mode (exception, timeout, unparseable output, unknown decision) must
+  produce a VETO — never trade blind on an error.
+- **Failures never masquerade as success; ONE canonical copy of any logic**
+  (S3ntinel LESSONS A-8, their audit B6/B8): failing API paths return real
+  error statuses (never 200-with-error-bodies); when two copies of logic
+  appear, delete all but one and import the canonical module.
+- **Secrets-in-docs scan gates every push** (`scripts/scan_secrets.py`,
+  run by git_push.py and CI): credentials leak through committed DOCS.
+  Values are never printed; rotate + redact, or `--allow-secrets` after
+  human review.
 
 - **`Config.get()` always uses the `default=` keyword** for defaults:
   `cfg.get("risk", "max_open_positions", default=6)`.
@@ -116,6 +130,11 @@ deliberately unimplemented scaffold behind a hard guard.
 
 ## 5. How to verify your changes (do ALL of it before claiming done)
 
+One command runs compileall + all suites + AST scan + secrets scan:
+```bash
+python scripts/verify_all.py        # add --live for one real bot.py --once
+```
+Individual steps (source of truth):
 ```bash
 cd /home/user/memecoin-bot
 python -m compileall -q src dashboard bot.py tests api   # 1. compiles
@@ -125,7 +144,10 @@ python tests/test_llm_hardening.py                    # 4. LLM breaker/budget/ca
 python tests/test_db_remote.py                        # 5. Turso shim + backend dispatch (mock server)
 python tests/test_vercel_app.py                       # 6. Vercel Flask entrypoint (offline, test client)
 python tests/test_duplicate_guard.py                  # 7. no two concurrent positions on one token
-python bot.py --once                                  # 8. one REAL scan (hits live APIs)
+python tests/test_token2022_gate.py                   # 8. Token-2022 extension gate
+python tests/test_copilot.py                          # 9. copilot cards + fail-closed
+python tests/test_scan_secrets.py                     # 10. secrets-in-docs scanner
+python bot.py --once                                  # 11. one REAL scan (hits live APIs)
 # 4. config.get misuse scan (must print nothing):
 python - <<'EOF'
 import ast, pathlib

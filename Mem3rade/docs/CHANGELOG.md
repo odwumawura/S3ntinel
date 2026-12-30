@@ -2,6 +2,39 @@
 
 Format: keep-an-ansible-style, newest first. Dates are UTC.
 
+## Unreleased (2026-12-29, late night) — S3ntinel adopt-now trio SHIPPED
+
+### Added
+- **Copilot mode (1-tap Telegram Opportunity Cards)** — `bot.entry_mode:
+  autopilot (default) | copilot` + `bot.copilot_wait_seconds: 45`. In
+  copilot, every entry that passes ALL gates sends a card (symbol/chain/
+  strategy/alpha/safety/mcap/liq/size/full exit plan) with ⚡ Approve /
+  ✕ Dismiss buttons; approved ⇒ entry, dismissed/timeout ⇒ WATCH, any
+  Telegram failure ⇒ FAIL-CLOSED no-entry. Poll security: only callbacks
+  from the configured chat id AND account are honored (stranger/group/
+  forwarded taps ignored — tightened after test 6 caught the weak `in`
+  check). Exits stay machine-enforced in BOTH modes (S3ntinel LESSONS A-1,
+  behavioral-finance grounded). Covered by tests/test_copilot.py (7
+  scenarios). NOTE: exactly ONE running instance (getUpdates conflict).
+- **CI quality gate** — `.github/workflows/ci.yml` on push+PR: compileall,
+  9 offline test suites, AST config.get scan, secrets-in-docs scan.
+  SECRET-FREE by design (event-triggered Actions is reliable; scheduling
+  stays banned). S3ntinel LESSONS A-2.
+- **`scripts/scan_secrets.py`** — secrets-in-docs scanner (6 high-
+  confidence shapes: credentialed DB URLs, sk-, Telegram bot tokens,
+  GitHub PATs, AWS AKIA, Slack xox). Reports file+pattern+COUNT only,
+  never values. Wired into `git_push.py` as a push preflight (both push
+  paths; `--allow-secrets` after human review) and CI. Covered by
+  tests/test_scan_secrets.py (5 scenarios, fake shapes only).
+- **`scripts/verify_all.py`** — one-command verification (compileall + 9
+  suites + AST scan + secrets scan; `--live` adds one real cycle).
+  AGENTS §5 rewritten around it (10 steps + live).
+- **AGENTS hard-won laws** — LLM gates FAIL CLOSED; failures never
+  masquerade as success + ONE canonical copy of any logic; secrets-scan-
+  gates-push convention.
+
+## Unreleased (2026-12-29) — secondary-repo drill + both-repos-active
+
 - **Secondary-repo push ("the drill", generalized): `git_push.py
   --to-secondary [--dry-run]`** — copies the tracked project into
   `<GITHUB2_REPO>/Mem3rade/` of a repo that already has its own project

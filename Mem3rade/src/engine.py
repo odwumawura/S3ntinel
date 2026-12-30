@@ -8,6 +8,7 @@ break-even raise and time stop for every open position.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 from typing import Dict, List, Optional, Tuple
@@ -237,6 +238,40 @@ class Engine:
             report.reasons.append(f"round-trip cost ~{est:.0f}% too high")
             report.decision = "WATCH"
             return
+
+        # COPILOT gate (docs/S3NTINEL_LESSONS.md A-1): human approves the
+        # ENTRY with a 1-tap Telegram card; exits stay machine-enforced.
+        # Fail-closed: any card/poll failure ⇒ no entry.
+        if self.config.get("bot", "entry_mode", default="autopilot") == "copilot":
+            wait_s = int(self.config.get("bot", "copilot_wait_seconds", default=45))
+            card_id = hashlib.sha1(
+                f"{c.chain.value}{c.address}{time.time()}".encode()
+            ).hexdigest()[:10]
+            sent = self.notifier.send_opportunity_card({
+                "symbol": c.symbol, "chain": c.chain.value,
+                "strategy": report.strategy,
+                "alpha": report.alpha_score, "safety": report.safety_score,
+                "mcap_usd": c.market_cap, "liq_usd": c.liquidity_usd,
+                "chg_1h_pct": c.price_change_1h_pct,
+                "size_usd": size, "stop_loss_pct": stop_pct,
+                "tps": self.exit_cfg.get("take_profits", []),
+                "trail_pct": self.exit_cfg.get("trailing_stop_pct", 25),
+                "wait_s": wait_s,
+            }, card_id)
+            if not sent:
+                logger.info("copilot: card send failed on %s — entry skipped "
+                            "(fail-closed)", c.symbol)
+                report.reasons.append("copilot: card failed (fail-closed)")
+                report.decision = "WATCH"
+                return
+            verdict = self.notifier.wait_for_approval(card_id, wait_s)
+            if verdict != "approved":
+                logger.info("copilot: %s dismissed/timeout (%s) — no entry",
+                            c.symbol, verdict)
+                report.reasons.append(f"copilot: {verdict}")
+                report.decision = "WATCH"
+                return
+            logger.info("copilot: %s APPROVED via Telegram tap", c.symbol)
 
         if self.mode == "live":
             from .execution.live import LiveExecutor

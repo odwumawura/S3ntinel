@@ -116,7 +116,22 @@ def main() -> None:
     ap.add_argument("--dry-run", action="store_true",
                     help="with --to-secondary: build + stage the copy but "
                          "do NOT push")
+    ap.add_argument("--allow-secrets", action="store_true",
+                    help="skip the secrets-in-docs preflight (ONLY after a "
+                         "human reviewed the flagged values)")
     args = ap.parse_args()
+
+    # docs/secret preflight (S3ntinel LESSONS A-3): credentials leak through
+    # committed DOCS, not just code. Runs before ANY push path.
+    if not args.allow_secrets:
+        r = subprocess.run([sys.executable,
+                            os.path.join(os.path.dirname(__file__),
+                                         "scan_secrets.py"), "--path", ROOT],
+                           capture_output=True, text=True)
+        if r.returncode != 0:
+            print(r.stdout)
+            sys.exit("✖ secrets scan flagged the tree — fix/rotate/redact, "
+                     "or re-run with --allow-secrets after human review")
 
     if args.to_secondary:
         cfg = load_config()
