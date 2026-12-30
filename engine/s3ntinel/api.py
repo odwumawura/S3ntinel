@@ -729,13 +729,63 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
             self.wfile.write(json.dumps({"status": "success", "message": "Signal dismissed.", "state": st, **_mode_echo()}).encode("utf-8"))
 
         elif self.path == "/api/panic-exit":
-            st["active_position"] = None
+            # UI-4: close ALL open positions at market, mirroring the
+            # daemon's exit math (slippage-adjusted close, round-trip
+            # fee, wallet += net PnL), then engage the kill switch.
+            # A position whose price cannot be fetched SURVIVES and is
+            # reported in `failed` — never silently dropped. (The old
+            # handler only nulled the legacy single active_position.)
+            from s3ntinel.core.market_data import get_market_candles
+            positions = list(st.get("active_positions") or [])
+            legacy = st.get("active_position")
+            if legacy and not any(p.get("symbol") == legacy.get("symbol") for p in positions):
+                positions.append(legacy)
+            slip = settings.slippage_pct / 100.0
+            fee_rate = settings.fee_pct / 100.0
+            closed, failed, surviving = [], [], []
+            for pos in positions:
+                sym = pos.get("symbol", settings.symbol)
+                try:
+                    _df = get_market_candles(symbol=sym, timeframe=settings.timeframe, limit=2)
+                    close_p = float(_df.iloc[-1]["close"])
+                except Exception:
+                    failed.append(sym)
+                    surviving.append(pos)
+                    continue
+                side = 1 if pos.get("side") == "LONG" else -1
+                entry_price = float(pos["entry_price"])
+                exit_p = close_p * (1.0 - slip) if side > 0 else close_p * (1.0 + slip)
+                qty = float(pos["size_usd"])
+                gross_pnl = ((exit_p - entry_price) / entry_price * qty) if side > 0 else ((entry_price - exit_p) / entry_price * qty)
+                net_pnl = gross_pnl - (qty * fee_rate * 2.0)
+                pnl_r = net_pnl / float(pos.get("risk_usd", 1.0))
+                st["wallet_balance"] = round(st.get("wallet_balance", 100.0) + net_pnl, 2)
+                journal.log("POSITION_CLOSED", {
+                    "symbol": sym, "side": pos.get("side"),
+                    "entry_price": entry_price, "exit_price": round(exit_p, 2),
+                    "pnl_usd": round(net_pnl, 2), "pnl_r": round(pnl_r, 2),
+                    "exit_reason": "panic_exit",
+                })
+                closed.append({"symbol": sym, "side": pos.get("side"),
+                               "exit_price": round(exit_p, 2), "pnl_usd": round(net_pnl, 2)})
+            st["active_positions"] = surviving
+            st["active_position"] = surviving[0] if surviving else None
             st["pending_signal"] = None
             st["kill_switch"] = True
             save_engine_state(st)
-            journal.log("EMERGENCY_KILL_SWITCH", {"action": "ALL_POSITIONS_LIQUIDATED_TO_USDT"})
+            journal.log("EMERGENCY_KILL_SWITCH", {
+                "action": "PANIC_EXIT", "closed_count": len(closed), "failed": failed})
+            if failed:
+                message = (f"Panic exit: closed {len(closed)} position(s); "
+                           f"{len(failed)} could not be priced and remain open ({', '.join(failed)}).")
+            else:
+                message = (f"Panic exit complete: {len(closed)} position(s) closed "
+                           f"at market. Capital parked in 100% USDT.")
             self._set_headers(200)
-            self.wfile.write(json.dumps({"status": "success", "message": "All orders canceled. Capital parked in 100% USDT.", "state": st, **_mode_echo()}).encode("utf-8"))
+            self.wfile.write(json.dumps({
+                "status": "success", "message": message,
+                "closed": closed, "failed": failed, "kill_switch": True,
+                "state": get_engine_state(), **_mode_echo()}).encode("utf-8"))
 
         elif self.path == "/api/rearm":
             st["kill_switch"] = False

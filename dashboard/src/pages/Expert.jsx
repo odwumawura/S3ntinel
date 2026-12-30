@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 import { api, errText } from '../api';
 import { money, num, pct, signedMoney, timeOfDay } from '../utils/format';
-import { ErrorNote, FreshChip, GlossaryTerm, StarBtn, btnPrimary, card, chip } from '../components/ui';
+import { ErrorNote, FreshChip, GlossaryTerm, StarBtn, Toggle, btnPrimary, card, chip } from '../components/ui';
 import { CandleChart, TfChips } from '../components/charts';
 
 const FAMILIES = [
@@ -315,6 +315,14 @@ export default function ExpertHome({ U, items, toggleStar, toggleAlert, notify, 
   const [chart, setChart] = useState({ loading: true, error: null, candles: null });
   const [telemetry, setTelemetry] = useState({ loading: true, error: null, data: null });
   const [learner, setLearner] = useState(null);
+  const [labBusy, setLabBusy] = useState(null);
+  const [labResetArmed, setLabResetArmed] = useState(false);
+
+  const killOn = !!U.kill_switch;
+  const allInsights = learner?.insights || [];
+  const proposedInsights = allInsights.filter(i => i.status === 'PROPOSED');
+  const adoptedInsights = allInsights.filter(i => i.status === 'ADOPTED');
+  const rejectedCount = allInsights.filter(i => i.status === 'REJECTED').length;
 
   const positions = U.positions || [];
   const summary = U.journalSummary || {};
@@ -337,11 +345,52 @@ export default function ExpertHome({ U, items, toggleStar, toggleAlert, notify, 
     return () => { alive = false; };
   }, [tf]);
 
+  const loadLearner = () => api.learner().then(setLearner).catch(() => {});
+
+  async function labAction(key, fn, okMsg) {
+    setLabBusy(key);
+    try {
+      await fn();
+      await loadLearner();
+      if (okMsg) notify(okMsg);
+    } catch (e) {
+      notify(`Learning lab refused: ${errText(e)}`);
+    } finally {
+      setLabBusy(null);
+    }
+  }
+
+  const toggleLab = () => labAction('toggle',
+    () => api.learnerToggle(!learner?.learning_enabled),
+    learner?.learning_enabled
+      ? 'Learning lab off — adopted lessons no longer shape the brain prompt.'
+      : 'Learning lab on — adopted lessons now shape the brain prompt.');
+
+  const analyzeLab = () => labAction('analyze', async () => {
+    const r = await api.learnerAnalyze();
+    notify(`Journal analyzed — ${(r.insights || []).length} insight(s) on record. Proposed ones need your adoption below.`);
+  });
+
+  const adoptInsight = (id) => labAction(`adopt-${id}`, () => api.learnerAdopt(id),
+    'Lesson adopted — it shapes the brain prompt while the lab is on.');
+  const rejectInsight = (id) => labAction(`reject-${id}`, () => api.learnerReject(id),
+    'Lesson rejected — kept in the record, never applied.');
+
+  function tapResetLab() {
+    if (!labResetArmed) {
+      setLabResetArmed(true);
+      setTimeout(() => setLabResetArmed(false), 3500);
+      return;
+    }
+    setLabResetArmed(false);
+    labAction('reset', () => api.learnerReset(), 'Lessons reset — pristine baseline restored.');
+  }
+
   useEffect(() => {
     let alive = true;
     api.telemetry().then(d => { if (alive) setTelemetry({ loading: false, error: null, data: d }); })
       .catch(e => { if (alive) setTelemetry({ loading: false, error: errText(e), data: null }); });
-    api.learner().then(d => { if (alive) setLearner(d); }).catch(() => {});
+    loadLearner();
     return () => { alive = false; };
   }, []);
 
@@ -505,12 +554,93 @@ export default function ExpertHome({ U, items, toggleStar, toggleAlert, notify, 
             </div>
           </div>
           <h2 className="text-xs font-extrabold text-white tracking-widest uppercase px-1 mt-4">Learning lab</h2>
-          <p className="text-xs text-slate-400 mt-1 px-1 leading-relaxed">
-            {learner == null ? 'Loading engine learning state…' :
-              learner.learning_enabled
-                ? `On · ${learner.insights?.length || 0} insight(s) recorded. Proposed changes still need your approval (M8) — the bot cannot rewrite its own rules.`
-                : `Off · ${learner.insights?.length || 0} insight(s) recorded. Proposed changes will need your approval (M8) — the bot cannot rewrite its own rules.`}
-          </p>
+          {learner == null ? (
+            <p className="text-xs text-slate-400 mt-1 px-1">Loading engine learning state…</p>
+          ) : (
+            <div className="mt-2 px-1">
+              <div className="flex items-center gap-3">
+                <Toggle on={!!learner.learning_enabled} disabled={killOn || !!labBusy} onClick={toggleLab} label="Learning lab on or off" />
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  {learner.learning_enabled ? 'On — adopted lessons shape the brain prompt.' : 'Off — baseline prompt only; adopted lessons stay dormant.'}
+                </p>
+              </div>
+              <p className="text-[11px] text-slate-500 mt-1.5 leading-relaxed num">
+                {proposedInsights.length} proposed · {adoptedInsights.length} adopted · {rejectedCount} rejected
+                {learner.last_analyzed_trades_count ? ` · last analyzed ${learner.last_analyzed_trades_count} closed trade(s)` : ''}
+              </p>
+              <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
+                The bot proposes; only you adopt. Nothing rewrites its own rules — adoption only adds prompt lessons while the lab is on.
+              </p>
+              {killOn && (
+                <p className="mt-2 text-[11px] font-bold text-amber-300">
+                  Kill switch is on — learning changes are paused until trading resumes.
+                </p>
+              )}
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button onClick={analyzeLab} disabled={killOn || !!labBusy}
+                  className="min-h-[40px] px-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-extrabold inline-flex items-center gap-1.5 border border-slate-700 disabled:opacity-50 disabled:cursor-not-allowed">
+                  <RefreshCw className={`w-3.5 h-3.5 ${labBusy === 'analyze' ? 'animate-spin' : ''}`} />
+                  {labBusy === 'analyze' ? 'Analyzing…' : 'Analyze journal'}
+                </button>
+                <button onClick={tapResetLab} disabled={killOn || !!labBusy}
+                  className={`min-h-[40px] px-3.5 rounded-xl text-xs font-extrabold border disabled:opacity-50 disabled:cursor-not-allowed ${labResetArmed ? 'bg-rose-500 text-white border-rose-400 animate-pulse' : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'}`}>
+                  {labBusy === 'reset' ? 'Resetting…' : labResetArmed ? 'Tap again to erase all lessons' : 'Reset lessons'}
+                </button>
+              </div>
+              {proposedInsights.map(ins => (
+                <div key={ins.insight_id} className="mt-2 rounded-xl bg-slate-950/70 border border-slate-800 p-3">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className={`${chip} bg-cyan-500/10 text-cyan-300 border-cyan-800 capitalize`}>{ins.category}</span>
+                    <span className="text-[11px] text-slate-500 num">sample {ins.sample_size} · losses {num(ins.loss_rate_pct, 0)}%</span>
+                  </div>
+                  <p className="mt-1.5 text-sm font-bold text-slate-100">{ins.pattern}</p>
+                  <p className="mt-0.5 text-xs text-slate-400 leading-relaxed">{ins.proposed_rule}</p>
+                  <div className="mt-2 flex gap-2">
+                    <button onClick={() => adoptInsight(ins.insight_id)} disabled={killOn || !!labBusy}
+                      className="min-h-[40px] px-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold disabled:opacity-50 disabled:cursor-not-allowed">
+                      {labBusy === `adopt-${ins.insight_id}` ? 'Adopting…' : 'Adopt lesson'}
+                    </button>
+                    <button onClick={() => rejectInsight(ins.insight_id)} disabled={killOn || !!labBusy}
+                      className="min-h-[40px] px-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold border border-slate-700 disabled:opacity-50 disabled:cursor-not-allowed">
+                      {labBusy === `reject-${ins.insight_id}` ? 'Rejecting…' : 'Reject'}
+                    </button>
+                  </div>
+                </div>
+              ))}
+              {adoptedInsights.length > 0 && (
+                <div className="mt-3">
+                  <p className="text-[11px] font-extrabold uppercase tracking-widest text-slate-500">Adopted lessons</p>
+                  {adoptedInsights.map(ins => (
+                    <div key={ins.insight_id} className="mt-1.5 flex items-start gap-2 rounded-xl bg-emerald-950/30 border border-emerald-900 px-3 py-2">
+                      <p className="flex-1 text-xs text-emerald-100/90 leading-relaxed">{ins.proposed_rule}
+                        <span className="block text-[11px] text-emerald-300/60 num">{ins.category} · {ins.pattern}</span>
+                      </p>
+                      <button onClick={() => rejectInsight(ins.insight_id)} disabled={killOn || !!labBusy} aria-label="Reject this adopted lesson"
+                        className="min-h-[36px] px-2.5 rounded-lg bg-slate-800 text-slate-300 text-[11px] font-bold border border-slate-700 disabled:opacity-50 disabled:cursor-not-allowed">
+                        Reject
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {(proposedInsights.length === 0 && adoptedInsights.length === 0) && (
+                <p className="mt-2 text-[11px] text-slate-500 leading-relaxed">
+                  No lessons yet. Analysis looks for repeat loss patterns (needs at least 2 sampled closed trades) — run it after some paper trades close.
+                </p>
+              )}
+              {rejectedCount > 0 && (
+                <p className="mt-2 text-[11px] text-slate-600 num">{rejectedCount} rejected lesson(s) kept for the record.</p>
+              )}
+              {learner.learning_enabled && learner.prompt_addon ? (
+                <details className="mt-3">
+                  <summary className="text-[11px] font-bold text-cyan-300 cursor-pointer min-h-[36px] inline-flex items-center px-1">
+                    Prompt text the brain will receive
+                  </summary>
+                  <pre className="mt-1 rounded-xl bg-black/60 border border-slate-800 p-3 text-[10.5px] leading-relaxed text-slate-300 whitespace-pre-wrap break-words num">{learner.prompt_addon}</pre>
+                </details>
+              ) : null}
+            </div>
+          )}
         </section>
 
         <section className={`${eCard} xl:col-span-4`}>
@@ -546,7 +676,7 @@ export default function ExpertHome({ U, items, toggleStar, toggleAlert, notify, 
       </div>
 
       <div className="grid gap-4 lg:grid-cols-3">
-        <ManualEntryCard notify={notify} offline={!online} killOn={!!U.kill_switch} refreshAll={refreshAll} />
+        <ManualEntryCard notify={notify} offline={!online} killOn={killOn} refreshAll={refreshAll} />
         <CarryCard btcPrice={btcSnap?.price} notify={notify} />
         <WhaleCard notify={notify} />
       </div>

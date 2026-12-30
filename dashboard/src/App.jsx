@@ -2,7 +2,7 @@ import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useStat
 import {
   Bell, Bot, Check, ChevronRight, Command, Flame, Gauge, LayoutDashboard,
   PauseCircle, Radar, RefreshCw, ScrollText, Settings as GearIcon, Shield, ShieldAlert,
-  Sparkles, Star, UserCheck, Wallet, WifiOff, X,
+  Siren, Sparkles, Star, UserCheck, Wallet, WifiOff, X,
 } from 'lucide-react';
 import { api, errText } from './api';
 import { cap, money, num } from './utils/format';
@@ -137,6 +137,8 @@ export default function App() {
   const [firstLoadDone, setFirstLoadDone] = useState(false);
   const [page, setPage] = useState('home');
   const [stopArmed, setStopArmed] = useState(false);
+  const [panicArmed, setPanicArmed] = useState(false);
+  const [panicking, setPanicking] = useState(false);
   const [now, setNow] = useState(Date.now());
   const [lastSync, setLastSync] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -368,6 +370,29 @@ export default function App() {
     else { setStopArmed(false); toggleKill(); }
   }
 
+  async function tapPanic() {
+    if (!online) { notify('Engine unreachable — panic exit unavailable.'); return; }
+    if (!panicArmed) { setPanicArmed(true); setTimeout(() => setPanicArmed(false), 4000); return; }
+    setPanicArmed(false);
+    setPanicking(true);
+    try {
+      const body = await api.panicExit();
+      if (body?.state) applyStatus(body.state);
+      const nClosed = body.closed?.length || 0;
+      const nFailed = body.failed?.length || 0;
+      if (nFailed) {
+        notify(`Panic exit: closed ${nClosed} position(s); ${nFailed} could not be priced and remain OPEN — see Journal.`);
+      } else {
+        notify(`Panic exit complete — ${nClosed} position(s) closed at market. Trading stopped.`);
+      }
+      refreshAll();
+    } catch (e) {
+      notify(`Panic exit refused: ${errText(e)}`);
+    } finally {
+      setPanicking(false);
+    }
+  }
+
   async function markNotifRead(ids) {
     try { await api.notificationsRead({ ids }); } catch { /* optimistic local state below */ }
     setNotifs(prev => {
@@ -430,6 +455,15 @@ export default function App() {
     <button onClick={tapStop}
       className={`min-h-[44px] px-3 sm:px-3.5 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 ${stopArmed ? 'bg-rose-500 text-white animate-pulse' : 'bg-slate-900 border border-rose-800 text-rose-300 hover:bg-rose-950/60'}`}>
       <ShieldAlert className="w-4 h-4" /> {stopArmed ? 'Tap again to stop all' : <span>Stop all<span className="hidden sm:inline"> trading</span></span>}
+    </button>
+  );
+
+  const openCount = (data.positions || []).length;
+  const panicBtn = (
+    <button onClick={tapPanic} disabled={!online || panicking}
+      aria-label="Panic exit: close all open positions at market and stop trading"
+      className={`min-h-[44px] px-3 sm:px-3.5 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 border ${panicArmed ? 'bg-rose-600 text-white border-rose-400 animate-pulse' : 'bg-rose-950/60 border-rose-800 text-rose-300 hover:bg-rose-900/60'} disabled:opacity-50 disabled:cursor-not-allowed`}>
+      <Siren className="w-4 h-4 shrink-0" /> {panicking ? 'Closing…' : panicArmed ? (openCount ? `Tap again: close ${openCount} + stop` : 'Tap again to stop') : <span>Panic<span className="hidden sm:inline"> exit</span></span>}
     </button>
   );
 
@@ -517,7 +551,7 @@ export default function App() {
             {data.simulated === false && data.execution_mode && (
               <span className={`${chip} bg-rose-500/15 text-rose-300 border-rose-700 hidden sm:inline-flex`}>{cap(data.execution_mode)}</span>
             )}
-            {stopBtn}
+            <span className="flex items-center gap-2">{panicBtn}{stopBtn}</span>
           </span>
         </div>
       </header>
@@ -602,7 +636,7 @@ export default function App() {
              </Suspense>
 
               <footer className="mt-10 text-center text-[11px] text-slate-600 leading-relaxed">
-                S3ntinel UI-3 · paper rehearsal build · every figure comes straight from the engine · configuration & technical details in Settings
+                S3ntinel UI-4 · paper rehearsal build · every figure comes straight from the engine · configuration & technical details in Settings
               </footer>
             </>
           )}
