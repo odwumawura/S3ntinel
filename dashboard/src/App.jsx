@@ -1,7 +1,7 @@
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell, Bot, Check, ChevronRight, Command, Flame, Gauge, LayoutDashboard,
-  PauseCircle, Radar, RefreshCw, ScrollText, Settings as GearIcon, Shield, ShieldAlert,
+  MoreHorizontal, PauseCircle, Radar, RefreshCw, ScrollText, Settings as GearIcon, Shield, ShieldAlert,
   Siren, Sparkles, Star, UserCheck, Wallet, WifiOff, X,
 } from 'lucide-react';
 import { api, errText } from './api';
@@ -149,6 +149,13 @@ export default function App() {
   const [toast, setToast] = useState(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  useEffect(() => {
+    if (!moreOpen) return;
+    const onKey = (e) => { if (e.key === 'Escape') setMoreOpen(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [moreOpen]);
   const [notifs, setNotifs] = useState({ items: [], unread: 0 });
   const [showOnboard, setShowOnboard] = useState(() => {
     try { return !localStorage.getItem('s3ntinel.onboarded'); } catch { return false; }
@@ -657,15 +664,58 @@ export default function App() {
       <nav className="fixed bottom-0 inset-x-0 z-40 lg:hidden bg-panel/95 backdrop-blur border-t border-slate-800" aria-label="Main"
         style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}>
         <div className="flex">
-          {[...navItems.slice(0, 4), ['settings', GearIcon, 'Settings']].map(([id, Icon, label]) => (
+          {navItems.slice(0, 4).map(([id, Icon, label]) => (
             <button key={id} onClick={() => go(id)} aria-current={page === id}
               className={`flex-1 min-w-0 min-h-[62px] py-1.5 px-0.5 flex flex-col items-center justify-center gap-1 text-[10px] font-bold relative ${page === id ? 'text-cyan-300' : 'text-slate-400'}`}>
               <Icon className="w-5 h-5" /><span className="block max-w-full truncate">{label.replace(' home', '')}</span>
               {id === 'home' && <span className="sr-only">{modeLabel}</span>}
             </button>
           ))}
+          <button onClick={() => setMoreOpen(true)} aria-haspopup="dialog" aria-expanded={moreOpen}
+            aria-label="More sections: Watchlist, Quick actions, Settings"
+            className={`flex-1 min-w-0 min-h-[62px] py-1.5 px-0.5 flex flex-col items-center justify-center gap-1 text-[10px] font-bold relative ${(page === 'watchlist' || page === 'settings') ? 'text-cyan-300' : 'text-slate-400'}`}>
+            <MoreHorizontal className="w-5 h-5" /><span className="block max-w-full truncate">More</span>
+          </button>
         </div>
       </nav>
+
+      {moreOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label="More sections">
+          <button aria-label="Close more menu" onClick={() => setMoreOpen(false)} className="absolute inset-0 bg-black/60 backdrop-blur-sm" />
+          <div className="absolute inset-x-0 bottom-0 rounded-t-3xl border-t border-slate-700 bg-panel shadow-2xl px-3 pt-2"
+            style={{ paddingBottom: 'calc(12px + env(safe-area-inset-bottom))' }}>
+            <div className="mx-auto mt-1 mb-2 h-1.5 w-10 rounded-full bg-slate-700" aria-hidden />
+            <p className="px-2 pb-1 text-[11px] font-extrabold uppercase tracking-widest text-slate-500">More in S3ntinel</p>
+            <button onClick={() => { setMoreOpen(false); go('watchlist'); }} aria-current={page === 'watchlist'}
+              className={`w-full flex items-center gap-3 rounded-2xl px-3 py-3 min-h-[56px] text-left ${page === 'watchlist' ? 'bg-slate-800' : 'hover:bg-slate-800/60'}`}>
+              <Star className={`w-5 h-5 shrink-0 ${starCount ? 'text-amber-300 fill-amber-300' : 'text-slate-400'}`} />
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-extrabold text-white">Watchlist</span>
+                <span className="block text-[11px] text-slate-500 truncate">{starCount ? `${starCount > 99 ? '99+' : starCount} starred — pairs, tokens, listings` : 'Everything you star, in one place'}</span>
+              </span>
+              <ChevronRight className="w-4 h-4 text-slate-500 shrink-0" />
+            </button>
+            <button onClick={() => { setMoreOpen(false); setPaletteOpen(true); }}
+              className="w-full flex items-center gap-3 rounded-2xl px-3 py-3 min-h-[56px] text-left hover:bg-slate-800/60">
+              <Command className="w-5 h-5 shrink-0 text-cyan-300" />
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-extrabold text-white">Quick actions</span>
+                <span className="block text-[11px] text-slate-500 truncate">Jump anywhere, switch mode, refresh data</span>
+              </span>
+              <ChevronRight className="w-4 h-4 text-slate-500 shrink-0" />
+            </button>
+            <button onClick={() => { setMoreOpen(false); go('settings'); }} aria-current={page === 'settings'}
+              className={`w-full flex items-center gap-3 rounded-2xl px-3 py-3 min-h-[56px] text-left ${page === 'settings' ? 'bg-slate-800' : 'hover:bg-slate-800/60'}`}>
+              <GearIcon className="w-5 h-5 shrink-0 text-slate-300" />
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-extrabold text-white">Settings</span>
+                <span className="block text-[11px] text-slate-500 truncate">Mode, risk guardrails, notifications, data feeds</span>
+              </span>
+              <ChevronRight className="w-4 h-4 text-slate-500 shrink-0" />
+            </button>
+          </div>
+        </div>
+      )}
 
       <Palette open={paletteOpen} onClose={() => setPaletteOpen(false)} commands={commands} />
       <Onboarding open={showOnboard && data.loaded} initial={mode} onDone={sel => {

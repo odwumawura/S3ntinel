@@ -338,6 +338,11 @@ market speed from day one.
   dark-only with hardcoded slate classes, so themes need a token
   migration first); rebrand commissioned via a separate agent →
   factual brief at `docs/REBRAND_BRIEF.md` (facts only, no direction).
+- **2026-12-30 (later):** owner decisions — theme work deferred until
+  after the rebrand lands (token migration + light/dark built against
+  the final palette); mobile navigation gets no hamburger: Watchlist,
+  Quick actions, and Settings move into a bottom-bar "More" sheet
+  (the header mode chip remains the one-tap path to Settings).
 
 This doc is the living Trading-AI plan until the owner declares it
 frozen and green-lights build slices (§8 order, §9 sequencing).
