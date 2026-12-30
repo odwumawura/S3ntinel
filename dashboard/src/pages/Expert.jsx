@@ -50,7 +50,7 @@ function ManualEntryCard({ notify, offline, killOn, refreshAll }) {
         Expert-only. Spot LONG only — the engine sizes the entry from your risk settings and checks
         the kill switch, exposure caps and real prices before filling. Refusals are shown verbatim.
       </p>
-      <div className="mt-3 flex gap-1.5 px-1" role="group" aria-label="Pair">
+      <div className="mt-3 flex flex-wrap gap-1.5 px-1" role="group" aria-label="Pair">
         {['BTCUSDT', 'ETHUSDT', 'SOLUSDT'].map(k => (
           <button key={k} onClick={() => { setPairId(k); setPlaced(null); setError(null); }} aria-pressed={pairId === k}
             className={`min-h-[40px] px-3 rounded-full text-xs font-extrabold num border ${pairId === k ? 'bg-cyan-500 text-slate-950 border-cyan-400' : 'bg-slate-900 text-slate-400 border-slate-700'}`}>
@@ -203,7 +203,7 @@ function WhaleCard({ notify }) {
                   {a.value_usd != null ? money(a.value_usd, 0) : 'value unknown'}
                 </b>
               </p>
-              <p className="text-slate-400 mt-0.5">
+              <p className="text-slate-400 mt-0.5 break-words">
                 {MOVE_LABELS[a.movement_type] || a.movement_type} · {a.from_entity} → {a.to_entity}
               </p>
               <p className="text-slate-500 mt-0.5 num">
@@ -505,9 +505,9 @@ export default function ExpertHome({ U, items, toggleStar, toggleAlert, notify, 
             {items.map(i => (
               <div key={i.id} className="flex items-center gap-2 rounded-lg bg-slate-950/70 border border-slate-800 px-2.5 py-2 text-xs">
                 <StarBtn active={i.star} onToggle={() => toggleStar(i.id)} label={`Star ${i.id}`} />
-                <span className="font-bold text-white num">{i.id}</span>
+                <span className="font-bold text-white num flex-1 min-w-0 truncate">{i.id}</span>
                 <span className="text-slate-500 hidden md:inline capitalize">{i.kind}</span>
-                <span className="ml-auto font-bold num text-slate-200">{i.display || money(i.price)}</span>
+                <span className="ml-auto shrink-0 font-bold num text-slate-200">{i.display || money(i.price)}</span>
                 <button onClick={() => toggleAlert(i.id)} aria-pressed={!!i.alert} aria-label={`Price alert for ${i.id}`}
                   className={`min-h-[36px] min-w-[36px] rounded-full inline-flex items-center justify-center border ${i.alert ? 'border-cyan-600 bg-cyan-500/15 text-cyan-300' : 'border-slate-700 text-slate-500'}`}>
                   <Bell className="w-4 h-4" />
@@ -612,7 +612,7 @@ export default function ExpertHome({ U, items, toggleStar, toggleAlert, notify, 
                   <p className="text-[11px] font-extrabold uppercase tracking-widest text-slate-500">Adopted lessons</p>
                   {adoptedInsights.map(ins => (
                     <div key={ins.insight_id} className="mt-1.5 flex items-start gap-2 rounded-xl bg-emerald-950/30 border border-emerald-900 px-3 py-2">
-                      <p className="flex-1 text-xs text-emerald-100/90 leading-relaxed">{ins.proposed_rule}
+                      <p className="flex-1 min-w-0 break-words text-xs text-emerald-100/90 leading-relaxed">{ins.proposed_rule}
                         <span className="block text-[11px] text-emerald-300/60 num">{ins.category} · {ins.pattern}</span>
                       </p>
                       <button onClick={() => rejectInsight(ins.insight_id)} disabled={killOn || !!labBusy} aria-label="Reject this adopted lesson"

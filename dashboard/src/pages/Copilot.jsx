@@ -213,9 +213,9 @@ export default function CopilotHome({ U, notify, go, isStarred, toggleStar, item
               {items.filter(i => i.star).slice(0, 4).map(i => (
                 <p key={i.id} className="flex items-center gap-2 rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-2 text-sm">
                   <Star className="w-4 h-4 text-amber-300 fill-amber-300 shrink-0" />
-                  <span className="font-bold text-white num">{i.id}</span>
-                  <span className="ml-auto font-bold num text-white">{i.display || money(i.price)}</span>
-                  {i.chg != null && <span className={`text-[11px] font-bold num ${i.chg >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>{pct(i.chg)}</span>}
+                  <span className="font-bold text-white num flex-1 min-w-0 truncate">{i.id}</span>
+                  <span className="ml-auto shrink-0 font-bold num text-white">{i.display || money(i.price)}</span>
+                  {i.chg != null && <span className={`text-[11px] font-bold num shrink-0 ${i.chg >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>{pct(i.chg)}</span>}
                 </p>
               ))}
               {items.filter(i => i.star).length === 0 && <p className="text-xs text-slate-500">Nothing starred yet — tap ☆ anywhere.</p>}
