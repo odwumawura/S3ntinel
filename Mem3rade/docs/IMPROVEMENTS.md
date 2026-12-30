@@ -38,6 +38,11 @@
 
 ## Backlog — prioritized
 
+> 2026-12-29: sibling-project study added **docs/S3NTINEL_LESSONS.md** —
+> its A-list merges into P1/P2 below (Copilot cards, CI gate, docs-secret
+> scan, cycle telemetry, verify_all, fail-closed law); its B-list
+> (R-multiples, ATR sizing, regime shield, JournalLearner) joins P3.
+
 ### P1 — risk & safety (build next; qualitative gates, exempt from the n≥30 tuning freeze)
 - **P1-1 Held-token guard (rugguard-style watch signals).** Currently exits
   use price/liquidity + Helius dev/whale-wallet feeds. ADD periodic RugCheck

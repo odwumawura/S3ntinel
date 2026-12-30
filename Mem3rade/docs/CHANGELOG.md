@@ -25,6 +25,21 @@ Format: keep-an-ansible-style, newest first. Dates are UTC.
   if limits blown; Vercel Hobby 4 CPU-hrs/mo Active CPU ⇒ dashboard refresh
   10s→30s, maxDuration 30→120s).
 
+## Unreleased (2026-12-29, night) — learned from S3ntinel (sibling repo study)
+
+### Added
+- **docs/S3NTINEL_LESSONS.md** — full read-only study of
+  `Odwumawura/S3ntinel` (charter, execution-mode audit, ops truth-check,
+  competitive analysis, playbook, psychology research, engine package).
+  Adopt-NOW list: Copilot 1-tap Telegram cards (exits stay machine-
+  enforced), Actions CI gate (event-triggered ≠ scheduling), docs/secret
+  pattern scan in git_push, cycle telemetry rows, verify_all.py, fail-
+  closed LLM-gate law, API-honesty + single-canonical-copy rules.
+  After-n≥30 list: R-multiple journaling, ATR-aware sizing, market-regime
+  capital shield, contradiction checks, JournalLearner (PROPOSED→ADOPTED
+  with sample-size gates). Owner action flagged: rotate S3ntinel's Neon
+  password (DSN sits in that repo's docs).
+
 ## Unreleased (2026-12-29, later) — CUTOVER COMPLETE: cloud-only live
 
 ### Achieved
