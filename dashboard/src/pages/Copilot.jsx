@@ -97,7 +97,7 @@ export default function CopilotHome({ U, notify, go, isStarred, toggleStar, item
               )}
             </span>
           </div>
-          <div className="mt-2 flex gap-1.5 items-center" role="group" aria-label="Chart pair">
+          <div className="mt-2 flex flex-wrap gap-1.5 items-center" role="group" aria-label="Chart pair">
             {Object.keys(PAIRS).map(k => (
               <button key={k} onClick={() => setPair(k)} aria-pressed={pair === k}
                 className={`min-h-[36px] px-3 rounded-full text-xs font-extrabold num border ${pair === k ? 'bg-slate-100 text-slate-950 border-slate-100' : 'bg-slate-900 text-slate-400 border-slate-700'}`}>
@@ -143,7 +143,7 @@ export default function CopilotHome({ U, notify, go, isStarred, toggleStar, item
               No suggestion for this pair right now. When a setup passes the engine’s checks, its rationale, entry and stop appear here.
             </p>
           )}
-          <p className="mt-2 text-[11px] text-slate-500">Desktop: press <b className="text-slate-300">A</b> to approve, <b className="text-slate-300">D</b> to dismiss. Decisions are recorded by the engine immediately.</p>
+          <p className="mt-2 text-[11px] text-slate-500 hidden sm:block">Desktop: press <b className="text-slate-300">A</b> to approve, <b className="text-slate-300">D</b> to dismiss. Decisions are recorded by the engine immediately.</p>
         </section>
 
         <div className="space-y-5">
@@ -195,7 +195,7 @@ export default function CopilotHome({ U, notify, go, isStarred, toggleStar, item
               <Bar pct={exposureLimit ? (exposurePct / exposureLimit) * 100 : exposurePct} color="bg-emerald-400" />
             </div>
             {positions.map((p, i) => (
-              <p key={i} className="mt-2 flex justify-between text-xs rounded-lg bg-slate-950/70 border border-slate-800 px-3 py-2">
+              <p key={i} className="mt-2 flex flex-wrap justify-between gap-x-3 gap-y-0.5 text-xs rounded-lg bg-slate-950/70 border border-slate-800 px-3 py-2">
                 <span className="text-slate-300 num font-bold">{p.symbol} {p.side || ''}</span>
                 <span className="text-slate-400 num">{money(p.size_usd, 2)} · stop {money(p.current_stop, 2)}</span>
               </p>
@@ -238,14 +238,14 @@ export default function CopilotHome({ U, notify, go, isStarred, toggleStar, item
       </section>
 
       {pending && !decided && (
-        <div className="fixed inset-x-0 bottom-[62px] lg:hidden z-30 border-t border-slate-700 bg-panel/95 backdrop-blur px-4 py-3 flex gap-2" style={{ paddingBottom: 'calc(12px + env(safe-area-inset-bottom))' }}>
+        <div className="fixed inset-x-0 lg:hidden z-30 border-t border-slate-700 bg-panel/95 backdrop-blur px-4 py-3 flex gap-2" style={{ bottom: 'calc(62px + env(safe-area-inset-bottom))' }}>
           <button onClick={() => decide('approved')} disabled={!online || busy || U.kill_switch} className={`${btnPrimary} flex-1 ${!online || busy || U.kill_switch ? 'opacity-50 cursor-not-allowed' : ''}`}>
             <Check className="w-4 h-4" />Approve {pending.symbol} {side || ''}
           </button>
           <button onClick={() => decide('dismissed')} disabled={!online || busy || U.kill_switch} className={`${btnGhost} flex-1 ${!online || busy || U.kill_switch ? 'opacity-50 cursor-not-allowed' : ''}`}>Dismiss</button>
         </div>
       )}
-      {pending && !decided && <div className="h-16 lg:hidden" aria-hidden />}
+      {pending && !decided && <div className="h-20 lg:hidden" aria-hidden />}
     </div>
   );
 }

@@ -68,7 +68,7 @@ export function FreshChip({ lastSync, now, onRefresh, source = 'the S3ntinel eng
         <Info className="w-3.5 h-3.5 opacity-70" />
       </button>
       {open && (
-        <span className="absolute right-0 top-full mt-2 z-40 w-64 rounded-2xl border border-slate-700 bg-panel p-3.5 text-left shadow-2xl block">
+        <span className="absolute right-0 top-full mt-2 z-40 w-64 max-w-[calc(100vw-2rem)] rounded-2xl border border-slate-700 bg-panel p-3.5 text-left shadow-2xl block">
           <span className="block text-xs font-extrabold text-white">Where does this come from?</span>
           <span className="block mt-1 text-[11px] leading-relaxed text-slate-400">
             Source: {source}. {age == null ? 'Nothing loaded yet.' : <>Checked {fmtAge(age)}.</>} Figures are
@@ -116,7 +116,7 @@ export function GlossaryTerm({ term, children }) {
         <Info className="w-3.5 h-3.5" />
       </button>
       {open && (
-        <span className="absolute left-0 top-full mt-1 z-40 w-60 rounded-2xl border border-slate-600 bg-panel p-3 text-left shadow-2xl block">
+        <span className="absolute left-0 top-full mt-1 z-40 w-60 max-w-[calc(100vw-2rem)] rounded-2xl border border-slate-600 bg-panel p-3 text-left shadow-2xl block">
           <span className="block text-[11px] leading-relaxed text-slate-300 normal-case tracking-normal font-semibold">{GLOSSARY[term]}</span>
         </span>
       )}

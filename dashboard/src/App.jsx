@@ -567,7 +567,7 @@ export default function App() {
         </div>
       </header>
 
-      <div className="max-w-[1440px] mx-auto flex items-start">
+      <div className="max-w-[1440px] mx-auto flex items-start pb-24 lg:pb-10">
         <aside className="hidden lg:flex flex-col gap-1 w-56 shrink-0 p-4 sticky top-[60px] h-[calc(100vh-60px)]" aria-label="Main">
           {navItems.map(([id, Icon, label]) => (
             <button key={id} onClick={() => go(id)} aria-current={page === id}

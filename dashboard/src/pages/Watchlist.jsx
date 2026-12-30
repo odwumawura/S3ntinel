@@ -77,12 +77,12 @@ export default function WatchlistPage({ items, toggleStar, go, notify, refreshAl
       ) : (
         <section className={card}>
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm min-w-[520px]">
+            <table className="w-full text-left text-sm sm:min-w-[520px]">
               <thead>
                 <tr className="text-[11px] uppercase tracking-wider text-slate-500">
                   <th className="py-2 pr-2 font-bold">★</th>
                   <th className="py-2 pr-2 font-bold">Name</th>
-                  <th className="py-2 pr-2 font-bold">Type</th>
+                  <th className="py-2 pr-2 font-bold hidden sm:table-cell">Type</th>
                   <th className="py-2 pr-2 font-bold text-right">Price</th>
                   <th className="py-2 pr-2 font-bold text-right">Move</th>
                   <th className="py-2 font-bold text-right">Alert</th>
@@ -94,11 +94,11 @@ export default function WatchlistPage({ items, toggleStar, go, notify, refreshAl
                   return (
                     <tr key={i.id} className="border-t border-slate-800">
                       <td className="py-2 pr-2"><StarBtn active={i.star} onToggle={() => toggleStar(i.id)} label={`Unstar ${i.id}`} /></td>
-                      <td className="py-2 pr-2">
-                        <span className="font-bold text-white num">{i.id}</span>{' '}
-                        <span className="text-slate-500 text-xs">{i.name}</span>
+                      <td className="py-2 pr-2 max-w-[150px] sm:max-w-none">
+                        <span className="block truncate"><span className="font-bold text-white num">{i.id}</span>{' '}
+                        <span className="text-slate-500 text-xs">{i.name}</span></span>
                       </td>
-                      <td className="py-2 pr-2 text-slate-400">{KIND_LABELS[i.kind] || i.kind}</td>
+                      <td className="py-2 pr-2 text-slate-400 hidden sm:table-cell">{KIND_LABELS[i.kind] || i.kind}</td>
                       <td className="py-2 pr-2 text-right font-bold text-white num">{i.display || money(i.price)}</td>
                       <td className={`py-2 pr-2 text-right font-bold num ${i.chg == null ? 'text-slate-500' : i.chg >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
                         {i.chg == null ? '—' : pct(i.chg)}
@@ -126,7 +126,7 @@ export default function WatchlistPage({ items, toggleStar, go, notify, refreshAl
       )}
 
       <section className={card}>
-        <h2 className="text-sm font-extrabold text-white tracking-wide flex items-center gap-2">
+        <h2 className="text-sm font-extrabold text-white tracking-wide flex flex-wrap items-center gap-2">
           <Bell className="w-4 h-4 text-cyan-300" /> Your price alerts
           <span className="text-slate-500 font-bold text-xs">(engine-side · checked every market tick · fire once)</span>
         </h2>

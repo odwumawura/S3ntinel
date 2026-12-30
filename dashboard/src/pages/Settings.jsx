@@ -262,8 +262,8 @@ export default function SettingsPage({ U, mode, setModeRequest, toggleTypesReque
                 ['Meme scanner', 'Hosted on the engine (25s cycle when running)', 'text-slate-200'],
                 ['Listing watcher', listing.enabled ? `Watching ${(listing.venues || []).join(', ') || 'venues'} every ${listing.poll_interval_seconds || '—'}s` : 'Off — switched on at the server (Render environment), not from this app', listing.enabled ? 'text-emerald-300' : 'text-amber-300'],
               ].map(([k, v, cls]) => (
-                <div key={k} className="flex gap-3 rounded-xl bg-slate-900/80 border border-slate-800 px-3 py-2.5">
-                  <dt className="text-slate-400 shrink-0 w-36">{k}</dt>
+                <div key={k} className="flex flex-col gap-0.5 sm:flex-row sm:gap-3 rounded-xl bg-slate-900/80 border border-slate-800 px-3 py-2.5">
+                  <dt className="text-slate-400 sm:shrink-0 sm:w-36">{k}</dt>
                   <dd className={`font-bold ${cls} leading-relaxed`}>{v}</dd>
                 </div>
               ))}

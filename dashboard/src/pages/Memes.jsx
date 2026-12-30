@@ -280,7 +280,7 @@ export default function MemesPage({ U, items, toggleStar, notify, online, refres
               return (
                 <div key={t.address} className="flex items-center gap-2.5 rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-2.5">
                   <StarBtn active={derived ? derived.star : true} onToggle={() => toggleStar(t.address)} label={`Star ${t.symbol || 'token'}`} />
-                  <span className="font-bold text-white text-sm num">{t.symbol || t.name || shortAddr(t.address)}</span>
+                  <span className="font-bold text-white text-sm num min-w-0 truncate">{t.symbol || t.name || shortAddr(t.address)}</span>
                   <span className="text-xs text-slate-400 hidden sm:inline truncate">{t.name}</span>
                   <button onClick={() => copyAddr(t.address, t.symbol)} aria-label="Copy address"
                     className="ml-auto min-h-[36px] min-w-[36px] rounded-full bg-slate-800 border border-slate-700 text-slate-400 inline-flex items-center justify-center shrink-0"><Copy className="w-3.5 h-3.5" /></button>
