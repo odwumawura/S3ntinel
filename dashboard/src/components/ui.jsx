@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Star, Clock, Info, RefreshCw, Check } from 'lucide-react';
 import { fmtAge } from '../utils/format';
+import { CHART } from '../utils/tokens';
 
 /* Shared classes (from the approved v5 prototype design system). */
 export const card = 'rounded-3xl bg-slate-900/80 border border-slate-800 p-5 sm:p-6 shadow-xl';
@@ -67,7 +68,7 @@ export function FreshChip({ lastSync, now, onRefresh, source = 'the S3ntinel eng
         <Info className="w-3.5 h-3.5 opacity-70" />
       </button>
       {open && (
-        <span className="absolute right-0 top-full mt-2 z-40 w-64 rounded-2xl border border-slate-700 bg-[#0b101c] p-3.5 text-left shadow-2xl block">
+        <span className="absolute right-0 top-full mt-2 z-40 w-64 rounded-2xl border border-slate-700 bg-panel p-3.5 text-left shadow-2xl block">
           <span className="block text-xs font-extrabold text-white">Where does this come from?</span>
           <span className="block mt-1 text-[11px] leading-relaxed text-slate-400">
             Source: {source}. {age == null ? 'Nothing loaded yet.' : <>Checked {fmtAge(age)}.</>} Figures are
@@ -115,7 +116,7 @@ export function GlossaryTerm({ term, children }) {
         <Info className="w-3.5 h-3.5" />
       </button>
       {open && (
-        <span className="absolute left-0 top-full mt-1 z-40 w-60 rounded-2xl border border-slate-600 bg-[#0b101c] p-3 text-left shadow-2xl block">
+        <span className="absolute left-0 top-full mt-1 z-40 w-60 rounded-2xl border border-slate-600 bg-panel p-3 text-left shadow-2xl block">
           <span className="block text-[11px] leading-relaxed text-slate-300 normal-case tracking-normal font-semibold">{GLOSSARY[term]}</span>
         </span>
       )}
@@ -132,7 +133,7 @@ export function Sparkline({ data, w = 96, h = 32 }) {
   const up = data[data.length - 1] >= data[0];
   return (
     <svg viewBox={`0 0 ${w} ${h}`} className="shrink-0" style={{ width: w, height: h }} aria-hidden>
-      <polyline points={pts} fill="none" stroke={up ? '#34d399' : '#fb7185'} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+      <polyline points={pts} fill="none" stroke={up ? CHART.up : CHART.down} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
     </svg>
   );
 }
@@ -167,8 +168,8 @@ export function EpochWidgets({ listingReport, memeGate }) {
         <span className="relative shrink-0" role="img"
           aria-label={`Listing rehearsal: ${closed6 ?? 'unknown'} of ${required6} trades done`}>
           <svg width="68" height="68" viewBox="0 0 68 68">
-            <circle cx="34" cy="34" r={R} fill="none" stroke="#1e293b" strokeWidth="7" />
-            <circle cx="34" cy="34" r={R} fill="none" stroke="#22d3ee" strokeWidth="7" strokeLinecap="round"
+            <circle cx="34" cy="34" r={R} fill="none" stroke={CHART.grid} strokeWidth="7" />
+            <circle cx="34" cy="34" r={R} fill="none" stroke={CHART.focus} strokeWidth="7" strokeLinecap="round"
               strokeDasharray={C} strokeDashoffset={C * (1 - Math.min(1, pct6 / 100))} transform="rotate(-90 34 34)" />
           </svg>
           <span className="absolute inset-0 flex items-center justify-center text-sm font-extrabold text-white num">

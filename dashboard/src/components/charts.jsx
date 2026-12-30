@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { money, timeOfDay } from '../utils/format';
+import { CHART } from '../utils/tokens';
 
 export const TIMEFRAMES = ['15m', '1h', '4h', '1d'];
 
@@ -64,24 +65,24 @@ export function CandleChart({ candles, height = 220, onHover, entry, stop, label
       <svg viewBox={`0 0 ${W} ${H}`} className="w-full block" style={{ height }} preserveAspectRatio="none"
         role="img" aria-label={label}>
         {[0.25, 0.5, 0.75].map(f => (
-          <line key={f} x1={pad} x2={W - pad} y1={H * f} y2={H * f} stroke="#1e293b" strokeDasharray="3 5" />
+          <line key={f} x1={pad} x2={W - pad} y1={H * f} y2={H * f} stroke={CHART.grid} strokeDasharray="3 5" />
         ))}
-        <line x1={pad} x2={W - pad} y1={y(lastClose)} y2={y(lastClose)} stroke="#94a3b8" strokeDasharray="2 4" strokeWidth="1" opacity="0.7" />
+        <line x1={pad} x2={W - pad} y1={y(lastClose)} y2={y(lastClose)} stroke={CHART.dim} strokeDasharray="2 4" strokeWidth="1" opacity="0.7" />
         {entry != null && (
           <>
-            <line x1={pad} x2={W - pad} y1={y(entry)} y2={y(entry)} stroke="#38bdf8" strokeDasharray="6 4" strokeWidth="1.6" />
-            <text x={W - pad - 4} y={y(entry) - 5} fill="#7dd3fc" fontSize="13" fontWeight="700" textAnchor="end">Entry {money(entry, 2)}</text>
+            <line x1={pad} x2={W - pad} y1={y(entry)} y2={y(entry)} stroke={CHART.entry} strokeDasharray="6 4" strokeWidth="1.6" />
+            <text x={W - pad - 4} y={y(entry) - 5} fill={CHART.entryText} fontSize="13" fontWeight="700" textAnchor="end">Entry {money(entry, 2)}</text>
           </>
         )}
         {stop != null && (
           <>
-            <line x1={pad} x2={W - pad} y1={y(stop)} y2={y(stop)} stroke="#fb7185" strokeDasharray="6 4" strokeWidth="1.6" />
-            <text x={W - pad - 4} y={y(stop) - 5} fill="#fda4af" fontSize="13" fontWeight="700" textAnchor="end">Stop {money(stop, 2)}</text>
+            <line x1={pad} x2={W - pad} y1={y(stop)} y2={y(stop)} stroke={CHART.down} strokeDasharray="6 4" strokeWidth="1.6" />
+            <text x={W - pad - 4} y={y(stop) - 5} fill={CHART.stopText} fontSize="13" fontWeight="700" textAnchor="end">Stop {money(stop, 2)}</text>
           </>
         )}
         {candles.map((c, i) => {
           const up = c.c >= c.o;
-          const col = up ? '#34d399' : '#fb7185';
+          const col = up ? CHART.up : CHART.down;
           const cx = x(i) + bw / 2;
           return (
             <g key={i} opacity={hot == null || hot === i ? 1 : 0.45}>
@@ -146,26 +147,26 @@ export function InteractiveChart({ candles, entry, stop, height = 210, label = '
       <svg viewBox={`0 0 ${W} ${H}`} className="w-full block" style={{ height }} preserveAspectRatio="none"
         role="img" aria-label={label}>
         {[0.33, 0.66].map(f => (
-          <line key={f} x1="0" x2={W} y1={H * f} y2={H * f} stroke="#1e293b" strokeDasharray="3 5" />
+          <line key={f} x1="0" x2={W} y1={H * f} y2={H * f} stroke={CHART.grid} strokeDasharray="3 5" />
         ))}
-        <path d={`${path} L${W},${H} L0,${H} Z`} fill="rgba(16,185,129,0.08)" />
-        <path d={path} fill="none" stroke="#34d399" strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" />
+        <path d={`${path} L${W},${H} L0,${H} Z`} fill={CHART.fillUpSoft} />
+        <path d={path} fill="none" stroke={CHART.up} strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" />
         {entry != null && (
           <>
-            <line x1="0" x2={W} y1={py(entry)} y2={py(entry)} stroke="#38bdf8" strokeDasharray="6 4" strokeWidth="1.6" />
-            <text x="8" y={py(entry) - 7} fill="#7dd3fc" fontSize="13" fontWeight="700">Entry {money(entry, 2)}</text>
+            <line x1="0" x2={W} y1={py(entry)} y2={py(entry)} stroke={CHART.entry} strokeDasharray="6 4" strokeWidth="1.6" />
+            <text x="8" y={py(entry) - 7} fill={CHART.entryText} fontSize="13" fontWeight="700">Entry {money(entry, 2)}</text>
           </>
         )}
         {stop != null && (
           <>
-            <line x1="0" x2={W} y1={py(stop)} y2={py(stop)} stroke="#fb7185" strokeDasharray="6 4" strokeWidth="1.6" />
-            <text x="8" y={py(stop) - 7} fill="#fda4af" fontSize="13" fontWeight="700">Stop {money(stop, 2)}</text>
+            <line x1="0" x2={W} y1={py(stop)} y2={py(stop)} stroke={CHART.down} strokeDasharray="6 4" strokeWidth="1.6" />
+            <text x="8" y={py(stop) - 7} fill={CHART.stopText} fontSize="13" fontWeight="700">Stop {money(stop, 2)}</text>
           </>
         )}
         {hot && (
           <>
-            <line x1={px(idx)} x2={px(idx)} y1="0" y2={H} stroke="#94a3b8" strokeWidth="1.2" strokeDasharray="3 3" />
-            <circle cx={px(idx)} cy={py(hot.c)} r="5" fill="#0b101c" stroke="#e2e8f0" strokeWidth="2" />
+            <line x1={px(idx)} x2={px(idx)} y1="0" y2={H} stroke={CHART.dim} strokeWidth="1.2" strokeDasharray="3 3" />
+            <circle cx={px(idx)} cy={py(hot.c)} r="5" fill={CHART.panel} stroke={CHART.cursor} strokeWidth="2" />
           </>
         )}
       </svg>
@@ -195,14 +196,14 @@ export function EquityChart({ curve }) {
   const py = v => H - 8 - ((v - min) / range) * (H - 16);
   const path = curve.map((p, i) => `${i === 0 ? 'M' : 'L'}${px(i).toFixed(1)},${py(vals[i]).toFixed(1)}`).join(' ');
   const last = vals[vals.length - 1];
-  const col = last >= 0 ? '#34d399' : '#fb7185';
+  const col = last >= 0 ? CHART.up : CHART.down;
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="w-full block" style={{ height: 180 }} preserveAspectRatio="none"
       role="img" aria-label={`Cumulative profit curve, ending at ${money(last)}`}>
-      <line x1="0" x2={W} y1={py(0)} y2={py(0)} stroke="#334155" strokeDasharray="4 4" />
-      <path d={`${path} L${px(curve.length - 1)},${py(0)} L${px(0)},${py(0)} Z`} fill={last >= 0 ? 'rgba(16,185,129,0.10)' : 'rgba(244,63,94,0.10)'} />
+      <line x1="0" x2={W} y1={py(0)} y2={py(0)} stroke={CHART.axis} strokeDasharray="4 4" />
+      <path d={`${path} L${px(curve.length - 1)},${py(0)} L${px(0)},${py(0)} Z`} fill={last >= 0 ? CHART.fillUp : CHART.fillDown} />
       <path d={path} fill="none" stroke={col} strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" />
-      <circle cx={px(curve.length - 1)} cy={py(last)} r="4" fill="#0b101c" stroke={col} strokeWidth="2" />
+      <circle cx={px(curve.length - 1)} cy={py(last)} r="4" fill={CHART.panel} stroke={col} strokeWidth="2" />
     </svg>
   );
 }
