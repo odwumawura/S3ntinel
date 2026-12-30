@@ -1,0 +1,241 @@
+# Trading AI Vision — Owner Additions (Dec 2026) & Build Proposal
+
+**Status:** PROPOSAL for owner approval. Source: owner's message, 2026-12-30
+(morning thoughts). Nothing here overrides `docs/USER_INTENT.md`; where this
+proposal touches §2 decisions, it flags the decision point explicitly
+(quality gate 1: intent check). Build starts only on owner go-ahead, one
+PR per slice, each with tests + evidence (quality gates 2, 3, 8).
+
+---
+
+## 1. Two-way Copilot
+
+**Today:** Copilot is one-way — the bot proposes, the human approves or
+dismisses. Human-initiated trading exists only in Expert (manual paper
+entry). The chat is read-only Q&A.
+
+**Proposal — instructions with the same safety checks:**
+- In Copilot, the human can also *instruct*: pick token + side + size, or
+  plain actions ("close BTC position", "watch this token", "alert me at
+  $X"). The bot runs the identical gauntlet as for its own suggestions —
+  contradiction check, brain verdict with reasons, deterministic risk law —
+  and shows the verdict *before* anything happens. Confirm = executed on
+  paper, then managed by the daemon like any position (stops, trailing,
+  kill switch, panic all apply).
+- Meme instructions still require the human approval step (USER_INTENT
+  §2.11 law) — an instruction *is* the approval for majors; for memes the
+  safety gate card still shows and must be confirmed.
+- Chat stays read-only until instructions can be parsed into structured
+  actions with a mandatory confirm tap. No silent execution from chat, ever.
+
+## 2. Is the bot already trading real values for weeks?
+
+Precise answer, per lane:
+
+- **Majors:** the paper engine runs 24/7 against real prices. In Co-Pilot
+  (default) entries wait for your tap. In **Autonomous** mode the engine
+  already auto-enters within the risk rules (`auto_exec_allowed` gate) —
+  unattended, real market data, fake money. What does *not* exist yet is a
+  formal majors evidence gate (the meme gate and listing judge have one;
+  majors expectancy is tracked in the journal summary without a verdict
+  date). The Training Season (§5) formalizes it.
+- **Memes:** paper trades happen on real tokens, each human-approved.
+  Gate clock (7-day shakedown, then 14–30 days + ≥50 closed + expectancy
+  > 0) starts at the first approved trade.
+- **Listings:** watcher enabled by owner 2026-12-30; 30 closed paper
+  trades produce the verdict.
+
+So: real-data paper trading is happening now; the missing piece is one
+unified season with verdict dates per strategy. §5 supplies it.
+
+## 3. Signals for memes / new coins
+
+Exists today: the sniper worker scans discoveries with cooldown-gated
+Telegram alerts and brain re-alert approvals (with quantitative reasons);
+the dashboard adds hunt/scan, tracked tokens, and journal-derived
+notifications. Upgrade (in build order): surface the *reasons* behind
+re-alerts in the dashboard signal feed — why a token fired, not just that
+it fired.
+
+## 4. The Reflection Engine ("Trading AI", not just a trading bot)
+
+Today's learner reads closed trades and proposes 3 fixed pattern lessons
+for human adoption. The proposal extends it into a three-layer system.
+The standing law does not move: **the bot may notice, test and propose —
+only the owner adopts** (USER_INTENT §2.10). Discovery is autonomous;
+promotion is not.
+
+**Layer 1 — Postmortems with reasons (deterministic, no LLM).**
+Every closed trade gets a structured postmortem stored beside it: signals
+that fired, contradictions present/absent, brain verdict + reason, entry
+vs plan, exit cause, outcome in R. The LLM may *narrate* weekly summaries
+from these facts, but every number comes from the journal. This is the
+"give reasons why it should adapt" layer: adaptation proposals cite
+postmortem evidence (sample size, expectancy delta, drawdown impact),
+never vibes.
+
+**Layer 2 — Hypothesis ledger + shadow sleeves.**
+The system notices candidate edges in the data it already reads (funding
+extremes, whale accumulation patterns, listing-premium decay curves,
+liquidation-cascade signatures, new mechanics appearing in news/feeds).
+Each candidate becomes a ledger entry: statement, evidence so far,
+status. Promising hypotheses get a **shadow sleeve** — a virtual
+sub-portfolio trading that idea alone, on real data, with realistic
+costs. Sleeves auto-die on negative expectancy after enough trades;
+survivors graduate to "proposed to owner" with their full track record.
+Killed hypotheses stay in the ledger permanently (all variants counted —
+quality gate 4). This is how the bot "catches a new way to make money":
+propose → shadow-prove → owner decides. An admin panel (later, with the
+multi-user milestone) is the ledger + approvals queue made visible.
+
+**Layer 3 — Governed adaptation.**
+Weekly reflection cycle (and on-demand) emits adaptation proposals:
+new/changed rules with cited evidence. Owner adopts or rejects in the
+Learning lab (already built). Adopted lessons affect the prompt the
+brain receives — never the code, never risk settings.
+
+Anti-self-deception laws for all layers: out-of-sample evaluation before
+promotion, fees+slippage on every sleeve, lookahead checks (completed
+candles only), expectancy-first reporting with trade counts.
+
+## 5. Training Season — refined timeline
+
+Your draft: 30–60d training on $1,000 virtual → signals → pilot money →
+alpha group. Refined to reconcile with the already-approved gates
+(USER_INTENT §2.24: 14–30 days **and** 50–100 trades, positive expectancy
+after costs, before any micro-live; M9 auth before any real money or
+other humans). Changes from your draft are flagged.
+
+- **Days 0–7 — Shakedown.** Mechanics only (already the meme-gate law):
+  kills, stops, panic, journal integrity proven. No verdicts, no shame
+  in weird numbers — plumbing bugs found here are cheap.
+- **Days 7–30 — Evidence Season.** A season ledger with a $1,000 virtual
+  wallet (separate from the trading wallet; risk *percentages* unchanged
+  so behaviour scales). Majors run **Autonomous**; listings run
+  automatically (already built that way); meme candidates are prepared
+  continuously. Alerting: daily digest + risk events only (matches the
+  Charter's notification discipline). Weekly reflection reports (§4).
+  **Decision point:** during the Season, do meme paper entries auto-fire
+  for evidence, or stay approval-only? Law §2.11 says memes need approval;
+  auto-fired season trades could be tagged `season-evidence` and *not*
+  count toward the meme gate (which requires human-approved trades).
+  Proposal: keep approvals; the Season supplies a prepared queue so
+  approving takes seconds.
+- **Day 30 — Verdict 1.** Per strategy: expectancy after costs, trade
+  count, worst drawdown. Winners graduate to Signal Mode; losers are
+  killed in writing. Majors gate formalized here (same pattern as
+  meme/listing gates).
+- **Days 30–45 — Signal Mode.** Two-way Copilot (§1) becomes the primary
+  surface: bot proposes with reasons, human instructs and approves.
+  Meme gate clock runs (≥14 more days + ≥50 human-approved closes).
+  Listing judge completes its 30.
+- **Days 45–60 — Pilot readiness.** Thresholds from §2.24 verified;
+  **M9 auth hardening lands** (login, per-user keys) — hard prerequisite
+  for real money and for any other human touching the system.
+- **Days 60–90 — Micro-live pilot** *(only if every gate passes +
+  separate written approval)*: tiny fixed real stake, majors only first,
+  daily loss cap, predefined kill criteria, 30 days.
+- **Day 90+ — Alpha group** *(only if pilot is satisfactory)*: 5–20
+  invited users, non-custodial, admin panel over the hypothesis ledger
+  and approvals (M10 trigger-based, per milestone plan).
+
+Your draft had pilot money at day 60 and alpha at day 90 — same shape;
+the refinement inserts the auth/evidence prerequisites your own intent
+doc already requires, so the dates stay honest.
+
+## 6. What the bot actually reads — and why to trust any of it
+
+Verified by live probe, 2026-12-29 (13/13 feeds OK; twice-daily scheduled
+probe + on-demand in Settings):
+
+| Lane | Reads | From |
+|---|---|---|
+| Majors prices | BTC/ETH/SOL spot candles | Bitget + OKX, cross-confirmed (deviation check; disagree ⇒ unknown) |
+| Market-wide | BTC price, total market cap, BTC dominance | CoinGecko |
+| On-chain | BTC hashrate, active addresses, tx volume, miner revenue, mempool, fees, difficulty | public blockchain stats |
+| Sentiment/derivatives | Fear & Greed index, BTC funding rate | alternative.me, OKX |
+| Macro | DXY, US 10Y yield, S&P 500, gold | Yahoo Finance |
+| News | Headline topic counts (regulation, hacks, flows…) | 5 RSS feeds |
+| Memes | Pair data, liquidity, trending; risk score, mint/freeze authorities | DexScreener, RugCheck |
+| Listings | Announcement lists (new/delist kinds) | official Binance/Bitget/OKX endpoints only |
+| Whales (meme side) | Holder/cluster signals in sniper scoring | on-chain token data via meme lane |
+
+**How a recommendation is formed:** collectors → evidence bundle →
+contradiction engine (flags divergences) → signal engine → LLM brain
+(APPROVE/VETO with reasons, shown to you) → deterministic risk law →
+execution. The LLM never fetches data itself, holds no keys, and cannot
+place orders or change risk settings (quality gate 6).
+
+**Trust model:** no single source is trusted. Prices are cross-checked
+between two venues; stale or disagreeing data becomes "unknown" and the
+signal is withheld; every feed's health is probed and published; meme
+tokens fail closed on unverifiable safety. In a shady space, trust comes
+from redundancy + refusal, not from believing anyone.
+
+**Honest gaps (proposed upgrades in §8):** news is the thinnest feed
+(headline *counts* from 5 RSS feeds — no article comprehension, no
+per-source scoring); majors on-chain is network aggregates, not
+wallet-level whale watching (free APIs; meme-side whale signals exist);
+derivatives depth is funding-only (no open interest / liquidations feed
+wired). Each upgrade must pass the same verification probe before it may
+influence a signal.
+
+## 7. The "shady" doctrine — straight answer
+
+Asked directly whether being "shady too" is a problem, without
+swallowing-and-lying: **partly yes, and here is the line.**
+
+**Built already, and will be strengthened (advantage without crime):**
+- Refusing to be exit liquidity: cabal/whale-cluster and wash-volume
+  detection so manufactured pumps don't bait the bot (Charter's Pro
+  Desk already envisions holder-cluster reads).
+- Trading *around* known mechanics instead of pretending they don't
+  exist: reacting to official listing announcements in seconds (built),
+  funding-rate timestamps, liquidation-cascade signatures, thin-liquidity
+  traps — all public information, traded faster and more skeptically.
+- Adversarial data hygiene: assuming feeds can be spoofed, hence
+  cross-checks, outlier rejection, fail-closed unknowns. Manipulators'
+  tells are inputs; their tactics are not.
+
+**Will not be built:** market manipulation, wash trading, spoofing,
+pump schemes, trading on non-public tips, evading exchange controls.
+Three plain reasons: (1) illegal in Ghana's VASP regime and everywhere
+the product would operate — the docs already flag this caution;
+(2) strategically self-defeating — in manipulated markets the bigger
+manipulator eats the smaller one, and a $100–1,000 bot is never the
+bigger one; (3) it breaks the product's own charter (non-custodial,
+evidence-gated, shareable with ~1,000 users) that makes it worth
+building at all.
+
+The edge this design bets on is not cheating — it's **seeing the cheat
+coming** (contradictions, clusters, fake volume) and being positioned
+before the crowd on *public* signals. That is playing the game as it
+actually is, which is the part of "shady" worth having. If the illicit
+part is non-negotiable, then yes — another agent is the right choice,
+and this doc says so plainly rather than pretending otherwise.
+
+## 8. Proposed build order (one PR per slice)
+
+1. **Transparency slice:** "Why this suggestion?" evidence panel on
+   Copilot cards (contradictions, brain verdict + reason, risk calc);
+   feed inventory + freshness in Settings → Technical. Small, immediate
+   trust payoff; answers "what affects recommendations" inside the UI.
+2. **Reflection Report v1:** deterministic per-trade postmortems +
+   weekly digest endpoint, displayed in Journal. Foundation for
+   learn-with-reasons.
+3. **Two-way Copilot:** human instruct path (§1) with bot checks shown.
+4. **Training Season mode:** engine-owned season state (start date,
+   $1,000 virtual sleeves, autonomous entries, digest-only alerting,
+   majors gate + Day-30 verdict). Flipped via the same request pattern
+   as execution mode — engine owns the truth, UI displays.
+5. **Hypothesis ledger + shadow sleeves** (Reflection Engine layer 2),
+   incl. feed watchers for new mechanics.
+6. **Feed upgrades:** richer scored news, derivatives depth
+   (open interest / liquidations from free sources), majors-side whale
+   signals where a reliable free source verifies. Each gated by the
+   probe + fail-closed tests before influencing signals.
+
+Open owner decisions: (a) Season meme entries — approval-only evidence
+(proposed) vs tagged auto-evidence; (b) confirm build order 1→6 or
+reprioritize; (c) Season start trigger (manual flip vs auto-start when
+shakedown criteria met).
