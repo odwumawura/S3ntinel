@@ -354,6 +354,14 @@ market speed from day one.
   12/13 offline test suites pass (dashboard_modes needs a local
   .env). Relationship to S3ntinel's meme lane open — back-port
   candidates map to §9 Explorer sleeves and the feed-upgrade slice.
+- **2026-12-30 (later):** owner intent for Mem3rade: proving ground
+  for S3ntinel's meme engine, to be merged/absorbed ("same app, same
+  engine"); the outside-agent perspective is explicitly valued.
+  Agent recommendation → §13: phased absorption (safety probes →
+  slippage model → Explorer strategy sleeves → emergency exits →
+  retire/keep gate), Mem3rade running paper in parallel as shadow
+  donor; big-bang merge and permanent siblings both rejected with
+  reasons. Status PROPOSED pending owner confirmation.
 
 This doc is the living Trading-AI plan until the owner declares it
 frozen and green-lights build slices (§8 order, §9 sequencing).
@@ -435,6 +443,72 @@ AI entirely.
    reviewer/reflector model when the first season's reflection cycle
    runs — or route from day one.
 3. BYOK timing: design slots now (this section), open to users at M10.
+
+---
+
+## 13. Mem3rade convergence (owner, 2026-12-30 later) — PROPOSED
+
+**Owner intent:** Mem3rade was built (with another agent) as a
+proving ground for S3ntinel's meme engine, and the outside
+perspective proved valuable. The goal is S3ntinel absorbing the
+best of it — same app, same engine — not two permanent products.
+
+**Verified state (2026-12-30):** standalone multi-chain meme bot
+(~7.2k LOC Python, 53 files; Solana + EVM), paper-first end-to-end,
+24/7 Turso+Vercel paper run since 2026-12-28, 12/13 offline test
+suites pass (dashboard_modes needs a local `.env`). Live execution
+is a guarded scaffold that refuses unless deliberately unlocked.
+Its `docs/S3NTINEL_LESSONS.md` already back-ports S3ntinel lessons
+one way (copilot Telegram cards, CI gate, secret scans, cycle
+telemetry) — absorption is the natural return flow.
+
+**Recommendation: converge by phased absorption** — not a big-bang
+merge, not permanent siblings.
+
+- *Why not big-bang:* wholesale import drags in a second config
+  system, DB (SQLite/Turso vs Neon), dashboard, Telegram bot, and
+  runtime shape (1-minute cron vs the Render resident loop) — the
+  highest-risk way to move code that is currently tested and
+  running. Logic ports cleanly; infrastructure does not need to.
+- *Why not permanent siblings:* two paper ledgers fragment the
+  evidence the meme gate demands (one lane, 50–100 trades, positive
+  expectancy after costs); two key surfaces if live ever opens;
+  doctrine drift under two agents.
+- *Why phased absorption fits the laws:* S3ntinel's interfaces stay
+  (collectors → contradiction engine → risk law → execution →
+  journal evidence); Mem3rade contributes proven modules behind
+  them. Mem3rade keeps running paper in parallel as a free shadow —
+  its fills on the same tokens validate each port. Retire-or-keep
+  is decided at a gate on evidence, not by default.
+
+**Phases** (each its own slice, tests mandatory, paper-first):
+
+1. **Safety probes** into the S3ntinel meme scan: Jupiter sell-sim
+   honeypot probe, Token-2022 extension gate, deeper authority /
+   LP-lock fields — as additional labelled evidence in the existing
+   scan report (unknown ⇒ blocked, law unchanged). No approval
+   behaviour changes until probes prove out on real scans.
+2. **Slippage realism:** replace the flat 2.5% meme assumption with
+   Mem3rade's liquidity-aware estimate. Flagged: this changes
+   evidence comparability for the running meme gate — apply at the
+   next epoch/season boundary and document it.
+3. **Strategy detectors as Explorer sleeves (§9):** bonding-curve
+   and migration detectors ported as shadow sleeves in the Research
+   Plane (virtual budget, hard kills). Momentum/copy-trade assessed
+   against existing signals before any port. Governed-lane
+   evidence untouched.
+4. **Emergency exits:** dev-watch-wallet sell detection (Helius) as
+   an advisory exit signal on open meme paper positions; enforcement
+   decided after a shadow observation period.
+5. **Decision gate:** with 1–4 proven inside S3ntinel, choose —
+   retire the Mem3rade runtime (repo kept as donor/archive) or
+   retain it as a pure research sibling writing to the shared
+   journal. Either way: one governed meme lane, one evidence
+   ledger, one key surface if live ever opens.
+
+**Status: PROPOSED** — awaiting owner confirmation before any build
+slice. Mem3rade's live scaffold stays off; paper-first discipline
+unchanged (§7).
 
 ---
 
