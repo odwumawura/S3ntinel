@@ -171,6 +171,17 @@ No agent certifies its own work. "Done" means evidence, not claims.
    attached. Reviewer checks evidence, not summaries. CI (tests + lint) green;
    no direct-to-main merges.
 9. **Milestone audits:** re-audit code vs this document; publish gaps honestly.
+10. **Idea capture (owner rule, 2026-12-30):** when the owner brings an
+    *idea* — a proposal, preference, decision, correction, or new
+    requirement, in any phrasing including questions like "should we…?" —
+    the agent documents it in the same turn: the owner's raw words
+    verbatim (appendix/log), a dated refinement entry, and the affected
+    plan section updated with honest status (proposed/confirmed/open).
+    Routine instructions ("continue", "merge", status questions,
+    approvals of already-documented items) do not trigger capture.
+    Capture is never a substitute for plan approval (gate 1) or evidence
+    (gate 8); §2 decisions change only on explicit owner confirmation.
+    Operationalized in `AGENTS.md`.
 
 ## 7. Source map — where intent actually lives
 
