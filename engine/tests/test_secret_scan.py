@@ -46,7 +46,6 @@ class TestFindings(unittest.TestCase):
         self.assertEqual(self.kinds("LLM_API_KEY=sk-your-key-here"), [])
 
     def test_libsql_token_flagged(self):
-        text = "libsql://db.turso.io?authToken=abcdEFGH1234"  # token= form required
         text = "libsql://db.turso.io?token=" + "abcdEFGH1234"
         self.assertIn("libsql-token", self.kinds(text))
 
