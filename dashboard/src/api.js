@@ -73,6 +73,14 @@ export const api = {
   sniperExecute: (payload) => post('/api/sniper/execute', payload),
   hunt: () => get('/api/sniper/hunt'),
 
+  killSwitch: (enabled) => post('/api/kill-switch', { enabled }),
+  alerts: () => get('/api/alerts'),
+  createAlert: (payload) => post('/api/alerts', payload),
+  deleteAlert: (id) => request(`/api/alerts?id=${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  notifications: () => get('/api/notifications?limit=30'),
+  notificationsRead: (payload) => post('/api/notifications/read', payload),
+  chat: (message, detail) => post('/api/chat', { message, detail }),
+
   manualEntry: (payload) => post('/api/expert/manual-entry', payload),
   fundingCarry: (payload) => post('/api/funding-carry/simulate', payload),
   whales: () => get('/api/whales'),

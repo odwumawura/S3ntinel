@@ -90,26 +90,12 @@ def run_daemon_tick(auto_exec: bool = False) -> dict:
     print(f"\n[daemon] === TICK @ {now_str} (execution_mode={effective_mode}, operating_mode={operating_mode}) ===")
 
     st = get_engine_state()
-    if st.get("kill_switch", False):
-        print("[daemon] Kill-switch active. Skipping strategy evaluation.")
-        return {
-            "execution_mode": effective_mode,
-            "operating_mode": operating_mode,
-            "enabled_types": enabled_types,
-            "kill_switch": True,
-            "wallet_balance": st.get("wallet_balance"),
-            "active_positions": len(st.get("active_positions", []) or []),
-            "feeds_synced": 0,
-            "btc_price": None,
-            "eth_price": None,
-            "sol_price": None,
-            "fng_value": None,
-            "funding_rate_pct": None,
-            "ust10y_yield": None,
-            "dxy_index": None,
-            "regime": None,
-            "contradictions": 0,
-        }
+    kill_on = bool(st.get("kill_switch", False))
+    if kill_on:
+        # UI-2: kill switch pauses NEW entries only. Exit management below
+        # keeps running so open positions retain stop protection; the
+        # signal-generation block is gated on `kill_on`.
+        print("[daemon] Kill-switch ACTIVE: new entries paused; exits still managed.")
 
     # Ingest 18 sources and detect contradictions
     try:
@@ -204,7 +190,8 @@ def run_daemon_tick(auto_exec: bool = False) -> dict:
     current_exposure = sum(float(p.get("size_usd", 0.0)) for p in surviving_positions)
     open_symbols = {p.get("symbol") for p in surviving_positions}
 
-    if len(surviving_positions) < settings.max_open_positions and st.get("pending_signal") is None:
+    if (not kill_on and len(surviving_positions) < settings.max_open_positions
+            and st.get("pending_signal") is None):
         print(f"[daemon] Scanning watchlist {settings.watchlist} (Active: {len(surviving_positions)}/{settings.max_open_positions}, Exposure: ${current_exposure:.2f})...")
         snapshots = scanner.scan()
         candidates = [s for s in snapshots if s.signal != 0 and s.symbol not in open_symbols and s.confirmed]
@@ -328,6 +315,14 @@ def run_daemon_tick(auto_exec: bool = False) -> dict:
                         else:
                             st["pending_signal"] = new_signal
                             save_engine_state(st)
+                            journal.log("SIGNAL_PREPARED", {
+                                "symbol": target_sym,
+                                "side": "LONG" if target_sig > 0 else "SHORT",
+                                "price": new_signal.get("price"),
+                                "stop_loss": new_signal.get("stop_loss"),
+                                "size_usd": new_signal.get("size_usd"),
+                                "risk_usd": new_signal.get("risk_usd"),
+                            })
                             print(f"[daemon] Signal dispatched to Copilot Card for {target_sym}. Awaiting trader co-signature.")
 
                             if settings.telegram_bot_token and settings.telegram_chat_id:
@@ -381,13 +376,31 @@ def run_daemon_tick(auto_exec: bool = False) -> dict:
     for a in fired:
         print(f"[daemon alert] [{a['severity'].upper()}] {a['title']}: {a['message']}")
 
+    # UI-2 user price alerts: fire once on breach; journalled so the
+    # notifications inbox (derived from the journal) surfaces them.
+    try:
+        from s3ntinel.execution.price_alerts import PriceAlertStore
+        _prices = {
+            "BTCUSDT": metrics.get("price"),
+            "ETHUSDT": metrics.get("eth_price"),
+            "SOLUSDT": metrics.get("sol_price"),
+        }
+        for _a in PriceAlertStore().check(_prices):
+            journal.log("PRICE_ALERT_FIRED", {
+                k: _a.get(k) for k in
+                ("id", "symbol", "condition", "threshold", "fired_price", "fired_at")})
+            print(f"[daemon alert] PRICE {_a['symbol']} {_a['condition']} "
+                  f"{_a['threshold']} breached @ {_a.get('fired_price')}")
+    except Exception as e:
+        print(f"[daemon] price-alert check skipped: {type(e).__name__}: {e}")
+
     # Real metrics for the cloud runner / Neon writers (docs §9.2) —
     # None means "feed unavailable this tick", never a fabricated constant.
     return {
         "execution_mode": effective_mode,
         "operating_mode": operating_mode,
         "enabled_types": enabled_types,
-        "kill_switch": False,
+        "kill_switch": kill_on,
         "wallet_balance": st.get("wallet_balance"),
         "active_positions": len(surviving_positions),
         "feeds_synced": len(evidence),

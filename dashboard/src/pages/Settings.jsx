@@ -256,6 +256,7 @@ export default function SettingsPage({ U, mode, setModeRequest, toggleTypesReque
               {[
                 ['App ↔ engine', online ? 'Connected' : 'Unreachable — showing last-known', online ? 'text-emerald-300' : 'text-rose-300'],
                 ['Paper/live ceiling', U.simulated ? 'Paper only (simulated) — live locked in this build' : `Mode: ${U.execution_mode || '—'}`, 'text-amber-300'],
+                ['Kill switch', U.kill_switch ? 'ON — new entries paused (resume from the header banner)' : 'Off — engine armed', U.kill_switch ? 'text-rose-300' : 'text-emerald-300'],
                 ['Majors market check', tick.last_success_at ? `Last ok ${ago(tick.last_success_at)} · every ${tick.interval_seconds ? `${Math.round(tick.interval_seconds / 60)} min` : '—'}` : (U.loaded ? 'No successful check recorded yet' : 'Loading…'), 'text-slate-200'],
                 ['Check errors', tick.consecutive_errors ? `${tick.consecutive_errors} in a row (${tick.last_error_type || 'unknown'})` : tick.last_success_at ? 'None recent' : '—', tick.consecutive_errors ? 'text-rose-300' : 'text-slate-200'],
                 ['Meme scanner', 'Hosted on the engine (25s cycle when running)', 'text-slate-200'],

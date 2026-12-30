@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Bot, Check, ChevronRight, Command, Flame, Gauge, LayoutDashboard,
-  Radar, RefreshCw, ScrollText, Settings as GearIcon, Shield, ShieldAlert,
+  Bell, Bot, Check, ChevronRight, Command, Flame, Gauge, LayoutDashboard,
+  PauseCircle, Radar, RefreshCw, ScrollText, Settings as GearIcon, Shield, ShieldAlert,
   Sparkles, Star, UserCheck, Wallet, WifiOff, X,
 } from 'lucide-react';
 import { api, errText } from './api';
@@ -128,6 +128,8 @@ export default function App() {
     listing: null, listingReport: null, memeGate: null,
     journal: [], journalSummary: {}, health: null,
     majors_metrics: null,
+    kill_switch: false,
+    alerts: [],
   });
   const [online, setOnline] = useState(false);
   const [firstLoadDone, setFirstLoadDone] = useState(false);
@@ -138,6 +140,8 @@ export default function App() {
   const [refreshing, setRefreshing] = useState(false);
   const [toast, setToast] = useState(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [notifs, setNotifs] = useState({ items: [], unread: 0 });
   const [showOnboard, setShowOnboard] = useState(() => {
     try { return !localStorage.getItem('s3ntinel.onboarded'); } catch { return false; }
   });
@@ -160,6 +164,7 @@ export default function App() {
       execution_mode: st.execution_mode || prev.execution_mode,
       simulated: typeof st.simulated === 'boolean' ? st.simulated : prev.simulated,
       enabledTypes: st.enabled_types || prev.enabledTypes,
+      kill_switch: !!st.kill_switch,
       listing: st.listing_watch || prev.listing,
       majors_metrics: st.majors_tick || prev.majors_metrics,
     }));
@@ -175,8 +180,10 @@ export default function App() {
       api.memeGate(),
       api.systemHealth(),
       api.riskConfig(),
+      api.notifications(),
+      api.alerts(),
     ]);
-    const [statusR, snapR, trackedR, reportR, journalR, gateR, healthR, riskR] = results;
+    const [statusR, snapR, trackedR, reportR, journalR, gateR, healthR, riskR, notifR, alertsR] = results;
     if (statusR.status === 'fulfilled') {
       applyStatus(statusR.value);
       setOnline(true);
@@ -205,6 +212,12 @@ export default function App() {
     }
     if (riskR.status === 'fulfilled') {
       setData(prev => ({ ...prev, riskProfile: riskR.value }));
+    }
+    if (notifR.status === 'fulfilled') {
+      setNotifs({ items: notifR.value.notifications || [], unread: notifR.value.unread_count || 0 });
+    }
+    if (alertsR.status === 'fulfilled') {
+      setData(prev => ({ ...prev, alerts: alertsR.value.alerts || [] }));
     }
     setFirstLoadDone(true);
   }, [applyStatus]);
@@ -332,19 +345,44 @@ export default function App() {
     }
   }
 
-  function tapStop() {
-    if (!stopArmed) { setStopArmed(true); setTimeout(() => setStopArmed(false), 3500); }
-    else {
-      setStopArmed(false);
-      notify('This build has no engine stop endpoint yet — paper guardrails (risk caps, kill switch in engine state) remain in force. See Settings → Technical.');
-      go('settings');
+  async function toggleKill() {
+    if (!online) { notify('Engine unreachable — kill-switch changes paused.'); return; }
+    const next = !data.kill_switch;
+    try {
+      const body = await api.killSwitch(next);
+      if (body?.state) applyStatus(body.state);
+      notify(next
+        ? 'Trading stopped — kill switch on. New entries paused; open positions keep their stops.'
+        : 'Trading resumed — kill switch off.');
+      refreshAll();
+    } catch (e) {
+      notify(`Engine refused: ${errText(e)}`);
     }
+  }
+
+  function tapStop() {
+    if (data.kill_switch) { toggleKill(); return; }
+    if (!stopArmed) { setStopArmed(true); setTimeout(() => setStopArmed(false), 3500); }
+    else { setStopArmed(false); toggleKill(); }
+  }
+
+  async function markNotifRead(ids) {
+    try { await api.notificationsRead({ ids }); } catch { /* optimistic local state below */ }
+    setNotifs(prev => {
+      const items = prev.items.map(n => (ids.includes(n.id) ? { ...n, read: true } : n));
+      return { items, unread: items.filter(n => !n.read).length };
+    });
+  }
+
+  async function markAllNotifsRead() {
+    try { await api.notificationsRead({ all: true }); } catch { /* best effort */ }
+    setNotifs(prev => ({ items: prev.items.map(n => ({ ...n, read: true })), unread: 0 }));
   }
 
   useEffect(() => {
     const h = e => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setPaletteOpen(o => !o); }
-      if (e.key === 'Escape') { setPaletteOpen(false); }
+      if (e.key === 'Escape') { setPaletteOpen(false); setNotifOpen(false); }
     };
     window.addEventListener('keydown', h);
     return () => window.removeEventListener('keydown', h);
@@ -377,11 +415,16 @@ export default function App() {
     { label: isStarred('BTCUSDT') ? 'Unstar BTC/USDT' : 'Star BTC/USDT', icon: Star, hint: 'watchlist', action: () => toggleStar('BTCUSDT') },
     { label: 'Refresh all data', icon: RefreshCw, action: refreshAll },
     { label: 'Scan a token address', icon: Radar, hint: 'memes', action: () => go('memes') },
-    { label: 'Stop all trading', icon: ShieldAlert, hint: 'two-tap safe', action: tapStop },
+    { label: data.kill_switch ? 'Resume trading (kill switch off)' : 'Stop all trading', icon: ShieldAlert, hint: data.kill_switch ? 'kill switch on' : 'two-tap safe', action: tapStop },
     { label: 'Replay mode intro', icon: Sparkles, action: () => setShowOnboard(true) },
   ];
 
-  const stopBtn = (
+  const stopBtn = data.kill_switch ? (
+    <button onClick={tapStop}
+      className="min-h-[44px] px-3 sm:px-3.5 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950">
+      <Check className="w-4 h-4" /> Resume trading
+    </button>
+  ) : (
     <button onClick={tapStop}
       className={`min-h-[44px] px-3 sm:px-3.5 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 ${stopArmed ? 'bg-rose-500 text-white animate-pulse' : 'bg-slate-900 border border-rose-800 text-rose-300 hover:bg-rose-950/60'}`}>
       <ShieldAlert className="w-4 h-4" /> {stopArmed ? 'Tap again to stop all' : <span>Stop all<span className="hidden sm:inline"> trading</span></span>}
@@ -393,6 +436,13 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#070a12] text-slate-100 pb-[76px] lg:pb-0">
+      {data.kill_switch && (
+        <div className="bg-rose-600 text-white text-center text-sm font-extrabold py-2 px-3 flex items-center justify-center gap-2 flex-wrap" role="alert">
+          <PauseCircle className="w-4 h-4 shrink-0" />
+          <span>Trading stopped — kill switch is ON. New entries paused; open positions keep their stops.</span>
+          <button onClick={() => toggleKill()} className="underline underline-offset-2">Resume</button>
+        </div>
+      )}
       {!online && data.loaded && (
         <div className="bg-rose-950/90 border-b border-rose-800 text-rose-100 text-center text-xs sm:text-sm font-bold py-2 px-3 flex items-center justify-center gap-2 flex-wrap" role="alert">
           <WifiOff className="w-4 h-4 shrink-0" />
@@ -423,6 +473,34 @@ export default function App() {
               <Star className={`w-4 h-4 ${starCount ? 'fill-amber-300' : ''}`} />
               {starCount > 0 && <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-amber-400 text-slate-950 text-[10px] font-extrabold inline-flex items-center justify-center num">{starCount}</span>}
             </button>
+            <span className="relative inline-flex">
+              <button onClick={() => setNotifOpen(o => !o)} aria-label={`Notifications, ${notifs.unread} unread`} aria-expanded={notifOpen}
+                className="relative min-h-[44px] min-w-[44px] rounded-xl bg-slate-900 border border-slate-700 text-slate-300 inline-flex items-center justify-center hover:border-cyan-500">
+                <Bell className="w-4 h-4" />
+                {notifs.unread > 0 && <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-extrabold inline-flex items-center justify-center num">{notifs.unread}</span>}
+              </button>
+              {notifOpen && (
+                <span className="absolute right-0 top-full mt-2 z-40 w-[330px] max-w-[86vw] rounded-3xl border border-slate-700 bg-[#0b101c] shadow-2xl block overflow-hidden">
+                  <span className="flex items-center justify-between px-4 py-3 border-b border-slate-800">
+                    <span className="text-sm font-extrabold text-white">Notifications</span>
+                    <button onClick={markAllNotifsRead} className="text-[11px] font-bold text-cyan-300 min-h-[36px]">Mark all read</button>
+                  </span>
+                  <span className="block max-h-[50vh] overflow-y-auto">
+                    {notifs.items.length === 0 && <span className="block px-4 py-5 text-xs text-slate-500 text-center">Nothing yet — suggestions, fills, alerts and mode changes land here.</span>}
+                    {notifs.items.map(n => (
+                      <button key={n.id} onClick={() => { markNotifRead([n.id]); setNotifOpen(false); go(n.page || 'journal'); }}
+                        className="w-full text-left px-4 py-3 border-b border-slate-800/70 hover:bg-slate-900 flex gap-2.5">
+                        <span className={`mt-1.5 w-2 h-2 rounded-full shrink-0 ${n.read ? 'bg-slate-700' : 'bg-cyan-400'}`} />
+                        <span className="min-w-0">
+                          <span className="block text-sm font-bold text-white leading-snug">{n.title}</span>
+                          <span className="block text-xs text-slate-400 mt-0.5 leading-relaxed">{n.body}</span>
+                        </span>
+                      </button>
+                    ))}
+                  </span>
+                </span>
+              )}
+            </span>
             <span className="hidden md:inline-flex items-center gap-1.5 text-xs text-slate-300">
               <span className={`w-2 h-2 rounded-full inline-block ${online ? 'bg-emerald-400' : 'bg-rose-400'}`} />
               {online ? 'Connected' : 'Offline'}
@@ -503,7 +581,7 @@ export default function App() {
                 <JournalPage U={U} lastSync={lastSync} now={now} onRefresh={refreshAll} refreshAll={refreshAll} notify={notify} />
               )}
               {page === 'watchlist' && (
-                <WatchlistPage items={items} toggleStar={toggleStar} toggleAlert={toggleAlert} go={go} notify={notify} />
+                <WatchlistPage items={items} toggleStar={toggleStar} go={go} notify={notify} refreshAll={refreshAll} alerts={data.alerts || []} />
               )}
               {page === 'settings' && (
                 <SettingsPage U={U} mode={mode} setModeRequest={setModeRequest} toggleTypesRequest={toggleTypesRequest}
