@@ -359,3 +359,78 @@ Okay should we have a strategies and learning engine that runs 27/4 testing thin
 ```text
 Yes confirmed but let's still refine the plans but document these things along with my raw chat inputs from today … more refinement will come
 ```
+
+
+---
+
+## 11. Season mechanics — clarifications (owner questions, 2026-12-30)
+
+### Who writes the reports?
+
+Two writers, deliberately separated:
+
+- **The numbers are written by code, not by AI.** Every entry, exit and
+  cost is journalled by the execution engine at the moment it happens
+  (the same record the existing gates use). Daily/weekly report figures
+  are computed from that journal by deterministic code; the LLM never
+  does arithmetic.
+- **The commentary is optional narration.** The brain may draft the
+  "what I learned / mistakes" prose, but only from the computed facts,
+  clearly labelled as commentary, with every claim citing counts or
+  record ids. If the LLM is unavailable, reports still generate —
+  numbers-only edition. Bookkeeper vs commentator: you can audit one
+  against the other.
+
+Reports are produced by a scheduled end-of-day engine job, stored as
+records, served via API, shown in the dashboard, and summarised in the
+daily digest.
+
+### How reliable are the reports?
+
+- **Arithmetic:** deterministic — recomputing from the journal always
+  yields the same numbers. Costs (fees + slippage) are modelled on
+  every trade, so profit figures are after-costs. The verdict math
+  (expectancy after costs + trade count + worst drawdown) is the same
+  tested pattern as the existing meme/listing gates.
+- **Known limits, stated in every report:** paper fills are cleaner
+  than real fills (no latency, partial fills, or market impact) — the
+  micro-live pilot exists to measure exactly that gap. Prices come
+  from free feeds, cross-checked between venues; stale/missing data
+  shows up as an explicit "unknowns" line (trades skipped, never
+  silently mispriced, never zero-filled).
+- **Prose is never trusted over numbers.** A lesson cannot be promoted
+  on a story; proposals must cite sample sizes and cited records.
+  Single-trade anecdotes inform the narrative, never the verdict.
+
+### How long does a season exist?
+
+A season is a **bounded campaign, not a permanent mode**:
+
+- Structure: ≤7 days shakedown (mechanics only) + 30 days evidence +
+  verdict day. Owner-started, owner-stopped, one at a time (no overlap),
+  abortable any time.
+- Seasons are **repeatable** (Season 2 after strategies are killed or
+  new hypotheses graduate), each with its own dated ledger and verdicts.
+- Between seasons the bot lives in whatever operational mode the owner
+  chooses (Signal/Copilot/Autonomous); the season only governs evidence
+  campaigns and reporting discipline.
+
+### Season Mode vs the dual learning engines
+
+They nest; they don't compete. The engines are permanent residents;
+the season is a periodic arena:
+
+- **Engines run always** (Research Plane, §9): shadow experiments at
+  tick cadence, before, during, and after seasons.
+- **During a season**, the engines run *as the season's sleeves* with
+  season budgets and daily reporting; the season adds the scorebook,
+  the digest discipline, and the day-30 verdicts.
+- **Between seasons**, engines keep quiet shadow work feeding the
+  hypothesis ledger; graduates queue for the next season or Signal Mode.
+- **Graduation path unchanged:** Explorer discovers → Governed re-tests
+  under full laws → owner promotes. Mid-season discoveries enter only
+  as Explorer shadow entries; nothing skips validation.
+- Removing Season Mode would slow proof and reporting, not learning.
+  Removing the engines would make a season a mere re-run of old
+  strategies. The system wants both: engines to discover, seasons to
+  prove.
