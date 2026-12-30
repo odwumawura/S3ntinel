@@ -322,6 +322,10 @@ market speed from day one.
 - **2026-12-30 (later):** owner clarifies the core idea as an *agentic*
   team — specialised AI roles (researcher, reviewer, …), model-per-task
   question, BYOK in later phases (Raw 4) → §12 added.
+- **2026-12-30 (later):** owner establishes the permanent idea-capture
+  rule (Raw 5) → USER_INTENT §6 gate 10 + root `AGENTS.md`. This entry
+  is the rule's first application; routine instructions are excluded
+  by design.
 
 This doc is the living Trading-AI plan until the owner declares it
 frozen and green-lights build slices (§8 order, §9 sequencing).
@@ -463,6 +467,16 @@ If one LLM keys we can split them into those workers, researchers,etc etc etc or
  
 
 Is that how you got it too?
+```
+
+### Raw 5 — permanent idea-capture rule
+
+```text
+Can we make a permanent rule that anytime the user brings an idea any agent working with him documents like you are doing? Only on ideas not “okay, next, merge PR etc” 
+
+
+
+What do you think?
 ```
 
 
