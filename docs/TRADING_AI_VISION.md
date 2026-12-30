@@ -376,6 +376,12 @@ market speed from day one.
   (recommended, = §13 phase 1); live pilot decided at gate time;
   feeds = known gaps first (news comprehension, OI/liquidations,
   majors whales), probe-gated. Full text in USER_INTENT §4.
+- **2026-12-30 (later):** owner freezes the plan ("phase everything
+  now and start building") → §14 phased roadmap: A transparency/
+  reflection → B two-way Copilot + season → C dual engines +
+  Mem3rade absorption → D futures M7 → E feed gap-fillers → F
+  hardening/sharing M9/M10; themes after rebrand on a parallel
+  track. Slice A1 ("Why this suggestion?" panel) builds now.
 
 This doc is the living Trading-AI plan until the owner declares it
 frozen and green-lights build slices (§8 order, §9 sequencing).
@@ -531,6 +537,79 @@ parallel as shadow validation — until the phase-5 retire/keep
 gate. Mem3rade's live scaffold stays off; paper-first discipline
 unchanged (§7). No build slice starts until the overall plan
 freezes.
+
+---
+
+## 14. Phased roadmap — FROZEN (owner, 2026-12-30)
+
+Owner instruction: "phase everything now and start building". Every
+previously proposed item is sequenced below; one PR per slice;
+plan-before-code still applies per slice (short spec in the PR).
+Default order A→B→C→D→E→F; E2 pulls forward if D1 needs open
+interest. Evidence clocks (meme gate 50–100 trades; listing judge
+30 trades; majors 14–30 days) run continuously underneath. Live
+trading stays locked until gates + written approval — the freeze
+changes build order only, no safety law.
+
+**Phase A — See why (trust & reflection foundation)**
+- A1. Transparency: "Why this suggestion?" evidence panel on
+  Co-Pilot cards (§8.1). (Settings feed inventory/freshness already
+  shipped in UI-1.)
+- A2. Reflection Report v1: deterministic per-trade postmortems +
+  weekly digest in Journal (§8.2, Reflection Layer 1).
+
+**Phase B — Two-way control**
+- B1. Two-way Copilot instruct path (§8.3/§1): human instructions
+  run identical checks; verdicts shown before acting.
+- B2. Training Season mode (§8.4/§3/§11): engine-owned season
+  state, $1,000 virtual sleeves, digest-only alerting, Day-30
+  verdicts. Open sub-decision: season meme evidence approval-only
+  (default) vs tagged auto-evidence.
+
+**Phase C — Learning engines + Mem3rade absorption**
+- C1. Safety probes (§13.1): Jupiter sell-sim, Token-2022 gate,
+  holder/dev fields → scan report + approval screens (dashboard
+  and Telegram).
+- C2. Slippage realism (§13.2) at a meme-gate epoch boundary.
+- C3. Hypothesis ledger + dual engines (§8.5/§9): governed Engine A
+  hardened into the M8 proposal queue (hypothesis format, owner
+  adopt/reject, changelog, no-self-apply tests); Explorer Engine B
+  shadow sleeves ($1,000 virtual, confirmed kills, meme shadow
+  without approvals) incl. bonding-curve/migration detectors
+  (§13.3). Learning-as-own-view UI lands here (M8).
+- C4. Emergency exits (§13.4): Helius dev-sell watch, advisory
+  first, enforced after a shadow period.
+- C5. Retire/keep gate for the Mem3rade runtime (§13.5).
+
+**Phase D — Futures (M7; unblocked by §4 answers)**
+- D1. Venue abstraction + OKX adapter (Bitget second): futures
+  data verification (price/funding/open interest), paper simulator
+  with funding, fees, liquidation-distance guardrails (1× default,
+  3× ceiling), funding-costed evidence report. Basis/cash-and-carry
+  candidate evaluated here.
+- D2. Futures UI panels on the verified paper loop.
+
+**Phase E — Feed gap-fillers (§4 answer 6; probe-gated)**
+- E1. News comprehension + source-trust scoring.
+- E2. Derivatives depth: open interest / liquidations (free,
+  verified sources).
+- E3. Majors-side whale signals where a reliable free source
+  verifies. Rule: no feed influences a signal until its probe
+  passes fail-closed tests.
+
+**Phase F — Hardening & sharing (M9/M10)**
+- F1. M9: API authentication, manipulation defences (stale /
+  outlier / disagreement halts, wash sanity), secrets re-audit;
+  delete the dead `/api/report` endpoint.
+- F2. M10 design track: accounts, per-user settings/isolation,
+  Ghana VASP checkpoint, spend plan (trigger-based, design first).
+
+**Parallel owner track (not engine slices):** rebrand via the
+separate agent (`docs/REBRAND_BRIEF.md`) → theme token migration +
+light/dark/other modes after the palette lands (deferred decision).
+
+**Status: FROZEN 2026-12-30 by the owner.** Slice A1 builds
+immediately.
 
 ---
 
