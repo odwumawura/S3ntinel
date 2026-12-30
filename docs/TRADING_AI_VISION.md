@@ -362,6 +362,11 @@ market speed from day one.
   retire/keep gate), Mem3rade running paper in parallel as shadow
   donor; big-bang merge and permanent siblings both rejected with
   reasons. Status PROPOSED pending owner confirmation.
+- **2026-12-30 (later):** owner confirms the absorption direction
+  and adds the boundary: pick the best mechanisms from Mem3rade
+  into S3ntinel; Mem3rade's own code/folder untouched by this side
+  (it keeps running independently as shadow donor until the §13
+  retire/keep gate). §13 status updated to CONFIRMED.
 
 This doc is the living Trading-AI plan until the owner declares it
 frozen and green-lights build slices (§8 order, §9 sequencing).
@@ -506,9 +511,17 @@ merge, not permanent siblings.
    journal. Either way: one governed meme lane, one evidence
    ledger, one key surface if live ever opens.
 
-**Status: PROPOSED** — awaiting owner confirmation before any build
-slice. Mem3rade's live scaffold stays off; paper-first discipline
-unchanged (§7).
+**Status: CONFIRMED (owner, 2026-12-30)** — pick the best of
+Mem3rade and absorb it into S3ntinel. **Mem3rade's own code and
+folder are not touched by this convergence**: ports are new
+S3ntinel code implementing proven mechanisms in S3ntinel's
+conventions (collectors → contradiction engine → risk law →
+journal), with Mem3rade credited as donor. Mem3rade continues
+independently under its own agent/owner — paper-running in
+parallel as shadow validation — until the phase-5 retire/keep
+gate. Mem3rade's live scaffold stays off; paper-first discipline
+unchanged (§7). No build slice starts until the overall plan
+freezes.
 
 ---
 
