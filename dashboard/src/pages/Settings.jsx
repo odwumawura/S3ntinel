@@ -262,8 +262,8 @@ export default function SettingsPage({ U, mode, setModeRequest, toggleTypesReque
                 ['Meme scanner', 'Hosted on the engine (25s cycle when running)', 'text-slate-200'],
                 ['Listing watcher', listing.enabled ? `Watching ${(listing.venues || []).join(', ') || 'venues'} every ${listing.poll_interval_seconds || '—'}s` : 'Off — switched on at the server (Render environment), not from this app', listing.enabled ? 'text-emerald-300' : 'text-amber-300'],
               ].map(([k, v, cls]) => (
-                <div key={k} className="flex gap-3 rounded-xl bg-slate-900/80 border border-slate-800 px-3 py-2.5">
-                  <dt className="text-slate-400 shrink-0 w-36">{k}</dt>
+                <div key={k} className="flex flex-col gap-0.5 sm:flex-row sm:gap-3 rounded-xl bg-slate-900/80 border border-slate-800 px-3 py-2.5">
+                  <dt className="text-slate-400 sm:shrink-0 sm:w-36">{k}</dt>
                   <dd className={`font-bold ${cls} leading-relaxed`}>{v}</dd>
                 </div>
               ))}
@@ -283,7 +283,7 @@ export default function SettingsPage({ U, mode, setModeRequest, toggleTypesReque
             <p className="mt-2 text-[11px] text-slate-600">Present/not-set only — secret values never appear in the app.</p>
           </div>
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <h3 className="text-xs font-extrabold uppercase tracking-widest text-slate-500">Data sources</h3>
               <button onClick={runFeedCheck} disabled={feed.phase === 'loading'}
                 className="ml-auto min-h-[36px] px-3 rounded-full bg-slate-800 border border-slate-700 text-[11px] font-bold text-slate-200 inline-flex items-center gap-1.5 disabled:opacity-50">

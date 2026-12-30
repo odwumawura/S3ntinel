@@ -83,7 +83,10 @@ def _feed_check_payload() -> dict:
     if _FEED_CHECK_CACHE["result"] is not None and now - _FEED_CHECK_CACHE["at"] < 120:
         return _FEED_CHECK_CACHE["result"]
     import importlib.util
-    probe_path = Path(__file__).resolve().parents[2] / "scripts" / "probe_feeds.py"
+    # parents[1] is the engine dir (Render deploys it as src/); the probe
+    # lives in engine/scripts/. parents[2] was wrong in both layouts and
+    # made Feed Check fail on the hosted engine (Errno 2, 2026-12-30).
+    probe_path = Path(__file__).resolve().parents[1] / "scripts" / "probe_feeds.py"
     spec = importlib.util.spec_from_file_location("_s3ntinel_probe_feeds", probe_path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

@@ -228,12 +228,12 @@ export default function AutoChat({ go, notify, isStarred, toggleStar, lastSync, 
   return (
     <div className="max-w-6xl mx-auto grid xl:grid-cols-[minmax(0,1fr)_300px] gap-5 items-start">
       <div className={`${card} !p-0 overflow-hidden flex flex-col h-[calc(100dvh-235px)] lg:h-[calc(100vh-185px)] min-h-[400px]`}>
-        <div className="flex items-center gap-3 px-4 sm:px-5 py-3 border-b border-slate-800 bg-slate-950/60 shrink-0">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 sm:px-5 py-3 border-b border-slate-800 bg-slate-950/60 shrink-0">
           <span className="w-10 h-10 rounded-full bg-gradient-to-br from-violet-500 to-cyan-400 flex items-center justify-center shrink-0"><Bot className="w-5 h-5 text-white" /></span>
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1 basis-40">
             <p className="font-extrabold text-white leading-tight truncate">S3ntinel <span className="text-violet-300 text-xs font-bold">· Autonomous</span></p>
-            <p className={`text-xs flex items-center gap-1 ${online ? 'text-emerald-300' : 'text-rose-300'}`}>
-              <span className={`w-2 h-2 rounded-full inline-block ${online ? 'bg-emerald-400' : 'bg-rose-400'}`} />
+            <p className={`text-xs truncate ${online ? 'text-emerald-300' : 'text-rose-300'}`} title={online ? 'Watching the market for you' : 'Engine unreachable — last-known figures'}>
+              <span className={`w-2 h-2 rounded-full inline-block mr-1.5 align-middle ${online ? 'bg-emerald-400' : 'bg-rose-400'}`} />
               {online ? 'Watching the market for you' : 'Engine unreachable — last-known figures'}
             </p>
           </div>
@@ -244,7 +244,7 @@ export default function AutoChat({ go, notify, isStarred, toggleStar, lastSync, 
                   className={`min-h-[32px] px-2.5 rounded-full text-[11px] font-extrabold capitalize ${detail === d ? 'bg-violet-500 text-white' : 'text-slate-400'}`}>{d === 'simple' ? 'Simply' : 'Detailed'}</button>
               ))}
             </span>
-            <span className={`${chip} bg-slate-800 text-slate-300 border-slate-700 hidden md:inline-flex`}>
+            <span className="hidden md:inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold bg-slate-800 text-slate-300 border-slate-700">
               <Wallet className="w-3 h-3" /> {money(wallet)}
             </span>
           </span>

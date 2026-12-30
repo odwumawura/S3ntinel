@@ -245,11 +245,11 @@ function BacktestLiveCard() {
       <div className="mt-1.5 space-y-1.5">
         {vals.map(([n, v, c]) => (
           <div key={n} className="flex items-center gap-2 text-[11px]">
-            <span className="w-28 shrink-0 text-slate-400">{n}</span>
+            <span className="w-24 sm:w-28 shrink-0 text-slate-400">{n}</span>
             <span className="flex-1 h-2.5 rounded-full bg-slate-800 overflow-hidden block">
               <span className={`block h-full rounded-full ${c}`} style={{ width: `${Math.max(2, Math.min(100, (Math.abs(v) / max) * 100))}%` }} />
             </span>
-            <span className="w-20 shrink-0 text-right num font-bold text-white">{fmt(v)}</span>
+            <span className="w-[4.25rem] sm:w-20 shrink-0 text-right num font-bold text-white">{fmt(v)}</span>
           </div>
         ))}
       </div>
@@ -408,7 +408,7 @@ export default function ExpertHome({ U, items, toggleStar, toggleAlert, notify, 
   return (
     <div className={density === 'compact' ? 'space-y-2' : 'space-y-4'}>
       <div className="flex flex-wrap items-center gap-2 px-1">
-        <span className="text-xs text-slate-400 num">Live engine data · hover/drag the chart to inspect candles</span>
+        <span className="text-xs text-slate-400 num">Live engine data · Drag the chart sideways to inspect candles</span>
         <span className="ml-auto flex items-center gap-2">
           <FreshChip lastSync={lastSync} now={now} onRefresh={onRefresh} source="live exchange candles + engine telemetry" />
           <span className="inline-flex rounded-full bg-slate-900 border border-slate-700 p-0.5" role="group" aria-label="Density">
@@ -523,7 +523,7 @@ export default function ExpertHome({ U, items, toggleStar, toggleAlert, notify, 
           ) : (
             <div className="mt-1.5 space-y-1.5">
               {positions.map((p, i) => (
-                <p key={i} className="flex justify-between text-xs rounded-lg bg-slate-950/70 border border-slate-800 px-2.5 py-2">
+                <p key={i} className="flex flex-wrap justify-between gap-x-3 gap-y-0.5 text-xs rounded-lg bg-slate-950/70 border border-slate-800 px-2.5 py-2">
                   <span className="text-slate-200 num font-bold">{p.symbol} {p.side || ''}</span>
                   <span className="text-slate-400 num">{money(p.size_usd, 2)} · stop {money(p.current_stop, 2)}</span>
                 </p>

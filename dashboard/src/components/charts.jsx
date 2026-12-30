@@ -57,7 +57,7 @@ export function CandleChart({ candles, height = 220, onHover, entry, stop, label
   const hotCandle = hot != null ? candles[hot] : null;
 
   return (
-    <div ref={wrapRef} className="kb-focus relative cursor-crosshair touch-none" tabIndex={0} role="group"
+    <div ref={wrapRef} className="kb-focus relative cursor-crosshair touch-pan-y" tabIndex={0} role="group"
       aria-label={`${label} — interactive chart. Focus and use the arrow keys to inspect candles.`}
       onMouseMove={e => pick(e.clientX)} onMouseLeave={() => { setHot(null); onHover?.(null); }}
       onTouchStart={e => pick(e.touches[0].clientX)} onTouchMove={e => pick(e.touches[0].clientX)}
@@ -139,7 +139,7 @@ export function InteractiveChart({ candles, entry, stop, height = 210, label = '
   const hot = idx != null ? candles[idx] : null;
 
   return (
-    <div ref={ref} className="kb-focus relative touch-none cursor-crosshair" tabIndex={0} role="group"
+    <div ref={ref} className="kb-focus relative touch-pan-y cursor-crosshair" tabIndex={0} role="group"
       aria-label={`${label} — interactive chart. Focus and use the arrow keys to inspect prices.`}
       onMouseMove={e => pick(e.clientX)} onMouseLeave={() => setIdx(null)}
       onTouchStart={e => pick(e.touches[0].clientX)} onTouchMove={e => pick(e.touches[0].clientX)}
