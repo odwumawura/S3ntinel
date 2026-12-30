@@ -239,3 +239,67 @@ Open owner decisions: (a) Season meme entries — approval-only evidence
 (proposed) vs tagged auto-evidence; (b) confirm build order 1→6 or
 reprioritize; (c) Season start trigger (manual flip vs auto-start when
 shakedown criteria met).
+
+
+## 9. Addendum — decoupled dual learning engines (owner, later 2026-12-30)
+
+Owner refinement of §4/§8: the learning/strategy system must not be coupled
+to the user-facing modes or approval blockers. Modes govern how the bot
+works *for users*; learning governs how it *gets better*. Coupling them
+means evidence accumulates at approval speed (months); the owner wants
+market speed from day one.
+
+### Two planes
+
+- **Trading Plane (user-facing, unchanged):** operating modes, human
+  approvals, evidence gates, risk law. Governs anything claimed as gate
+  evidence — and, someday, real orders.
+- **Research Plane (always-on):** experiments continuously in shadow
+  sleeves with virtual money, riding the existing daemon tick regardless
+  of operating mode. Output is recommendations and evidence packs to the
+  owner (Learning lab today; admin panel at M10), never unilateral
+  changes (§2.10 stands).
+
+### Two temperaments
+
+- **Engine A — Governed (careful):** today's laws end-to-end — full risk
+  law, costs, stops — but approval-independent shadow entries. Produces
+  evidence-grade results.
+- **Engine B — Explorer (careless but bounded):** looser signal criteria,
+  more hypotheses, earlier and wider probes, its own virtual budget
+  (proposed $1,000 season ledger) with hard drawdown stops. Its job is
+  discovery: strategies the careful engine would never try.
+- **Graduation path: B discovers → A re-tests under full laws → owner
+  promotes.** B never feeds the product directly.
+
+### What "not affected by blockers" means precisely
+
+- Independent of: operating mode, human approvals, evidence-gate counters.
+- **Not** independent of hard safety floors: no verified-toxic tokens
+  (honeypot/rug-confirmed) even in shadow; unknown/stale price ⇒ no entry;
+  sleeve budget caps with auto-kill; realistic cost accounting in *both*
+  engines. B is looser in *signals*, never in bookkeeping — otherwise its
+  discoveries are fiction.
+- Shadow results never count toward meme/listing/majors gates. Gate
+  evidence stays human-approved (majors in Copilot, memes always) and
+  automatic (listings), per existing laws.
+
+### Risks named
+
+- **Noise mining:** B tries many hypotheses, so false positives multiply.
+  Mitigations: every variant counted (killed hypotheses stay in the
+  ledger), minimum trade counts before "proven", out-of-sample retest
+  in A before anything reaches the owner.
+- **Paper-fill optimism:** shadow fills assume cleaner prices than real
+  illiquid markets give. Costs are modelled; A-validation and the
+  micro-live pilot exist precisely to catch the gap.
+- **Free-tier compute:** sleeves ride existing ticks (no new spend,
+  §2.25); B is capped to tick cadence.
+
+### Owner decisions needed
+
+1. Confirm Explorer may shadow-trade memes without approvals (gate
+   evidence unaffected, safety floors stay).
+2. Explorer budget cap ($1,000 virtual proposed) and its hard kill rule.
+3. Fold the dual-engine design into build slice 5 (hypothesis ledger
+   gains two temperaments + always-on runner) or pull it earlier.
