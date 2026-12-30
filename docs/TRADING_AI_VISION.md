@@ -367,6 +367,15 @@ market speed from day one.
   into S3ntinel; Mem3rade's own code/folder untouched by this side
   (it keeps running independently as shadow donor until the §13
   retire/keep gate). §13 status updated to CONFIRMED.
+- **2026-12-30 (later):** owner answers USER_INTENT §4 (asks for
+  agent recommendations where noted): both Autonomous caps adopted,
+  %-of-equity based (recommended defaults 25% per-trade / 50% daily,
+  adjustable); futures platform-agnostic (OKX → Bitget → Binance);
+  paper leverage 1× default / 3× ceiling (recommended); meme
+  approval screen adds holders + dev holdings + Jupiter sell-sim
+  (recommended, = §13 phase 1); live pilot decided at gate time;
+  feeds = known gaps first (news comprehension, OI/liquidations,
+  majors whales), probe-gated. Full text in USER_INTENT §4.
 
 This doc is the living Trading-AI plan until the owner declares it
 frozen and green-lights build slices (§8 order, §9 sequencing).

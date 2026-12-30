@@ -132,6 +132,44 @@ Short answers are enough. Agents must not guess.
    (+ type selection spot/futures/meme) — labels only, or any UX change wanted
    first?
 
+### Answers recorded 2026-12-30 (owner, via structured questions)
+
+1. **Autonomous caps — BOTH adopted, %-of-equity based.** Users' funds
+   differ, so no fixed-dollar ceilings and no babysitting beyond the
+   risk engine itself. Existing risk-% defaults (§2.21) stay;
+   additionally: a per-trade automatic notional cap (recommended
+   default **25% of equity**) and a daily automatic-turnover cap
+   (recommended default **50% of equity/day**), user-adjustable
+   within server hard ceilings like other risk settings. The
+   *existence* of both caps is settled; the numbers are defaults the
+   owner may adjust anytime.
+2. **Futures — platform-agnostic**, venue adapters in verified
+   order: OKX first (already a verified price source), Bitget second
+   (already a listing venue), Binance when needed. One abstraction
+   for data + paper execution; cross-venue disagreement still means
+   unknown ⇒ no trade.
+3. **Futures paper leverage — 1× default, 3× hard ceiling**
+   (agent recommendation at owner's request, anti-babysitting: freely
+   adjustable 1–3× in risk settings, server-enforced ceiling only
+   against self-destructive configs). Live leverage is NOT decided
+   here — it rides the live-pilot gate (item 4).
+4. **Meme approval screen — add all three** (agent recommendation at
+   owner's request): holder concentration (top-10 %), creator/dev
+   holdings, and the Jupiter sell-simulation result (Mem3rade §13
+   phase 1). Shown on the dashboard card and the Telegram approval
+   card.
+5. **Live pilot — decide at gate time.** No slice size fixed now;
+   capital, key steps, and the evidence bar are set when the gates
+   pass, before any live step, with the owner's separate written
+   approval.
+6. **Feeds — fill known gaps first** (owner's choice): news
+   comprehension with source-trust scoring, derivatives depth (open
+   interest / liquidations), majors-side whale signals — each
+   probe-verified and fail-closed before it may influence a signal.
+   No feed-count target; a verified gap-filler beats a larger
+   unverified list. (Item 6 mode naming above is settled in
+   practice: Autonomous / Co-Pilot / Expert labels are live.)
+
 ## 5. Standing gates from the genesis records
 
 - **Plan before code:** short plan to owner first (stack, exchange, exact
