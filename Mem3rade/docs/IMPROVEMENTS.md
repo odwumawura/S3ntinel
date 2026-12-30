@@ -53,6 +53,53 @@
    Tests: tests/test_held_guard.py (7), tests/test_telegram_commands.py (6),
    tests/test_retention.py (5) — suites now 13.
 
+## Live-trial graduation plan (decided 2026-12-30 — NOT started)
+
+> User decision: live trading starts **LATER, only when paper trading is
+> demonstrably more successful**. Parameters TBD until then. Everything
+> below is the pre-agreed design so the trial can launch the day the gate
+> passes, with no re-litigating.
+
+**Proposed measurable gate** (user to confirm/tweak): trailing 30 closed
+paper trades with **profit factor ≥ 1.15 and net-positive**. Current
+standing at decision time: 43 closed, PF 1.01, +$3.48 (break-even — gate
+NOT passed).
+
+**Decided by user:**
+- Entry mode for the trial: **Hands-Free** (Ask First is unsafe in the
+  cloud — it blocks the cycle waiting for a tap and Vercel kills at 120s;
+  phone `/pause` is the manual brake instead).
+- Bankroll: **<$100 real SOL**, burner wallet funded ONCE, never topped up.
+- Sizing: TBD (concentrated 3 × ~$25 vs spread 4 × ~$15).
+
+**Micro-bankroll rescale (REQUIRED — the sizing gotcha):** current config
+(risk_per_trade_pct 1.5, max_position_pct 5) produces ~$4 positions at a
+$100 bankroll — fee-dominated and meaningless. For the trial set:
+`risk_per_trade_pct` ~5-6, `max_position_pct` ~15-20,
+`max_open_positions` 3-4. Daily loss limit 8% then pauses after ~one
+stop-out; kill switch 25% = ~$25 drawdown = full stop.
+
+**Trial structure (agreed):**
+- Paper bot keeps running unchanged as the **control** — live vs paper on
+  the same brain measures the true execution gap (pump.fun ~1%/side fees +
+  priority tips + slippage; fixed costs bite proportionally harder on
+  $15-20 positions than on paper's $50). Expect live PF a few % WORSE than
+  paper — that gap is the metric the trial exists to measure.
+- **Separate Turso DB** for the trial (clean ledger; trades.mode column
+  also distinguishes paper/live).
+- Gates: ALLOW_LIVE_TRADING=true via dashboard/Vercel env + redeploy;
+  exits stay machine-enforced; success criteria below are written BEFORE
+  funding.
+- Success criteria (preset): n ≥ 30 closed live trades (~2 days at ~17
+  closed/day) → net-positive AND PF ≥ 1.15 = graduate bankroll gradually;
+  PF < 1 = back to paper with findings; kill-switch trip = instant stop +
+  post-mortem before anything restarts.
+
+**Cadence note (context):** cron confirmed at 1-min on 2026-12-30
+(measured completions every 46-75s). The earlier 2-min cron was a
+second-order factor only (later stop detection, staler momentum entries) —
+both loss and recovery days ran at 2-min, so selection/variance dominated.
+
 ## Platform capacity (free tier, measured assumptions)
 
 | Resource | Limit | Our use | Verdict |
