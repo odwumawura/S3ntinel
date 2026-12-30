@@ -61,3 +61,12 @@ select:focus-visible, textarea:focus-visible, summary:focus-visible,
 @supports (overflow: clip) {
   html, body { overflow-x: clip; }
 }
+
+
+/* No card may stretch the page sideways: flex/grid children can
+   always shrink below their content size, so one long unbreakable
+   string (token address, hash, dense mono line) truncates or wraps
+   inside its card instead of pushing the whole page wide.
+   :where() keeps specificity at zero — utilities such as
+   min-w-[44px] or the table's sm:min-w-[520px] still win. */
+:where(#root *) { min-width: 0; }
