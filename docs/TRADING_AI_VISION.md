@@ -319,9 +319,90 @@ market speed from day one.
 - **2026-12-30:** owner confirms §9 decisions 1–2 and instructs:
   keep refining plans, document raw inputs, more refinement coming
   (Appendix A, Raw 3). Building waits for the plan to freeze.
+- **2026-12-30 (later):** owner clarifies the core idea as an *agentic*
+  team — specialised AI roles (researcher, reviewer, …), model-per-task
+  question, BYOK in later phases (Raw 4) → §12 added.
 
 This doc is the living Trading-AI plan until the owner declares it
 frozen and green-lights build slices (§8 order, §9 sequencing).
+
+
+## 12. Agentic team architecture (owner, 2026-12-30 later)
+
+The core idea, in the owner's words (Appendix A, Raw 4): an *agentic*
+trading bot — a team of specialised AIs (researcher, reviewer, …),
+each doing the task it is genuinely good at; possibly one key fanned
+out across roles; bring-your-own-keys in later phases. Externally one
+bot; internally a small team with hand-offs, checks, and a boss (the
+owner, via adoption gates).
+
+### Where we are today (honest mapping)
+
+- **Scouts** exist: the collectors (deterministic, no LLM).
+- **Skeptic** exists deterministically: the contradiction engine.
+- **Researcher + Reviewer are fused** into today's single brain-analyst
+  prompt (evidence in → APPROVE/VETO + reasons out).
+- **Reflector v0** exists: the learner proposes lessons from closed
+  trades (no postmortem layer yet — §4).
+- **Operator** exists read-only: dashboard chat over an allowlisted
+  snapshot.
+- **Risk Officer** is and stays code, not AI ("THE LAW").
+
+### Proposed roster
+
+| Role | Job | Type | May |
+|---|---|---|---|
+| Scouts | Ingest feeds, freshness, source health | deterministic | fetch/record only |
+| Researcher | Thesis from evidence: regime, catalysts, positioning | LLM | propose |
+| Reviewer/Skeptic | Attack the thesis: contradictions, manipulation tells, "why this fails" | LLM (independent context) | veto (thesis dies; risk law still rules) |
+| Risk Officer | Sizing, stops, gates, kill rules | deterministic code | allow/refuse execution — nobody overrides |
+| Strategist | Mine hypothesis ledger; watch for new money-making mechanics | LLM + deterministic miners | propose shadow sleeves |
+| Reflector | Postmortems, weekly synthesis, adaptation proposals with evidence | LLM (low frequency) | propose to owner |
+| Reporter | Daily digest narration from computed facts | LLM (cheap/fast) | narrate only |
+| Operator | User chat; parse instructions into structured actions | LLM (tool-restricted) | draft actions for confirm tap |
+
+Execution itself is never an LLM: only the deterministic paper engine
+executes, only after Researcher + Reviewer + Risk Officer all pass,
+and only the owner adopts rule changes (§2.10).
+
+### One model, many models, or one key?
+
+- **Roles first, models second.** Specialisation by prompt, context,
+  tools and permissions delivers most of the value immediately — on
+  today's single provider/key (provider-agnostic per §2.6). Roles run
+  sequentially inside a tick, so one key fans out fine at current
+  scale (rate-limit aware, decisions logged).
+- **Model routing comes with volume/cost:** high-volume/low-stakes
+  work (headline triage, tagging, reporter drafts) → cheapest fast
+  model; low-volume/high-stakes work (reviewer vetoes, reflector
+  synthesis, graduation reviews) → strongest affordable reasoning
+  model. Config: a role→model map, changed by config, not code.
+- **Choosing models is an evidence task, not hype:** candidates are
+  benchmarked on recorded tasks (past evidence bundles judged against
+  outcomes; past journals for reflection quality) before adoption.
+- **BYOK (later, M10):** users supply their own LLM (and exchange)
+  keys into the same role→model slots; keys live only in secret
+  storage, never in the DB, prompts, or logs (Charter law). A capped
+  platform key remains the default for the owner's own deployment.
+
+### Safeguards against the telephone game
+
+Multiple AIs can compound each other's inventions if hand-offs are
+free-text. Defences: structured hand-offs carrying evidence record
+ids and numbers (claims must cite records); the Reviewer gets a fresh
+context and the raw evidence, not the Researcher's conclusion first;
+deterministic validators sit between roles; every LLM input/output is
+logged for audit; the Risk Officer and all accounting stay outside
+AI entirely.
+
+### Open decisions
+
+1. Approve the roster above (add/remove roles) — Strategist and
+   Reporter are separable later if cost bites.
+2. Routing tiers: start single-model (proposed) and add a strong
+   reviewer/reflector model when the first season's reflection cycle
+   runs — or route from day one.
+3. BYOK timing: design slots now (this section), open to users at M10.
 
 ---
 
@@ -358,6 +439,30 @@ Okay should we have a strategies and learning engine that runs 27/4 testing thin
 
 ```text
 Yes confirmed but let's still refine the plans but document these things along with my raw chat inputs from today … more refinement will come
+```
+
+### Raw 4 — agentic team
+
+```text
+Okay I think that's better
+
+
+
+The mainidea was agentic trading bot, AI-esque trading bot. Like agentic grokbot with reviewer, researcher etc etc that's how we should have ours or what do you think? Maybe multiple AIs for a tasks they are genuinely good at. Maybe in later phases the bot can be bring your own keys or something
+
+
+
+We need to know which AI model is good for what or if one can be enough
+
+
+
+If one LLM keys we can split them into those workers, researchers,etc etc etc or whatever we come up with
+
+
+
+ 
+
+Is that how you got it too?
 ```
 
 
