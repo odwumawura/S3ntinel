@@ -59,6 +59,8 @@ class Config:
             "TURSO_DATABASE_URL": os.environ.get("TURSO_DATABASE_URL", ""),
             "TURSO_AUTH_TOKEN": os.environ.get("TURSO_AUTH_TOKEN", ""),
             "CRON_SECRET": os.environ.get("CRON_SECRET", ""),
+            "BOT_ENTRY_MODE": os.environ.get("BOT_ENTRY_MODE", ""),
+            "BOT_COPILOT_WAIT_SECONDS": os.environ.get("BOT_COPILOT_WAIT_SECONDS", ""),
             "ALLOW_LIVE_TRADING": os.environ.get("ALLOW_LIVE_TRADING", "false").lower() == "true",
             "SOLANA_PRIVATE_KEY": os.environ.get("SOLANA_PRIVATE_KEY", ""),
             "EVM_PRIVATE_KEY": os.environ.get("EVM_PRIVATE_KEY", ""),
@@ -87,6 +89,26 @@ class Config:
 
 # Module-level singleton (imported by other modules)
 _cfg = None
+
+
+_ASK_VALUES = {"ask", "askfirst", "copilot", "confirm"}
+_AUTO_VALUES = {"", "auto", "autopilot", "handsfree", "autonomous"}
+
+
+def normalize_entry_mode(raw: str) -> str:
+    """Canonical entry-mode resolver — THE single copy (engine, dashboard
+    and api all call this). Returns "auto" (Hands-Free) or "ask"
+    (Ask First). Unknown values FAIL CLOSED to "ask": a typo makes the bot
+    ASK, never silently trade. Exits are machine-enforced in both modes."""
+    raw = (raw or "").strip().lower()
+    if raw in _AUTO_VALUES:
+        return "auto"
+    if raw in _ASK_VALUES:
+        return "ask"
+    if raw:
+        logger.warning("unknown BOT_ENTRY_MODE=%r — failing CLOSED to 'ask'",
+                       raw[:32])
+    return "ask"
 
 
 def load_config(yaml_path: str = None, env_path: str = None) -> Config:

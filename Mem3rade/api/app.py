@@ -169,6 +169,7 @@ if _IMPORT_ERROR is None:
                 llm = engine.llm.breaker_status()
                 logger.info("cron-run cycle done: %s", result)
                 return jsonify({"ok": True, **result,
+                                "entry_mode": engine._entry_mode(),
                                 "llm": {"state": llm.get("state", "unknown"),
                                         "calls_today": llm.get("calls_today", 0),
                                         "budget": llm.get("budget", 0)},

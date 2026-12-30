@@ -190,5 +190,48 @@ n2._tg = lambda m, p: None          # every API call fails
 assert n2.wait_for_approval("zzz", 3) == "timeout"
 print("   ✔ fail-closed verdict")
 
-cfg.yaml.setdefault("bot", {})["entry_mode"] = "autopilot"   # restore default
+cfg.yaml.setdefault("bot", {})["entry_mode"] = "auto"   # restore default
+
+# ------------------------------------------------------------------ #
+# dashboard/env-driven mode (BOT_ENTRY_MODE): secrets OVERRIDE yaml;
+# unknown values FAIL CLOSED to ask
+# ------------------------------------------------------------------ #
+print("8. BOT_ENTRY_MODE env overrides yaml; unknown ⇒ fail-closed ask")
+from src.config import normalize_entry_mode   # noqa: E402  (canonical resolver)
+
+cfg.secrets["BOT_ENTRY_MODE"] = "ask"
+assert eng._entry_mode() == "ask"
+cfg.secrets["BOT_ENTRY_MODE"] = "auto"
+assert eng._entry_mode() == "auto"
+cfg.secrets["BOT_ENTRY_MODE"] = ""            # empty ⇒ yaml fallback (auto)
+assert eng._entry_mode() == "auto"
+for weird in ("garbage", "trade_pls", "LIVE!!!"):
+    assert normalize_entry_mode(weird) == "ask", weird
+assert normalize_entry_mode("handsfree") == "auto"
+assert normalize_entry_mode("AskFirst") == "ask"
+assert normalize_entry_mode("") == "auto"     # empty ⇒ auto (engine maps unset env to yaml BEFORE the resolver)
+cfg.secrets["BOT_ENTRY_MODE"] = ""
+print("   ✔ override, fallback, aliases and fail-closed all correct")
+
+print("9. wait seconds: env override, bounds, junk ⇒ 45")
+cfg.secrets["BOT_COPILOT_WAIT_SECONDS"] = "20"
+assert eng._copilot_wait() == 20
+cfg.secrets["BOT_COPILOT_WAIT_SECONDS"] = "9999"
+assert eng._copilot_wait() == 240
+cfg.secrets["BOT_COPILOT_WAIT_SECONDS"] = "junk"
+assert eng._copilot_wait() == 45
+cfg.secrets["BOT_COPILOT_WAIT_SECONDS"] = ""
+print("   ✔ wait resolution correct")
+
+print("10. ask-mode END-TO-END via env: card sent, entry waits for tap")
+cfg.secrets["BOT_ENTRY_MODE"] = "ask"
+stub = StubNotifier("dismissed")
+eng.notifier = stub
+r = FakeReport()
+eng._enter(cand("EnvModeMint1111111111111111111111111111111", symbol="ENV"),
+           r)
+assert len(stub.cards) == 1 and len(get_open_positions(eng.conn)) == n_open
+cfg.secrets["BOT_ENTRY_MODE"] = ""
+print("   ✔ env-driven ask mode gates entries")
+
 print("\nALL COPILOT TESTS PASSED ✔")

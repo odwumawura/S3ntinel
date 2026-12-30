@@ -33,7 +33,7 @@ jobs:
       - name: Compile all
         run: python -m compileall -q src dashboard bot.py tests api
 
-      - name: Test suites (9, all offline)
+      - name: Test suites (10, all offline)
         run: |
           python tests/test_offline.py
           python tests/test_emergency_exits.py
@@ -44,6 +44,7 @@ jobs:
           python tests/test_copilot.py
           python tests/test_token2022_gate.py
           python tests/test_scan_secrets.py
+          python tests/test_dashboard_modes.py
 
       - name: Config.get misuse scan (positional defaults)
         run: |

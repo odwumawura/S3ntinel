@@ -25,7 +25,7 @@ from urllib.parse import urlparse, parse_qs
 import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from src.config import load_config  # noqa: E402
+from src.config import load_config, normalize_entry_mode  # noqa: E402
 from src.db import DEFAULT_DB, get_risk, get_llm_state  # noqa: E402
 from src.log import logger  # noqa: E402
 from src.stats import compute as compute_stats  # noqa: E402
@@ -64,6 +64,15 @@ SETUP_FIELDS = [
      "turso db tokens create <dbname> — or the web 'Create token' button"),
     ("CRON_SECRET", "Cron trigger secret",
      "any long random string — cron-job.org sends it so ONLY your scheduler can trigger cloud cycles"),
+    ("BOT_ENTRY_MODE", "Trading mode",
+     "how BUYS are decided (sells are ALWAYS automatic): Hands-Free trades on its own; Ask First sends a Telegram card and waits for your ⚡ tap",
+     {"kind": "select", "options": [
+         ("auto", "Hands-Free — trades on its own"),
+         ("ask", "Ask First — every buy needs your ⚡ tap on Telegram"),
+     ]}),
+    ("BOT_COPILOT_WAIT_SECONDS", "Ask-First wait (seconds)",
+     "how long an Ask-First card waits for your tap before auto-dismissing (15–90 recommended)",
+     {"kind": "number", "min": 10, "max": 240}),
 ]
 
 ALLOWED_KEYS = {f[0] for f in SETUP_FIELDS} | {"DEEPSEEK_BASE_URL", "DEEPSEEK_MODEL"}
@@ -75,17 +84,32 @@ def _mask(s: str) -> str:
     return (s[:4] + "…" + s[-4:]) if len(s) > 10 else (s[:2] + "…")
 
 
+# fields whose CURRENT value is safe to show unmasked on the setup page
+# (they are settings, not credentials)
+NON_SECRET_FIELDS = {"BOT_ENTRY_MODE", "BOT_COPILOT_WAIT_SECONDS"}
+
+
 def _env_values() -> dict:
     cfg = load_config()
     return {k: cfg.secrets.get(k, "") for k in ALLOWED_KEYS}
 
 
 def _env_status_rows() -> list:
-    """Masked per-field status (safe to return to the client)."""
+    """Masked per-field status (safe to return to the client). Non-secret
+    setting fields (BOT_ENTRY_MODE etc.) show their real value so the
+    select preselects the active mode."""
     vals = _env_values()
-    return [{"name": n, "label": lb, "set": bool(vals.get(n)),
-             "masked": _mask(vals.get(n, "")) or None}
-            for n, lb, _w in SETUP_FIELDS]
+    rows = []
+    for f in SETUP_FIELDS:
+        n, lb = f[0], f[1]
+        v = vals.get(n, "")
+        if n in NON_SECRET_FIELDS:
+            rows.append({"name": n, "label": lb, "set": bool(v),
+                         "masked": v or None})
+        else:
+            rows.append({"name": n, "label": lb, "set": bool(v),
+                         "masked": _mask(v) or None})
+    return rows
 
 
 def _env_status_html() -> str:
@@ -100,12 +124,33 @@ def _env_status_html() -> str:
 
 def _setup_fields_html(vals: dict) -> str:
     parts = []
-    for name, label, why in SETUP_FIELDS:
-        parts.append(
-            f'<label>{label}<input type="password" name="{name}" '
-            f'autocomplete="off"><div class="why">{why}</div></label>\n'
-            f'<div class="row"><input type="checkbox" name="clear_{name}" '
-            f'id="c_{name}"><span>clear this key</span></div>')
+    for f in SETUP_FIELDS:
+        name, label, why = f[0], f[1], f[2]
+        kind = (f[3] if len(f) > 3 else {}) or {}
+        cur = vals.get(name, "")
+        if kind.get("kind") == "select":
+            opts = []
+            for value, lbl in kind["options"]:
+                sel = " selected" if cur == value else ""
+                opts.append(f'<option value="{value}"{sel}>{lbl}</option>')
+            parts.append(
+                f'<label>{label}<select name="{name}">'
+                + "".join(opts) +
+                f'</select><div class="why">{why}</div></label>\n')
+        elif kind.get("kind") == "number":
+            mn, mx = kind.get("min"), kind.get("max")
+            parts.append(
+                f'<label>{label}<input type="number" name="{name}" '
+                f'value="{cur or ""}" min="{mn}" max="{mx}" '
+                f'autocomplete="off"><div class="why">{why}</div></label>\n'
+                f'<div class="row"><input type="checkbox" name="clear_{name}" '
+                f'id="c_{name}"><span>reset to default</span></div>')
+        else:
+            parts.append(
+                f'<label>{label}<input type="password" name="{name}" '
+                f'autocomplete="off"><div class="why">{why}</div></label>\n'
+                f'<div class="row"><input type="checkbox" name="clear_{name}" '
+                f'id="c_{name}"><span>clear this key</span></div>')
     return "\n".join(parts)
 
 
@@ -156,6 +201,9 @@ def status_payload(conn: sqlite3.Connection) -> dict:
         for p in positions)
     return {
         "mode": "live" if cfg.secrets.get("ALLOW_LIVE_TRADING") else "paper",
+        "entry_mode": normalize_entry_mode(
+            cfg.secrets.get("BOT_ENTRY_MODE")
+            or cfg.get("bot", "entry_mode", default="auto")),
         "starting_bankroll": starting,
         "bankroll": starting + realized,
         "realized_pnl": realized,
@@ -462,6 +510,9 @@ async function load(){
       ['Drawdown',s.drawdown_pct.toFixed(1)+'%',
         s.drawdown_pct>15?'neg':''],
       ['Positions',s.n_open_positions,''],
+      ['Entries',s.entry_mode==='ask'?
+        '<span class=\"pill on\">ASK FIRST</span>':
+        '<span class=\"pill paper\">HANDS-FREE</span>',''],
       ['Loss streak',s.loss_streak,cool?'neg':''],
       ['Status',cool?'COOLDOWN':'ACTIVE',cool?'neg':'pos'],
       ['LLM',`<span class="pill ${s.llm_enabled&&s.llm_status.state==='ok'?'on':'off'}"

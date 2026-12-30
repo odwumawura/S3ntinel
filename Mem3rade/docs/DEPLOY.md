@@ -67,9 +67,11 @@ environment variables.
    repo → framework preset "Other" → add Environment Variables:
    - `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `CRON_SECRET`
      (make one up, e.g. a long random string — it guards the cycle endpoint),
+   - `BOT_ENTRY_MODE` = `auto` (Hands-Free) or `ask` (Ask First: every buy
+     waits for your ⚡ Telegram tap; unknown values fail closed to ask),
    - plus the API keys: `DEEPSEEK_API_KEY`, `TELEGRAM_BOT_TOKEN`,
      `TELEGRAM_CHAT_ID`, `HELIUS_API_KEY` (same values as your `.env`).
-   - Deploy.
+   - Deploy. (Changing env vars later requires a Redeploy to take effect.)
 4. **cron-job.org**: sign up free → new cron job → URL
    `https://<your-app>.vercel.app/api/cron-run?secret=<YOUR_CRON_SECRET>`
    → schedule "every 1 minute" → save + "Run now" to test.

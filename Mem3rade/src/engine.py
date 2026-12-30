@@ -13,7 +13,7 @@ import json
 import time
 from typing import Dict, List, Optional, Tuple
 
-from .config import Config, load_config
+from .config import Config, load_config, normalize_entry_mode
 from .db import (get_conn, get_open_positions, add_blacklist, is_blacklisted,
                  save_position, save_report, save_trade, set_risk, get_risk)
 from .execution.guard import LiveGuard
@@ -239,11 +239,11 @@ class Engine:
             report.decision = "WATCH"
             return
 
-        # COPILOT gate (docs/S3NTINEL_LESSONS.md A-1): human approves the
+        # ASK-FIRST gate (docs/S3NTINEL_LESSONS.md A-1): human approves the
         # ENTRY with a 1-tap Telegram card; exits stay machine-enforced.
         # Fail-closed: any card/poll failure ⇒ no entry.
-        if self.config.get("bot", "entry_mode", default="autopilot") == "copilot":
-            wait_s = int(self.config.get("bot", "copilot_wait_seconds", default=45))
+        if self._entry_mode() == "ask":
+            wait_s = self._copilot_wait()
             card_id = hashlib.sha1(
                 f"{c.chain.value}{c.address}{time.time()}".encode()
             ).hexdigest()[:10]
@@ -567,6 +567,26 @@ class Engine:
                 logger.info("daily digest sent (trades=%d)", s["closed_trades"])
         except Exception:
             logger.exception("daily digest failed — continuing")
+
+    # ------------------------------------------------------------------ #
+    # ENTRY MODE (dashboard-configurable via BOT_ENTRY_MODE env):
+    #   "auto" = Hands-Free, "ask" = Ask First — normalized by the ONE
+    #   canonical resolver in src/config.py (fail-closed; see its docstring).
+    # ------------------------------------------------------------------ #
+    def _entry_mode(self) -> str:
+        raw = (self.config.secrets.get("BOT_ENTRY_MODE") or "").strip()
+        if not raw:
+            raw = str(self.config.get("bot", "entry_mode", default="auto"))
+        return normalize_entry_mode(raw)
+
+    def _copilot_wait(self) -> int:
+        raw = (self.config.secrets.get("BOT_COPILOT_WAIT_SECONDS") or "").strip()
+        try:
+            w = int(raw) if raw else int(self.config.get(
+                "bot", "copilot_wait_seconds", default=45))
+        except (TypeError, ValueError):
+            w = 45
+        return max(5, min(240, w))
 
     # ------------------------------------------------------------------ #
     # ONE FULL CYCLE (shared by the local loop, bot.py --once and the

@@ -28,6 +28,7 @@ TESTS = [
     "tests/test_copilot.py",
     "tests/test_token2022_gate.py",
     "tests/test_scan_secrets.py",
+    "tests/test_dashboard_modes.py",
 ]
 
 AST_SCAN = r'''

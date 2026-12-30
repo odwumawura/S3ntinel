@@ -2,6 +2,33 @@
 
 Format: keep-an-ansible-style, newest first. Dates are UTC.
 
+## Unreleased (2026-12-29, even later) — trading modes configurable on the dashboard
+
+### Added
+- **Trading mode selector on the 🔑 setup page** — new field
+  `BOT_ENTRY_MODE` rendered as a dropdown: **Hands-Free** ("trades on its
+  own") vs **Ask First** ("every buy needs your ⚡ tap on Telegram") —
+  human names per the S3ntinel UX research (protective language, no
+  jargon). Plus `BOT_COPILOT_WAIT_SECONDS` (numeric, 10–240, engine clamps
+  5–240). Both flow as env vars → local dashboard saves to .env (engine
+  hot-reload picks it up within one cycle); cloud: set the same vars in
+  Vercel + Redeploy.
+- **`normalize_entry_mode()` in src/config.py** — THE canonical resolver
+  (single copy per AGENTS law): engine, dashboard payload and api all call
+  it. Aliases accepted (autopilot/copilot/handsfree/askfirst…); UNKNOWN
+  values FAIL CLOSED to "ask" (a typo makes the bot ASK, never silently
+  trade); empty = auto (yaml fallback). Engine reads env first, yaml
+  `bot.entry_mode` fallback (default auto — behavior unchanged).
+- **Dashboard UX** — setup page: select preselects the active mode; new
+  NON_SECRET_FIELDS rule shows real values for settings (mode) while
+  credentials stay masked; main dashboard stats grid gained an Entries
+  pill (ASK FIRST / HANDS-FREE) fed by `/api/status:entry_mode`; the
+  cron-run JSON reports `entry_mode` too.
+- **tests/test_dashboard_modes.py** — select rendering + preselection,
+  password fields unaffected, masking rules, update_env save/clear
+  round-trip (real .env backed up/restored; load_dotenv lingers-in-os.environ
+  gotcha handled), status payload. CI list + verify_all updated (10 suites).
+
 ## Unreleased (2026-12-29, late night) — S3ntinel adopt-now trio SHIPPED
 
 ### Added

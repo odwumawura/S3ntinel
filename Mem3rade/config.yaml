@@ -5,15 +5,15 @@
 # ============================================================================
 
 bot:
-  # Copilot mode (docs/S3NTINEL_LESSONS.md A-1): "autopilot" = current
-  # behavior (full-auto entries); "copilot" = every entry sends a Telegram
-  # 1-tap Approve/Dismiss card and waits copilot_wait_seconds — no tap ⇒
-  # no entry (fail-closed on any Telegram failure too). Exits ALWAYS stay
-  # machine-enforced in both modes. Requires exactly ONE running instance
-  # (two pollers fight over Telegram getUpdates) and TELEGRAM_CHAT_ID to be
-  # your PRIVATE chat (only taps from that exact chat + your account are
-  # honored).
-  entry_mode: autopilot
+  # Entry mode (docs/S3NTINEL_LESSONS.md A-1). PREFERRED: set BOT_ENTRY_MODE
+  # on the dashboard 🔑 page (or Vercel env) — it overrides this value and
+  # hot-reloads. Values: "auto" (Hands-Free) | "ask" (Ask First: every buy
+  # sends a Telegram ⚡ Approve/✕ Dismiss card and waits
+  # copilot_wait_seconds — no tap ⇒ no entry; fail-closed on any Telegram
+  # failure). Exits ALWAYS stay machine-enforced in both modes. Ask First
+  # requires exactly ONE running instance (getUpdates conflict) and
+  # TELEGRAM_CHAT_ID to be your PRIVATE chat.
+  entry_mode: auto
   copilot_wait_seconds: 45
   name: "memebot"
   chains: ["solana", "base", "ethereum", "bsc"]   # chains to monitor
