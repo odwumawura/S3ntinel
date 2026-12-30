@@ -39,6 +39,7 @@ export default function CopilotHome({ U, notify, go, isStarred, toggleStar, item
 
   async function decide(d) {
     if (!online) { notify('Engine down — approvals paused.'); return; }
+    if (U.kill_switch) { notify('Kill switch is on — resume trading from the header to approve.'); return; }
     if (!pending || busy) return;
     setBusy(true);
     try {
@@ -163,13 +164,14 @@ export default function CopilotHome({ U, notify, go, isStarred, toggleStar, item
                   · confidence {pending.deepseek_confidence != null ? `${Math.round(pending.deepseek_confidence)}%` : '—'} · risk {money(pending.risk_usd, 2)}
                 </p>
                 <div className="mt-3 hidden lg:flex gap-2">
-                  <button onClick={() => decide('approved')} disabled={!online || busy} className={`${btnPrimary} flex-1 ${!online || busy ? 'opacity-50 cursor-not-allowed' : ''}`}>
+                  <button onClick={() => decide('approved')} disabled={!online || busy || U.kill_switch} className={`${btnPrimary} flex-1 ${!online || busy || U.kill_switch ? 'opacity-50 cursor-not-allowed' : ''}`}>
                     <Check className="w-4 h-4" />{busy ? 'Placing…' : 'Approve'}
                   </button>
-                  <button onClick={() => decide('dismissed')} disabled={!online || busy} className={`${btnGhost} flex-1 ${!online || busy ? 'opacity-50 cursor-not-allowed' : ''}`}>Dismiss</button>
+                  <button onClick={() => decide('dismissed')} disabled={!online || busy || U.kill_switch} className={`${btnGhost} flex-1 ${!online || busy || U.kill_switch ? 'opacity-50 cursor-not-allowed' : ''}`}>Dismiss</button>
                 </div>
                 <p className="mt-3 text-[11px] text-slate-500 lg:hidden">{online ? 'Use the buttons pinned at the bottom of your screen.' : 'Approvals paused while the engine is unreachable.'}</p>
                 {!online && <p className="mt-2 text-[11px] text-rose-300 font-bold hidden lg:block">Approvals paused — engine unreachable.</p>}
+                {U.kill_switch && <p className="mt-2 text-[11px] text-rose-300 font-bold">Kill switch is on — resume trading from the header to approve.</p>}
               </>
             ) : (
               <p className="mt-2 text-sm text-slate-400 leading-relaxed">
@@ -237,10 +239,10 @@ export default function CopilotHome({ U, notify, go, isStarred, toggleStar, item
 
       {pending && !decided && (
         <div className="fixed inset-x-0 bottom-[62px] lg:hidden z-30 border-t border-slate-700 bg-[#0b101c]/95 backdrop-blur px-4 py-3 flex gap-2" style={{ paddingBottom: 'calc(12px + env(safe-area-inset-bottom))' }}>
-          <button onClick={() => decide('approved')} disabled={!online || busy} className={`${btnPrimary} flex-1 ${!online || busy ? 'opacity-50 cursor-not-allowed' : ''}`}>
+          <button onClick={() => decide('approved')} disabled={!online || busy || U.kill_switch} className={`${btnPrimary} flex-1 ${!online || busy || U.kill_switch ? 'opacity-50 cursor-not-allowed' : ''}`}>
             <Check className="w-4 h-4" />Approve {pending.symbol} {side || ''}
           </button>
-          <button onClick={() => decide('dismissed')} disabled={!online || busy} className={`${btnGhost} flex-1 ${!online || busy ? 'opacity-50 cursor-not-allowed' : ''}`}>Dismiss</button>
+          <button onClick={() => decide('dismissed')} disabled={!online || busy || U.kill_switch} className={`${btnGhost} flex-1 ${!online || busy || U.kill_switch ? 'opacity-50 cursor-not-allowed' : ''}`}>Dismiss</button>
         </div>
       )}
       {pending && !decided && <div className="h-16 lg:hidden" aria-hidden />}

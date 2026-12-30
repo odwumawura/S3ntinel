@@ -43,6 +43,9 @@ _CHART_CACHE: dict = {}
 _FEED_CHECK_CACHE: dict = {"at": 0.0, "result": None}
 _CHART_SYMBOLS = {"BTCUSDT", "ETHUSDT", "SOLUSDT"}
 _CHART_TIMEFRAMES = {"15m", "1h", "4h", "1d"}
+_ALERTS_PATH = settings.state_dir / "price_alerts.json"
+_NOTIF_READS_PATH = settings.state_dir / "notification_reads.json"
+_CHAT_LAST_AT = 0.0
 
 
 def _env_presence() -> dict:
@@ -196,6 +199,91 @@ def save_engine_state(st: dict) -> None:
             tmp_path.unlink(missing_ok=True)
         except Exception:
             pass
+
+
+_CHAT_SYSTEM = (
+    "You are S3ntinel's assistant inside its paper-trading dashboard. "
+    "You are given a JSON snapshot of live engine state (the ONLY facts you may use). "
+    "Rules: (1) Quote figures exactly as they appear in the snapshot; never invent prices, "
+    "positions, or results. (2) If something is not in the snapshot, say it is unknown or "
+    "not available right now. (3) You can never place, approve, or cancel trades, and you "
+    "must say so if asked. (4) Trading here is paper rehearsal only; live trading is locked "
+    "in this build. (5) Meme trades always require the user's approval in the Memes page. "
+    "Answer concisely in plain words. Reply with JSON only: {\"reply\": \"...\"}."
+)
+
+
+def _chat_context() -> dict:
+    """Allowlisted read-only engine snapshot for the chat endpoint.
+
+    Only fields a user could already see in the dashboard are included;
+    no secrets, no raw journal payloads beyond event+symbol+time.
+    """
+    st = get_engine_state()
+    pend = st.get("pending_signal") or {}
+    ctx: dict = {
+        "execution_mode": st.get("execution_mode"),
+        "operating_mode": st.get("operating_mode"),
+        "wallet_balance_usd": st.get("wallet_balance"),
+        "kill_switch_on": bool(st.get("kill_switch")),
+        "open_positions": [
+            {k: pos.get(k) for k in ("symbol", "side", "entry_price", "current_stop", "size_usd", "strategy")}
+            for pos in (st.get("active_positions") or [])
+        ],
+        "pending_suggestion": (
+            {k: pend.get(k) for k in (
+                "symbol", "strategy", "price", "stop_loss", "stop_distance_pct",
+                "size_usd", "risk_usd", "timeframe", "deepseek_decision",
+                "deepseek_confidence", "contradiction_status")}
+            | ({"deepseek_rationale": str(pend.get("deepseek_rationale") or "")[:300]}
+               if pend.get("deepseek_rationale") else {})
+        ) if pend else None,
+    }
+    try:
+        prof = settings.get_risk_profile()
+        ctx["risk_profile"] = {k: prof.get(k) for k in (
+            "risk_per_trade_pct", "max_system_exposure_pct",
+            "max_daily_loss_pct", "max_open_positions")}
+    except Exception:
+        ctx["risk_profile"] = None
+    try:
+        summ = ExecutionJournal().summary()
+        ctx["journal_summary"] = {k: summ.get(k) for k in (
+            "closed_trades", "win_rate_pct", "expectancy_usd", "total_pnl_usd")}
+    except Exception:
+        ctx["journal_summary"] = None
+    try:
+        from s3ntinel.modes.sniper.gate import get_meme_gate_report
+        gate = get_meme_gate_report()
+        ctx["meme_gate"] = {
+            "phase": gate.get("phase"),
+            "closed_trades": (gate.get("counters") or {}).get("closed_trades"),
+            "expectancy_usd": (gate.get("expectancy") or {}).get("expectancy_usd"),
+        }
+    except Exception:
+        ctx["meme_gate"] = None
+    try:
+        from s3ntinel.modes.listing.watcher import get_watch_status
+        watch = get_watch_status()
+        ctx["listing_watch"] = {
+            "enabled": watch.get("enabled"),
+            "phase": watch.get("phase"),
+            "venues": watch.get("venues"),
+            "candidate_counts": watch.get("candidate_counts"),
+        }
+    except Exception:
+        ctx["listing_watch"] = None
+    try:
+        from s3ntinel.modes.sniper.gate import read_journal_entries
+        entries, _corrupt = read_journal_entries()
+        ctx["recent_activity"] = [
+            {"event": e.get("event"), "symbol": (e.get("data") or {}).get("symbol"),
+             "timestamp": e.get("timestamp")}
+            for e in entries[-5:] if isinstance(e, dict)
+        ]
+    except Exception:
+        ctx["recent_activity"] = []
+    return ctx
 
 
 class S3ntinelAPIHandler(BaseHTTPRequestHandler):
@@ -454,6 +542,63 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                 self._set_headers(502)
                 self.wfile.write(json.dumps({"error": str(e), "unavailable": True}).encode("utf-8"))
 
+        elif self.path.startswith("/api/notifications"):
+            try:
+                from s3ntinel.execution.notifications import (
+                    NotificationReadStore, build_notifications)
+                from s3ntinel.modes.sniper.gate import read_journal_entries
+                qs = parse_qs(urlparse(self.path).query)
+                try:
+                    limit = int((qs.get("limit") or ["30"])[0])
+                except ValueError:
+                    limit = 30
+                limit = max(1, min(100, limit))
+                entries, _corrupt = read_journal_entries()
+                read_ids = NotificationReadStore(_NOTIF_READS_PATH).load()
+                items_all = build_notifications(entries, read_ids, limit=100000)
+                unread = sum(1 for n in items_all if not n["read"])
+                self._set_headers(200)
+                self.wfile.write(json.dumps({
+                    "notifications": items_all[:limit],
+                    "unread_count": unread,
+                }).encode("utf-8"))
+            except Exception as e:
+                self._set_headers(500)
+                self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+
+        elif self.path == "/api/alerts":
+            try:
+                from s3ntinel.execution.price_alerts import PriceAlertStore
+                alerts = PriceAlertStore(_ALERTS_PATH).list_alerts()
+                self._set_headers(200)
+                self.wfile.write(json.dumps({"alerts": alerts}).encode("utf-8"))
+            except Exception as e:
+                self._set_headers(500)
+                self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+
+        else:
+            self._set_headers(404)
+            self.wfile.write(json.dumps({"error": "Endpoint not found"}).encode("utf-8"))
+
+    def do_DELETE(self):
+        if self.path.startswith("/api/alerts"):
+            try:
+                from s3ntinel.execution.price_alerts import PriceAlertStore
+                qs = parse_qs(urlparse(self.path).query)
+                alert_id = (qs.get("id") or [""])[0]
+                if not alert_id:
+                    self._set_headers(400)
+                    self.wfile.write(json.dumps({
+                        "error": "missing_id",
+                        "message": "Pass ?id=<alert_id>."}).encode("utf-8"))
+                    return
+                deleted = PriceAlertStore(_ALERTS_PATH).delete(alert_id)
+                self._set_headers(200)
+                self.wfile.write(json.dumps({
+                    "status": "success", "deleted": deleted}).encode("utf-8"))
+            except Exception as e:
+                self._set_headers(500)
+                self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
         else:
             self._set_headers(404)
             self.wfile.write(json.dumps({"error": "Endpoint not found"}).encode("utf-8"))
@@ -1089,6 +1234,181 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
             except Exception as e:
                 self._set_headers(500)
                 self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+
+        elif self.path == "/api/kill-switch":
+            # UI-2: dashboard Stop-all. Pauses NEW entries (daemon keeps
+            # managing exits/stops). Engaging also discards any pending
+            # suggestion so it cannot be approved into a stopped engine.
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+                body = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
+                if not isinstance(body, dict):
+                    raise ValueError("body must be a JSON object")
+            except Exception:
+                self._set_headers(400)
+                self.wfile.write(json.dumps({
+                    "status": "error", "error": "invalid_request",
+                    "message": "Request body must be JSON like {\"enabled\": true}"}).encode("utf-8"))
+                return
+            enabled = body.get("enabled")
+            if not isinstance(enabled, bool):
+                self._set_headers(400)
+                self.wfile.write(json.dumps({
+                    "status": "error", "error": "invalid_request",
+                    "message": "\"enabled\" must be true or false."}).encode("utf-8"))
+                return
+            st["kill_switch"] = enabled
+            if enabled:
+                st["pending_signal"] = None
+            save_engine_state(st)
+            journal.log("KILL_SWITCH_ENGAGED" if enabled else "KILL_SWITCH_DISENGAGED",
+                        {"source": "DASHBOARD"})
+            self._set_headers(200)
+            self.wfile.write(json.dumps({
+                "status": "success", "kill_switch": enabled,
+                "state": get_engine_state(), **_mode_echo()}).encode("utf-8"))
+
+        elif self.path == "/api/alerts":
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+                body = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
+                if not isinstance(body, dict):
+                    raise ValueError("body must be a JSON object")
+            except Exception:
+                self._set_headers(400)
+                self.wfile.write(json.dumps({
+                    "status": "error", "error": "invalid_request",
+                    "message": "Request body must be JSON like {\"symbol\": \"ETHUSDT\", \"condition\": \"above\", \"threshold\": 3600}"}).encode("utf-8"))
+                return
+            try:
+                from s3ntinel.execution.price_alerts import PriceAlertStore
+                alert = PriceAlertStore(_ALERTS_PATH).create(
+                    body.get("symbol"), body.get("condition"), body.get("threshold"))
+            except ValueError as e:
+                self._set_headers(400)
+                self.wfile.write(json.dumps({
+                    "status": "error", "error": "invalid_alert",
+                    "message": str(e)}).encode("utf-8"))
+                return
+            self._set_headers(200)
+            self.wfile.write(json.dumps({
+                "status": "success", "alert": alert}).encode("utf-8"))
+
+        elif self.path == "/api/notifications/read":
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+                body = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
+                if not isinstance(body, dict):
+                    raise ValueError("body must be a JSON object")
+            except Exception:
+                self._set_headers(400)
+                self.wfile.write(json.dumps({
+                    "status": "error", "error": "invalid_request",
+                    "message": "Request body must be JSON like {\"ids\": [\"...\"]} or {\"all\": true}"}).encode("utf-8"))
+                return
+            try:
+                from s3ntinel.execution.notifications import (
+                    NotificationReadStore, build_notifications)
+                from s3ntinel.modes.sniper.gate import read_journal_entries
+                store = NotificationReadStore(_NOTIF_READS_PATH)
+                entries, _corrupt = read_journal_entries()
+                if body.get("all") is True:
+                    ids = [n["id"] for n in build_notifications(entries, set(), limit=100000)]
+                else:
+                    ids = body.get("ids")
+                    if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
+                        self._set_headers(400)
+                        self.wfile.write(json.dumps({
+                            "status": "error", "error": "invalid_request",
+                            "message": "\"ids\" must be a list of strings."}).encode("utf-8"))
+                        return
+                read_ids = store.mark(ids)
+                items_all = build_notifications(entries, read_ids, limit=100000)
+                unread = sum(1 for n in items_all if not n["read"])
+                self._set_headers(200)
+                self.wfile.write(json.dumps({
+                    "status": "success", "unread_count": unread}).encode("utf-8"))
+            except Exception as e:
+                self._set_headers(500)
+                self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+
+        elif self.path == "/api/chat":
+            # UI-2: LLM chat over an allowlisted read-only snapshot.
+            # The model receives ONLY _chat_context() fields + the user
+            # message; it has no tools and cannot transact. Unconfigured
+            # (no key / mock provider) -> honest 503, UI falls back to
+            # state-based answers.
+            global _CHAT_LAST_AT
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+                body = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
+                if not isinstance(body, dict):
+                    raise ValueError("body must be a JSON object")
+            except Exception:
+                self._set_headers(400)
+                self.wfile.write(json.dumps({
+                    "status": "error", "error": "invalid_request",
+                    "message": "Request body must be JSON like {\"message\": \"...\", \"detail\": \"simple\"}"}).encode("utf-8"))
+                return
+            message = str(body.get("message") or "").strip()
+            detail = str(body.get("detail") or "simple").strip().lower()
+            if detail not in ("simple", "detailed"):
+                detail = "simple"
+            if not message or len(message) > 500:
+                self._set_headers(400)
+                self.wfile.write(json.dumps({
+                    "status": "error", "error": "invalid_message",
+                    "message": "Message must be 1-500 characters."}).encode("utf-8"))
+                return
+            now_mono = time.monotonic()
+            if now_mono - _CHAT_LAST_AT < 2.0:
+                self._set_headers(429)
+                self.wfile.write(json.dumps({
+                    "status": "error", "error": "rate_limited",
+                    "message": "One question every couple of seconds, please."}).encode("utf-8"))
+                return
+            _CHAT_LAST_AT = now_mono
+            if not _env_presence()["llm_api_key"]:
+                self._set_headers(503)
+                self.wfile.write(json.dumps({
+                    "status": "error", "error": "llm_not_configured",
+                    "message": "AI chat needs an LLM key configured on the engine."}).encode("utf-8"))
+                return
+            from s3ntinel.brain.provider import MockProvider, get_llm_provider
+            provider = get_llm_provider()
+            if isinstance(provider, MockProvider):
+                self._set_headers(503)
+                self.wfile.write(json.dumps({
+                    "status": "error", "error": "llm_not_configured",
+                    "message": "AI chat needs a real LLM provider configured on the engine."}).encode("utf-8"))
+                return
+            system = _CHAT_SYSTEM + (
+                " Keep it plain and short (2-4 sentences)."
+                if detail == "simple" else
+                " You may include the relevant figures and reasoning.")
+            user_payload = json.dumps({
+                "detail": detail,
+                "engine_state": _chat_context(),
+                "user_message": message,
+            })
+            try:
+                result = provider.complete_json(system, user_payload)
+            except Exception as e:
+                self._set_headers(502)
+                self.wfile.write(json.dumps({
+                    "status": "error", "error": "llm_unavailable",
+                    "message": f"AI provider unavailable ({type(e).__name__})."}).encode("utf-8"))
+                return
+            reply = result.get("reply") if isinstance(result, dict) else None
+            if not isinstance(reply, str) or not reply.strip():
+                self._set_headers(502)
+                self.wfile.write(json.dumps({
+                    "status": "error", "error": "llm_bad_response",
+                    "message": "AI provider returned no usable reply."}).encode("utf-8"))
+                return
+            self._set_headers(200)
+            self.wfile.write(json.dumps({
+                "reply": reply.strip(), "detail": detail}).encode("utf-8"))
 
         else:
             self._set_headers(404)

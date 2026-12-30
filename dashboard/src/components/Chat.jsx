@@ -10,7 +10,7 @@ import { Bar, EpochWidgets, FreshChip, StarBtn, btnGhost, btnPrimary, card, chip
  * from /api/status (never invented); the honest footer says an LLM chat
  * layer arrives later. Approvals call the real Co-Pilot endpoints. */
 
-function SuggestionCard({ pending, decided, busy, onDecide, starred, onStar, offline }) {
+function SuggestionCard({ pending, decided, busy, onDecide, starred, onStar, offline, killOn }) {
   const side = signalSide(pending);
   const conf = pending.deepseek_confidence;
   const stats = [
@@ -57,14 +57,15 @@ function SuggestionCard({ pending, decided, busy, onDecide, starred, onStar, off
       ) : (
         <>
           <div className="mt-3 flex gap-2">
-            <button onClick={() => onDecide('approved')} disabled={offline || busy}
-              className={`${btnPrimary} flex-1 ${offline || busy ? 'opacity-50 cursor-not-allowed' : ''}`}>
+            <button onClick={() => onDecide('approved')} disabled={offline || busy || killOn}
+              className={`${btnPrimary} flex-1 ${offline || busy || killOn ? 'opacity-50 cursor-not-allowed' : ''}`}>
               {busy ? 'Placing…' : 'Approve (paper)'}
             </button>
-            <button onClick={() => onDecide('dismissed')} disabled={offline || busy}
-              className={`${btnGhost} flex-1 ${offline || busy ? 'opacity-50 cursor-not-allowed' : ''}`}>Not now</button>
+            <button onClick={() => onDecide('dismissed')} disabled={offline || busy || killOn}
+              className={`${btnGhost} flex-1 ${offline || busy || killOn ? 'opacity-50 cursor-not-allowed' : ''}`}>Not now</button>
           </div>
           {offline && <p className="mt-2 text-[11px] text-rose-300 font-bold">Approvals paused — engine unreachable.</p>}
+          {!offline && killOn && <p className="mt-2 text-[11px] text-rose-300 font-bold">Kill switch is on — resume trading from the header to approve.</p>}
         </>
       )}
     </div>
@@ -156,20 +157,31 @@ export default function AutoChat({ go, notify, isStarred, toggleStar, lastSync, 
     return [{ from: 'bot', text: 'I can explain a suggestion (try “why?”), do stop-loss math, show your positions, or open Listings / Memes / Journal / Watchlist. (Answers come from live engine state — a full AI chat layer arrives in a later phase.)' }];
   }
 
-  function send(text) {
+  async function send(text) {
     const clean = (text ?? draft).trim();
     if (!clean || typing) return;
     push({ from: 'user', text: clean });
     setDraft(''); setTyping(true); scrollSoon();
-    setTimeout(() => {
-      if (!online) push({ from: 'bot', text: 'I can’t reach the engine right now, so I can’t check anything new. Figures above are last-known. Use the refresh button to reconnect.' });
-      else replyFor(clean, detail).forEach(push);
-      setTyping(false); scrollSoon();
-    }, 450);
+    if (!online) {
+      push({ from: 'bot', text: 'I can’t reach the engine right now, so I can’t check anything new. Figures above are last-known. Use the refresh button to reconnect.' });
+      setTyping(false); scrollSoon(); return;
+    }
+    /* UI-2: AI chat endpoint first (allowlisted engine snapshot);
+     * any failure (unconfigured, rate-limited, offline) falls back to
+     * the state-based answers below — never to invented content. */
+    if (clean.length <= 500) {
+      try {
+        const body = await api.chat(clean, detail);
+        if (body?.reply) { push({ from: 'bot', text: body.reply }); setTyping(false); scrollSoon(); return; }
+      } catch { /* fall through to local state answers */ }
+    }
+    replyFor(clean, detail).forEach(push);
+    setTyping(false); scrollSoon();
   }
 
   async function decide(d) {
     if (!online) { notify('Engine down — approvals paused.'); return; }
+    if (U.kill_switch) { notify('Kill switch is on — resume trading from the header to approve.'); return; }
     if (!pending || busy) return;
     setBusy(true);
     try {
@@ -266,7 +278,7 @@ export default function AutoChat({ go, notify, isStarred, toggleStar, lastSync, 
               </div>, i);
             if (m.card === 'suggestion') return pending ? bubble(
               <SuggestionCard pending={pending} decided={decided} busy={busy} onDecide={decide}
-                starred={isStarred(pending.symbol)} onStar={() => toggleStar(pending.symbol)} offline={!online} />, i)
+                starred={isStarred(pending.symbol)} onStar={() => toggleStar(pending.symbol)} offline={!online} killOn={!!U.kill_switch} />, i)
               : bubble(<p className="text-sm text-slate-400">That suggestion is no longer pending.</p>, i);
             if (m.card === 'positions') return bubble(
               <div className="rounded-2xl bg-slate-950/80 border border-slate-700 p-4 max-w-md w-full text-sm">
@@ -326,7 +338,7 @@ export default function AutoChat({ go, notify, isStarred, toggleStar, lastSync, 
               className="flex-1 min-w-0 min-h-[50px] rounded-2xl bg-slate-900 border border-slate-700 px-4 text-sm outline-none focus:border-violet-400 placeholder:text-slate-500" />
             <button type="submit" aria-label="Send" className="min-h-[50px] w-12 rounded-2xl bg-violet-500 hover:bg-violet-400 text-white flex items-center justify-center shrink-0"><Send className="w-5 h-5" /></button>
           </form>
-          <p className="mt-2 text-[11px] text-slate-500 text-center">Autonomous trades only inside your risk rules — and meme trades always ask you first. Answers read live engine state; an AI chat layer arrives in a later phase.</p>
+          <p className="mt-2 text-[11px] text-slate-500 text-center">Autonomous trades only inside your risk rules — and meme trades always ask you first. Chat answers come from the engine (AI when configured, otherwise live state) and can never place trades.</p>
         </div>
       </div>
 

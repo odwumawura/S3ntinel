@@ -17,7 +17,7 @@ const FAMILY_COLORS = {
   onchain: 'text-emerald-300', sentiment: 'text-rose-300', news: 'text-slate-300',
 };
 
-function ManualEntryCard({ notify, offline, refreshAll }) {
+function ManualEntryCard({ notify, offline, killOn, refreshAll }) {
   const [pairId, setPairId] = useState('ETHUSDT');
   const [busy, setBusy] = useState(false);
   const [placed, setPlaced] = useState(null);
@@ -25,6 +25,7 @@ function ManualEntryCard({ notify, offline, refreshAll }) {
 
   async function submit() {
     if (offline) { notify('Engine down — entries paused.'); return; }
+    if (killOn) { notify('Kill switch is on — entries paused. Resume trading from the header.'); return; }
     setBusy(true); setError(null); setPlaced(null);
     try {
       const body = await api.manualEntry({ symbol: pairId, trade_type: 'spot' });
@@ -69,10 +70,11 @@ function ManualEntryCard({ notify, offline, refreshAll }) {
       {error && (
         <div className="mt-3 mx-1"><ErrorNote titleText="Engine refused this entry." body={error} /></div>
       )}
-      <button onClick={submit} disabled={offline || busy}
-        className={`${btnPrimary} w-full mt-3 ${offline || busy ? 'opacity-50 cursor-not-allowed' : ''}`}>
-        {busy ? 'Placing…' : `Place paper entry${offline ? ' (offline)' : ''}`}
+      <button onClick={submit} disabled={offline || busy || killOn}
+        className={`${btnPrimary} w-full mt-3 ${offline || busy || killOn ? 'opacity-50 cursor-not-allowed' : ''}`}>
+        {busy ? 'Placing…' : `Place paper entry${offline ? ' (offline)' : killOn ? ' (kill switch on)' : ''}`}
       </button>
+      {killOn && <p className="mt-2 px-1 text-[11px] font-bold text-rose-300">Kill switch on — entries paused. Resume from the header.</p>}
       <p className="mt-2 px-1 text-[10px] text-slate-600">Switch to Expert mode in Settings if the engine refuses with a mode message.</p>
     </section>
   );
@@ -544,7 +546,7 @@ export default function ExpertHome({ U, items, toggleStar, toggleAlert, notify, 
       </div>
 
       <div className="grid gap-4 lg:grid-cols-3">
-        <ManualEntryCard notify={notify} offline={!online} refreshAll={refreshAll} />
+        <ManualEntryCard notify={notify} offline={!online} killOn={!!U.kill_switch} refreshAll={refreshAll} />
         <CarryCard btcPrice={btcSnap?.price} notify={notify} />
         <WhaleCard notify={notify} />
       </div>
