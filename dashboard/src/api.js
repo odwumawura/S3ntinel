@@ -74,6 +74,12 @@ export const api = {
   hunt: () => get('/api/sniper/hunt'),
 
   killSwitch: (enabled) => post('/api/kill-switch', { enabled }),
+  panicExit: () => post('/api/panic-exit', {}),
+  learnerToggle: (enabled) => post('/api/brain/learning/toggle', { enabled }),
+  learnerAnalyze: () => post('/api/brain/learning/analyze', {}),
+  learnerAdopt: (insight_id) => post('/api/brain/learning/adopt', { insight_id }),
+  learnerReject: (insight_id) => post('/api/brain/learning/reject', { insight_id }),
+  learnerReset: () => post('/api/brain/learning/reset', {}),
   alerts: () => get('/api/alerts'),
   createAlert: (payload) => post('/api/alerts', payload),
   deleteAlert: (id) => request(`/api/alerts?id=${encodeURIComponent(id)}`, { method: 'DELETE' }),

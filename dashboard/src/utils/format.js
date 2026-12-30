@@ -85,6 +85,7 @@ export const signalSide = (sig) => {
 const EVENT_LABELS = {
   POSITION_OPENED: 'Paper trade opened',
   POSITION_CLOSED: 'Paper trade closed',
+  EMERGENCY_KILL_SWITCH: 'Panic exit — positions closed, trading stopped',
   SIGNAL_DISMISSED: 'Suggestion dismissed',
   SIGNAL_EXPIRED: 'Suggestion expired — no decision made',
   AUTO_EXEC_REFUSED_MODE: 'Auto entry refused by mode rules',
