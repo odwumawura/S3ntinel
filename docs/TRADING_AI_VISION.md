@@ -343,6 +343,45 @@ market speed from day one.
   the final palette); mobile navigation gets no hamburger: Watchlist,
   Quick actions, and Settings move into a bottom-bar "More" sheet
   (the header mode chip remains the one-tap path to Settings).
+- **2026-12-30 (later):** owner reveals a parallel sister project,
+  `Mem3rade/` (built with another agent): a standalone multi-chain
+  meme bot, ~7.2k LOC, paper-first with a guarded live scaffold,
+  24/7 Turso+Vercel paper run, deeper safety stack (GoPlus, Jupiter
+  sell-sim, Token-2022 gate), bonding-curve/migration strategies,
+  Helius dev-sell emergency exits; its `docs/S3NTINEL_LESSONS.md`
+  studies this repo and back-ports lessons (copilot Telegram cards,
+  CI gate, secret scans, cycle telemetry). Verified 2026-12-30:
+  12/13 offline test suites pass (dashboard_modes needs a local
+  .env). Relationship to S3ntinel's meme lane open — back-port
+  candidates map to §9 Explorer sleeves and the feed-upgrade slice.
+- **2026-12-30 (later):** owner intent for Mem3rade: proving ground
+  for S3ntinel's meme engine, to be merged/absorbed ("same app, same
+  engine"); the outside-agent perspective is explicitly valued.
+  Agent recommendation → §13: phased absorption (safety probes →
+  slippage model → Explorer strategy sleeves → emergency exits →
+  retire/keep gate), Mem3rade running paper in parallel as shadow
+  donor; big-bang merge and permanent siblings both rejected with
+  reasons. Status PROPOSED pending owner confirmation.
+- **2026-12-30 (later):** owner confirms the absorption direction
+  and adds the boundary: pick the best mechanisms from Mem3rade
+  into S3ntinel; Mem3rade's own code/folder untouched by this side
+  (it keeps running independently as shadow donor until the §13
+  retire/keep gate). §13 status updated to CONFIRMED.
+- **2026-12-30 (later):** owner answers USER_INTENT §4 (asks for
+  agent recommendations where noted): both Autonomous caps adopted,
+  %-of-equity based (recommended defaults 25% per-trade / 50% daily,
+  adjustable); futures platform-agnostic (OKX → Bitget → Binance);
+  paper leverage 1× default / 3× ceiling (recommended); meme
+  approval screen adds holders + dev holdings + Jupiter sell-sim
+  (recommended, = §13 phase 1); live pilot decided at gate time;
+  feeds = known gaps first (news comprehension, OI/liquidations,
+  majors whales), probe-gated. Full text in USER_INTENT §4.
+- **2026-12-30 (later):** owner freezes the plan ("phase everything
+  now and start building") → §14 phased roadmap: A transparency/
+  reflection → B two-way Copilot + season → C dual engines +
+  Mem3rade absorption → D futures M7 → E feed gap-fillers → F
+  hardening/sharing M9/M10; themes after rebrand on a parallel
+  track. Slice A1 ("Why this suggestion?" panel) builds now.
 
 This doc is the living Trading-AI plan until the owner declares it
 frozen and green-lights build slices (§8 order, §9 sequencing).
@@ -424,6 +463,153 @@ AI entirely.
    reviewer/reflector model when the first season's reflection cycle
    runs — or route from day one.
 3. BYOK timing: design slots now (this section), open to users at M10.
+
+---
+
+## 13. Mem3rade convergence (owner, 2026-12-30 later) — PROPOSED
+
+**Owner intent:** Mem3rade was built (with another agent) as a
+proving ground for S3ntinel's meme engine, and the outside
+perspective proved valuable. The goal is S3ntinel absorbing the
+best of it — same app, same engine — not two permanent products.
+
+**Verified state (2026-12-30):** standalone multi-chain meme bot
+(~7.2k LOC Python, 53 files; Solana + EVM), paper-first end-to-end,
+24/7 Turso+Vercel paper run since 2026-12-28, 12/13 offline test
+suites pass (dashboard_modes needs a local `.env`). Live execution
+is a guarded scaffold that refuses unless deliberately unlocked.
+Its `docs/S3NTINEL_LESSONS.md` already back-ports S3ntinel lessons
+one way (copilot Telegram cards, CI gate, secret scans, cycle
+telemetry) — absorption is the natural return flow.
+
+**Recommendation: converge by phased absorption** — not a big-bang
+merge, not permanent siblings.
+
+- *Why not big-bang:* wholesale import drags in a second config
+  system, DB (SQLite/Turso vs Neon), dashboard, Telegram bot, and
+  runtime shape (1-minute cron vs the Render resident loop) — the
+  highest-risk way to move code that is currently tested and
+  running. Logic ports cleanly; infrastructure does not need to.
+- *Why not permanent siblings:* two paper ledgers fragment the
+  evidence the meme gate demands (one lane, 50–100 trades, positive
+  expectancy after costs); two key surfaces if live ever opens;
+  doctrine drift under two agents.
+- *Why phased absorption fits the laws:* S3ntinel's interfaces stay
+  (collectors → contradiction engine → risk law → execution →
+  journal evidence); Mem3rade contributes proven modules behind
+  them. Mem3rade keeps running paper in parallel as a free shadow —
+  its fills on the same tokens validate each port. Retire-or-keep
+  is decided at a gate on evidence, not by default.
+
+**Phases** (each its own slice, tests mandatory, paper-first):
+
+1. **Safety probes** into the S3ntinel meme scan: Jupiter sell-sim
+   honeypot probe, Token-2022 extension gate, deeper authority /
+   LP-lock fields — as additional labelled evidence in the existing
+   scan report (unknown ⇒ blocked, law unchanged). No approval
+   behaviour changes until probes prove out on real scans.
+2. **Slippage realism:** replace the flat 2.5% meme assumption with
+   Mem3rade's liquidity-aware estimate. Flagged: this changes
+   evidence comparability for the running meme gate — apply at the
+   next epoch/season boundary and document it.
+3. **Strategy detectors as Explorer sleeves (§9):** bonding-curve
+   and migration detectors ported as shadow sleeves in the Research
+   Plane (virtual budget, hard kills). Momentum/copy-trade assessed
+   against existing signals before any port. Governed-lane
+   evidence untouched.
+4. **Emergency exits:** dev-watch-wallet sell detection (Helius) as
+   an advisory exit signal on open meme paper positions; enforcement
+   decided after a shadow observation period.
+5. **Decision gate:** with 1–4 proven inside S3ntinel, choose —
+   retire the Mem3rade runtime (repo kept as donor/archive) or
+   retain it as a pure research sibling writing to the shared
+   journal. Either way: one governed meme lane, one evidence
+   ledger, one key surface if live ever opens.
+
+**Status: CONFIRMED (owner, 2026-12-30)** — pick the best of
+Mem3rade and absorb it into S3ntinel. **Mem3rade's own code and
+folder are not touched by this convergence**: ports are new
+S3ntinel code implementing proven mechanisms in S3ntinel's
+conventions (collectors → contradiction engine → risk law →
+journal), with Mem3rade credited as donor. Mem3rade continues
+independently under its own agent/owner — paper-running in
+parallel as shadow validation — until the phase-5 retire/keep
+gate. Mem3rade's live scaffold stays off; paper-first discipline
+unchanged (§7). No build slice starts until the overall plan
+freezes.
+
+---
+
+## 14. Phased roadmap — FROZEN (owner, 2026-12-30)
+
+Owner instruction: "phase everything now and start building". Every
+previously proposed item is sequenced below; one PR per slice;
+plan-before-code still applies per slice (short spec in the PR).
+Default order A→B→C→D→E→F; E2 pulls forward if D1 needs open
+interest. Evidence clocks (meme gate 50–100 trades; listing judge
+30 trades; majors 14–30 days) run continuously underneath. Live
+trading stays locked until gates + written approval — the freeze
+changes build order only, no safety law.
+
+**Phase A — See why (trust & reflection foundation)**
+- A1. Transparency: "Why this suggestion?" evidence panel on
+  Co-Pilot cards (§8.1). (Settings feed inventory/freshness already
+  shipped in UI-1.)
+- A2. Reflection Report v1: deterministic per-trade postmortems +
+  weekly digest in Journal (§8.2, Reflection Layer 1).
+
+**Phase B — Two-way control**
+- B1. Two-way Copilot instruct path (§8.3/§1): human instructions
+  run identical checks; verdicts shown before acting.
+- B2. Training Season mode (§8.4/§3/§11): engine-owned season
+  state, $1,000 virtual sleeves, digest-only alerting, Day-30
+  verdicts. Open sub-decision: season meme evidence approval-only
+  (default) vs tagged auto-evidence.
+
+**Phase C — Learning engines + Mem3rade absorption**
+- C1. Safety probes (§13.1): Jupiter sell-sim, Token-2022 gate,
+  holder/dev fields → scan report + approval screens (dashboard
+  and Telegram).
+- C2. Slippage realism (§13.2) at a meme-gate epoch boundary.
+- C3. Hypothesis ledger + dual engines (§8.5/§9): governed Engine A
+  hardened into the M8 proposal queue (hypothesis format, owner
+  adopt/reject, changelog, no-self-apply tests); Explorer Engine B
+  shadow sleeves ($1,000 virtual, confirmed kills, meme shadow
+  without approvals) incl. bonding-curve/migration detectors
+  (§13.3). Learning-as-own-view UI lands here (M8).
+- C4. Emergency exits (§13.4): Helius dev-sell watch, advisory
+  first, enforced after a shadow period.
+- C5. Retire/keep gate for the Mem3rade runtime (§13.5).
+
+**Phase D — Futures (M7; unblocked by §4 answers)**
+- D1. Venue abstraction + OKX adapter (Bitget second): futures
+  data verification (price/funding/open interest), paper simulator
+  with funding, fees, liquidation-distance guardrails (1× default,
+  3× ceiling), funding-costed evidence report. Basis/cash-and-carry
+  candidate evaluated here.
+- D2. Futures UI panels on the verified paper loop.
+
+**Phase E — Feed gap-fillers (§4 answer 6; probe-gated)**
+- E1. News comprehension + source-trust scoring.
+- E2. Derivatives depth: open interest / liquidations (free,
+  verified sources).
+- E3. Majors-side whale signals where a reliable free source
+  verifies. Rule: no feed influences a signal until its probe
+  passes fail-closed tests.
+
+**Phase F — Hardening & sharing (M9/M10)**
+- F1. M9: API authentication, manipulation defences (stale /
+  outlier / disagreement halts, wash sanity), secrets re-audit;
+  delete the dead `/api/report` endpoint.
+- F2. M10 design track: accounts, per-user settings/isolation,
+  Ghana VASP checkpoint, spend plan (trigger-based, design first).
+
+**Parallel owner track (not engine slices):** rebrand via the
+separate agent (`docs/REBRAND_BRIEF.md`) → theme token migration +
+light/dark/other modes after the palette lands (deferred decision).
+
+**Status: FROZEN 2026-12-30 by the owner.** Slice A1 builds
+immediately.
 
 ---
 
