@@ -29,6 +29,9 @@ TESTS = [
     "tests/test_token2022_gate.py",
     "tests/test_scan_secrets.py",
     "tests/test_dashboard_modes.py",
+    "tests/test_held_guard.py",
+    "tests/test_telegram_commands.py",
+    "tests/test_retention.py",
 ]
 
 AST_SCAN = r'''

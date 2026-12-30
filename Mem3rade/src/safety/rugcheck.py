@@ -74,6 +74,10 @@ class RugCheckClient:
         }
         names = { (r.get("name") or "").lower() for r in risks }
         out["has_honeypot_risk"] = any("honeypot" in n or "cannot sell" in n or "can sell" in n for n in names)
+        # THIS token flagged rugged (NOT the creator's *history* of rugs —
+        # that is a separate pre-entry signal handled in checker.py)
+        out["has_rugged_flag"] = any("rugged" in n and "history" not in n
+                                     for n in names)
         out["mint_authority"] = any("mint authority" in n for n in names)
         out["freeze_authority"] = any("freeze authority" in n for n in names)
         out["insider"] = any("insider" in n for n in names)

@@ -91,14 +91,16 @@ class Notifier:
     # Human approves the ENTRY; the EXIT law stays machine-enforced.
     # Any Telegram failure ⇒ "timeout" (fail-closed: no blind entries).
     # ============================================================== #
-    def _tg(self, method: str, payload: dict) -> Optional[dict]:
+    def _tg(self, method: str, payload: dict,
+            timeout_override: Optional[int] = None) -> Optional[dict]:
         """POST to the Bot API; returns the parsed `result` or None.
         Exceptions are token-scrubbed before logging (same drill as send)."""
         if not self.enabled:
             return None
         try:
             r = requests.post(API.format(token=self.token, method=method),
-                              json=payload, timeout=15)
+                              json=payload,
+                              timeout=timeout_override or 15)
             if r.status_code != 200:
                 logger.warning("telegram %s failed: HTTP %s", method,
                                r.status_code)
@@ -143,26 +145,64 @@ class Notifier:
         })
         return bool(res and res.get("message_id"))
 
+    def _poll_updates(self, timeout_s: int) -> Optional[list]:
+        """Single getUpdates consumer (ONE offset for the whole process —
+        the approval waiter and the command receiver share it; they never
+        run concurrently since the engine is single-threaded)."""
+        tg_timeout = max(1, min(10, int(timeout_s)))
+        res = self._tg("getUpdates", {
+            "offset": getattr(self, "_tg_offset", 0),
+            "timeout": tg_timeout,
+            "allowed_updates": ["callback_query", "message"],
+        }, timeout_override=tg_timeout + 8)
+        if res is None:
+            return None
+        for upd in res or []:
+            self._tg_offset = max(getattr(self, "_tg_offset", 0),
+                                  int(upd.get("update_id", 0)) + 1)
+        return res
+
+    def poll_commands(self, handler, timeout_s: int = 4) -> None:
+        """Drain Telegram updates and route TEXT COMMANDS ("/status", …)
+        to `handler(text)`. Only messages from OUR chat AND our account are
+        honored (group members / strangers ignored). callback_query updates
+        that arrive while no card is pending are dropped (stale taps)."""
+        if not self.enabled:
+            return
+        res = self._poll_updates(timeout_s)
+        if not res:
+            return
+        for upd in res:
+            msg = upd.get("message") or {}
+            text = (msg.get("text") or "").strip()
+            if not text.startswith("/"):
+                continue
+            chat = str((msg.get("chat") or {}).get("id"))
+            frm = str((msg.get("from") or {}).get("id"))
+            our = str(self.chat_id)
+            if frm != our or chat != our:     # strict: owner's private chat
+                continue
+            try:
+                handler(text.split()[0].split("@")[0].lower(), text)
+            except Exception as e:
+                logger.warning("telegram command handler failed: %s",
+                               type(e).__name__)
+
     def wait_for_approval(self, card_id: str, timeout_s: int = 45) -> str:
         """Poll getUpdates for the card's button tap. Returns
         "approved" | "dismissed" | "timeout". Security: only callbacks from
-        OUR chat are honored (callback_data is guessable). Any API failure
-        ⇒ "timeout" (fail-closed)."""
+        OUR chat AND account are honored (callback_data is guessable). Any
+        API failure ⇒ "timeout" (fail-closed)."""
         if not self.enabled:
             return "timeout"
         deadline = time.time() + timeout_s
-        offset = getattr(self, "_tg_offset", 0)
         verdict = "timeout"
         while time.time() < deadline:
-            poll_s = max(1, min(8, int(deadline - time.time())))
-            res = self._tg("getUpdates", {
-                "offset": offset, "timeout": poll_s,
-                "allowed_updates": ["callback_query"],
-            })
+            remaining = max(1, int(deadline - time.time()))
+            res = self._poll_updates(min(8, remaining))
             if res is None:
                 return "timeout"     # API failure ⇒ fail-closed
             for upd in res or []:
-                offset = max(offset, int(upd.get("update_id", 0)) + 1)
                 cq = upd.get("callback_query") or {}
                 data = cq.get("data") or ""
                 if not data.startswith(f"copilot:{card_id}:"):
@@ -182,5 +222,4 @@ class Notifier:
                 break
             if verdict != "timeout":
                 break
-        self._tg_offset = offset
         return verdict

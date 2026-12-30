@@ -49,6 +49,9 @@ eng.risk = RiskManager(cfg, eng.conn)
 eng.notifier = Notifier(cfg)
 eng.notifier.enabled = False            # tests must never send real Telegram
 eng._watch_last_check = {}
+eng._guard_last_check = {}
+eng._guard_last_lp = {}
+eng.checker.rugcheck.summary = lambda mint: None   # held-guard inert OFFLINE (None ⇒ no exit)
 
 
 class FakeHelius:

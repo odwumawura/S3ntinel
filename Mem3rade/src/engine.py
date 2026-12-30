@@ -46,6 +46,8 @@ class Engine:
         from .safety.helius import HeliusClient
         self.helius = HeliusClient(config.secrets.get("HELIUS_API_KEY", ""))
         self._watch_last_check: Dict[str, float] = {}   # trade_id -> ts (throttle)
+        self._guard_last_check: Dict[str, float] = {}   # held-guard throttle
+        self._guard_last_lp: Dict[str, float] = {}      # trade_id -> last LP locked %
         self.exit_cfg = config.get("exits", default={}) or {}
         self.mode = "live" if (self.guard.enabled and
                                config.get("risk", "mode") == "live") else "paper"
@@ -218,6 +220,15 @@ class Engine:
                 report.reasons.append("risk gate: duplicate position already open")
                 report.decision = "WATCH"
                 return
+
+        # Telegram /pause gate: entries blocked, EXITS continue (so a pause
+        # is NOT the kill switch — positions keep being managed)
+        if get_risk(self.conn, "paused", 0.0) > 0.5:
+            logger.info("paused via Telegram /pause — no new entries (%s)",
+                        c.symbol)
+            report.reasons.append("paused (resume with /resume on Telegram)")
+            report.decision = "WATCH"
+            return
 
         gate = self.risk.can_enter(starting, open_n, c.key)
         if not gate.allowed:
@@ -438,6 +449,50 @@ class Engine:
                 reasons.append((1.0, f"no sell-side activity {age_s/60:.0f}m "
                                      f"(possible sell-block)"))
 
+        # 1d. emergency: HELD-TOKEN GUARD (docs/IMPROVEMENTS.md P1-1) —
+        #     periodic RugCheck RE-check of tokens we HOLD: LP unlock drop,
+        #     "rugged" flag, newly-active mint/freeze authority, Token-2022
+        #     danger extensions. A rug without a dev sale from our watched
+        #     wallet slips through 1b — this closes that gap. Solana only
+        #     (RugCheck coverage); missing data is NOT evidence of a rug
+        #     (never exit on None).
+        if emergency.get("held_guard", True) and pos.get("chain") == "solana" \
+                and pos.get("address"):
+            trade_id = pos["trade_id"]
+            recheck_s = float(emergency.get("held_guard_recheck_seconds", 300))
+            now = time.time()
+            if now - self._guard_last_check.get(trade_id, 0) >= recheck_s:
+                self._guard_last_check[trade_id] = now
+                try:
+                    parsed = self.checker.rugcheck.parse(
+                        self.checker.rugcheck.summary(pos["address"]))
+                except Exception as e:
+                    logger.warning("held-guard recheck failed on %s: %s",
+                                   pos["symbol"], type(e).__name__)
+                    parsed = {}
+                lp = float(parsed.get("lp_locked_pct") or 0)
+                if parsed.get("ok"):
+                    last_lp = self._guard_last_lp.get(trade_id)
+                    drop_cfg = float(emergency.get("held_guard_lp_drop_pts", 20))
+                    if last_lp is not None and lp < last_lp - drop_cfg:
+                        logger.warning("held-guard: %s LP locked %.0f%% "
+                                       "(was %.0f%%) — unlock in progress",
+                                       pos["symbol"], lp, last_lp)
+                        reasons.append((1.0, f"guard: LP unlocked "
+                                             f"{last_lp - lp:.0f}pts "
+                                             f"({lp:.0f}% now)"))
+                    self._guard_last_lp[trade_id] = lp
+                if parsed.get("has_rugged_flag"):
+                    reasons.append((1.0, "guard: token flagged RUGGED"))
+                if parsed.get("mint_authority") or parsed.get("freeze_authority"):
+                    reasons.append((1.0, "guard: mint/freeze authority "
+                                         "now active"))
+                if parsed.get("token_2022_danger"):
+                    reasons.append((1.0, "guard: Token-2022 danger "
+                                         "extension present"))
+                for frac, rsn in [(f, r) for f, r in reasons if r.startswith("guard:")]:
+                    self.notifier.risk_event(f"{pos['symbol']}: {rsn}")
+
         # 2. hard stop / break-even / trailing moon bag
         if stop > 0 and price <= stop:
             if sold > 0 and multiple >= 1.0 and stop >= entry * 0.999:
@@ -545,6 +600,7 @@ class Engine:
         key = f"digest_sent_{day}"
         if get_risk(self.conn, key, 0.0):
             return
+        self._prune_old_reports()
         try:
             from .stats import compute
             starting = float(self.config.get(
@@ -589,15 +645,91 @@ class Engine:
         return max(5, min(240, w))
 
     # ------------------------------------------------------------------ #
+    # TELEGRAM COMMANDS (docs/IMPROVEMENTS.md P1-4): /status /pause /resume
+    # /positions /help — owner-only, paper-safe actions. /pause blocks
+    # ENTRIES while exits keep running (it is NOT the kill switch).
+    # ------------------------------------------------------------------ #
+    def _handle_telegram_command(self, cmd: str, _raw: str) -> None:
+        try:
+            if cmd == "/pause":
+                set_risk(self.conn, "paused", 1.0)
+                self.notifier.summary(["⏸ PAUSED — new entries blocked "
+                                       "(exits continue)", "resume: /resume"])
+            elif cmd == "/resume":
+                set_risk(self.conn, "paused", 0.0)
+                self.notifier.summary(["▶ RESUMED — entries enabled"])
+            elif cmd == "/status":
+                from .stats import compute
+                starting = float(self.config.get(
+                    "risk", "starting_bankroll_usd", default=1000))
+                s = compute(self.conn, starting, days=1)
+                paused = get_risk(self.conn, "paused", 0.0) > 0.5
+                ks = get_risk(self.conn, "kill_switch_tripped", 0.0) > 0.5
+                last = get_risk(self.conn, "last_scan_ts", 0.0)
+                self.notifier.summary([
+                    f"mode: {self.mode} · entries: {self._entry_mode()}",
+                    f"paused: {'YES' if paused else 'no'} · "
+                    f"kill switch: {'TRIPPED' if ks else 'clear'}",
+                    f"open positions: {len(get_open_positions(self.conn))}",
+                    f"last scan: {int(time.time() - last)}s ago"
+                    if last else "last scan: never",
+                    f"24h: {s['closed_trades']} trades · "
+                    f"${s['realized_pnl']:,.2f} realized",
+                ])
+            elif cmd == "/positions":
+                pos = get_open_positions(self.conn)
+                if not pos:
+                    self.notifier.summary(["no open positions"])
+                    return
+                lines = [f"{p['symbol']}: ${p['size_usd']:.2f} @ "
+                         f"{p['entry_price']:.10f} · {p['strategy']} "
+                         f"({(p.get('sold_fraction') or 0) * 100:.0f}% sold)"
+                         for p in pos[:10]]
+                self.notifier.summary([f"{len(pos)} open:"] + lines)
+            elif cmd in ("/help", "/start"):
+                self.notifier.summary([
+                    "commands:", "/status — bankroll + state",
+                    "/positions — open positions", "/pause — block entries "
+                    "(exits continue)", "/resume — re-enable entries"])
+            else:
+                self.notifier.summary([f"unknown command {cmd} — /help"])
+        except Exception:
+            logger.exception("telegram command %s failed", cmd)
+
+    # ------------------------------------------------------------------ #
     # ONE FULL CYCLE (shared by the local loop, bot.py --once and the
     # Vercel serverless endpoint)
     # ------------------------------------------------------------------ #
+    def _prune_old_reports(self) -> None:
+        """UTC-day-roll retention (docs/IMPROVEMENTS.md P2-1): DELETE reports
+        older than `bot.report_retention_days` (default 14). The reports
+        table grows ~3-5k rows/day in the cloud — this protects the Turso
+        free tier (5 GB / row-read quotas). trades/positions/risk_state are
+        NEVER pruned (they ARE the experiment of record)."""
+        days = int(self.config.get("bot", "report_retention_days", default=14))
+        if days <= 0:
+            return
+        cutoff = time.time() - days * 86400
+        cur = self.conn.execute("DELETE FROM reports WHERE created_at < ?",
+                                (cutoff,))
+        self.conn.commit()
+        n = cur.rowcount if hasattr(cur, "rowcount") else 0
+        if n:
+            logger.info("retention: pruned %d reports older than %d days",
+                        n, days)
+
     def run_cycle(self) -> Dict:
         self._maybe_reload_env()
         self._daily_digest_if_new_day()
         self.manage_open_positions()
         reports = self.scan_once()
         set_risk(self.conn, "last_scan_ts", time.time())
+        # drain Telegram commands (works in the cloud too: each cron invocation
+        # polls briefly — command latency ≤ ~1 min there, instant locally)
+        try:
+            self.notifier.poll_commands(self._handle_telegram_command, 2)
+        except Exception:
+            logger.warning("telegram command poll failed — continuing")
         return {
             "evaluated": len(reports),
             "buys": sum(1 for r in reports if r.decision == "BUY"),
@@ -620,10 +752,22 @@ class Engine:
         while True:
             try:
                 self.run_cycle()
-                set_risk(self.conn, "last_scan_ts", time.time())
                 # dashboard "scan now" button
                 if get_risk(self.conn, "scan_requested", 0) == 1:
                     set_risk(self.conn, "scan_requested", 0)
             except Exception:
                 logger.exception("cycle error — continuing")
-            time.sleep(interval)
+            self._sleep_and_poll(interval)
+
+    def _sleep_and_poll(self, interval: int) -> None:
+        """Sleep the scan interval in ~5s chunks, draining Telegram commands
+        continuously (instant response locally instead of up-to-30s)."""
+        deadline = time.time() + interval
+        while time.time() < deadline:
+            chunk = min(5.0, max(0.5, deadline - time.time()))
+            try:
+                self.notifier.poll_commands(self._handle_telegram_command,
+                                            int(chunk))
+            except Exception:
+                pass
+            time.sleep(max(0.0, min(chunk, deadline - time.time())))

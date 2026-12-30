@@ -58,6 +58,9 @@ deliberately unimplemented scaffold behind a hard guard.
 | serverless cycle | `api/app.py` (ONE Flask entrypoint) + `pyproject.toml` + `vercel.json` | Vercel Python runtime requires a SINGLE framework app named `app` — never add another `app` variable in api/ or the build fails (FLASK_ENTRYPOINT_NOT_FOUND); **Vercel installs deps from pyproject [project] dependencies (uv) when it exists — requirements.txt is silently ignored then; keep both in sync**; endpoint must stay CRON_SECRET-guarded; single-flight locks (threading + `cycle_lock_until`) prevent overlapping 1-min pings from double-buying; Engine imported lazily; use `cfg()` not `load_config()` in handlers; the import-failure self-diagnosis mode (raw WSGI app printing traceback + bundle listing) is the tool for any future FUNCTION_INVOCATION_FAILED |
 | daily digest | `engine._daily_digest_if_new_day` | guard is DB-persisted (`digest_sent_YYYYMMDD`, set only on notifier success) — never go back to in-memory day tracking (breaks stateless serverless); tests must hard-disable the notifier |
 | copilot entries | `BOT_ENTRY_MODE` env (dashboard 🔑 select: Hands-Free / Ask First) → `normalize_entry_mode()` in src/config.py (THE canonical resolver) → `engine._enter` + `notifier.send_opportunity_card/wait_for_approval` | human approves ENTRIES via 1-tap Telegram card; EXITS stay machine-enforced in BOTH modes; every card/poll failure is FAIL-CLOSED (no entry); unknown mode values fail CLOSED to ask; only taps from the configured chat id AND account are honored; exactly ONE running instance (getUpdates conflict); wait via `BOT_COPILOT_WAIT_SECONDS` (5–240s clamp); `bot.py --once` in ask-mode waits up to the wait seconds |
+| telegram commands | `Notifier.poll_commands` + `Engine._handle_telegram_command` (drained in run_cycle + between sleep chunks) | `/status /positions /pause /resume /help`, owner-only (strict chat+from == configured chat id); ONE shared getUpdates offset (`_poll_updates`) for approval-waiter AND command drain — never two pollers; `/pause` blocks ENTRIES only (exits continue — NOT the kill switch); every handler exception is caught (bot never dies on a command) |
+| held-token guard | `engine._manage_one` stage 1d + `rugcheck.parse.has_rugged_flag` + config `exits.emergency_exit_on.held_guard*` | Solana-only; throttled `held_guard_recheck_seconds` (300) per trade_id; exits on LP drop ≥ `held_guard_lp_drop_pts` (20), RUGGED flag, active authorities, Token-2022 danger; **missing/failed RugCheck data is NOT evidence — hold**; creator rug HISTORY stays pre-entry-only (never trips the guard); throttle dicts `_guard_last_check`/`_guard_last_lp` must be initialized wherever `Engine.__new__` harnesses are built (tests) |
+| reports retention | `engine._prune_old_reports` on the `_daily_digest_if_new_day` UTC day roll | DELETE reports older than `bot.report_retention_days` (14 default, 0=off); trades/positions/risk_state NEVER pruned (experiment of record); runs once/day like the digest guard |
 | paper fill costs | `src/execution/paper.py::_fill_costs` + `src/sources/jupiter.py` | Jupiter hosts change — client tries lite-api then legacy v6; real-quote path must NOT add dex fee (pool fees are inside the route) |
 | DB schema | `src/db.py` `_init` + the ALTER TABLE migration block | bump `docs/CHANGELOG.md`; never ship a breaking migration without the ALTER fallback |
 
@@ -147,7 +150,10 @@ python tests/test_duplicate_guard.py                  # 7. no two concurrent pos
 python tests/test_token2022_gate.py                   # 8. Token-2022 extension gate
 python tests/test_copilot.py                          # 9. copilot cards + fail-closed
 python tests/test_scan_secrets.py                     # 10. secrets-in-docs scanner
-python bot.py --once                                  # 11. one REAL scan (hits live APIs)
+python tests/test_held_guard.py                       # 11. held-token guard (LP/rug/authority exits, data-gap hold)
+python tests/test_telegram_commands.py                # 12. /pause /resume /status /positions (owner-only)
+python tests/test_retention.py                        # 13. reports retention pruning
+python bot.py --once                                  # 14. one REAL scan (hits live APIs)
 # 4. config.get misuse scan (must print nothing):
 python - <<'EOF'
 import ast, pathlib

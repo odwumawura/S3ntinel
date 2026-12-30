@@ -151,7 +151,7 @@ n.enabled = True
 n.token, n.chat_id = "123:fake", "42"
 calls = []
 
-def fake_api(method, payload):
+def fake_api(method, payload, timeout_override=None):
     calls.append((method, payload))
     if method == "sendMessage":
         assert "inline_keyboard" in payload["reply_markup"]
@@ -186,7 +186,7 @@ print("   ✔ stranger tap ignored, owner tap approved, spinner answered")
 print("7. notifier: API failure ⇒ timeout (fail-closed)")
 n2 = Notifier(cfg)
 n2.enabled = True
-n2._tg = lambda m, p: None          # every API call fails
+n2._tg = lambda m, p, timeout_override=None: None          # every API call fails
 assert n2.wait_for_approval("zzz", 3) == "timeout"
 print("   ✔ fail-closed verdict")
 

@@ -27,12 +27,38 @@
 3. Capacity math recorded (see below) — both platforms fit the free tier
    comfortably at current write/read rates.
 
+## Shipped later (2026-12-29, night) — P1-1, P1-4, P2-1
+
+1. **Held-token guard (P1-1) ✅** — `engine._manage_one` stage 1d: Solana-held
+   positions get a periodic RugCheck re-parse (throttled
+   `held_guard_recheck_seconds`, default 300s, per trade_id). Exit triggers:
+   LP-locked drop ≥ `held_guard_lp_drop_pts` (20) vs the first observation,
+   `has_rugged_flag` (name contains "rugged"; creator rug *history* stays a
+   pre-entry-only signal), mint/freeze authority newly active, Token-2022
+   danger. Missing/failed RugCheck data is NOT evidence — position held.
+   Every guard exit notifies via `risk_event` with reason "guard: …".
+2. **Telegram command receiver (P1-4) ✅** — `Notifier.poll_commands` +
+   shared `_poll_updates` (ONE getUpdates offset for approval-waiter and
+   command drain; `allowed_updates` now includes `message`). Commands:
+   `/status /positions /pause /resume /help`, owner-only (strict chat+from
+   == configured chat id). `/pause` blocks ENTRIES only — exits keep
+   running (deliberately NOT kill-switch-equivalent: safer, reversible via
+   `/resume`; kill switch stays dashboard/emergency-only). Latency: instant
+   locally (loop sleeps in ~5s chunks, draining commands); ≤ ~1 cycle in the
+   cloud (each cron invocation polls briefly).
+3. **Reports retention pruning (P2-1) ✅** — `engine._prune_old_reports` on
+   the UTC day roll: DELETE reports older than `bot.report_retention_days`
+   (default 14, 0=off). trades/positions/risk_state NEVER pruned (the
+   experiment of record).
+   Tests: tests/test_held_guard.py (7), tests/test_telegram_commands.py (6),
+   tests/test_retention.py (5) — suites now 13.
+
 ## Platform capacity (free tier, measured assumptions)
 
 | Resource | Limit | Our use | Verdict |
 |---|---|---|---|
 | Turso row writes | 10M/mo (~330k/day) | ~1-min cycle: ~5-15 report rows + ~10 risk_state updates + trades ≈ 30-60k/day | ✅ ~10-20× headroom; **overages are DISABLED on free → DB gets BLOCKED if exceeded**, so watch usage monthly |
-| Turso row reads | 500M/mo | all hot queries indexed (reports by created_at, positions closed=0); reports table grows ~3-5k rows/day → pruned (backlog P2-1) | ✅ |
+| Turso row reads | 500M/mo | all hot queries indexed (reports by created_at, positions closed=0); reports pruned >14d automatically (P2-1 shipped) | ✅ |
 | Vercel invocations | 1M/mo | 43k cron + ~1.4k dashboard refresh/mo | ✅ |
 | Vercel Active CPU | 4 CPU-hrs/mo | ~10-25 CPU-min/day (JSON + glue; network waits don't count) after the 30s refresh change | ✅ keep an eye monthly |
 
@@ -44,13 +70,7 @@
 > (R-multiples, ATR sizing, regime shield, JournalLearner) joins P3.
 
 ### P1 — risk & safety (build next; qualitative gates, exempt from the n≥30 tuning freeze)
-- **P1-1 Held-token guard (rugguard-style watch signals).** Currently exits
-  use price/liquidity + Helius dev/whale-wallet feeds. ADD periodic RugCheck
-  re-checks on OPEN positions: LP-locked % drop ≥20pts, "rugged" flag flips
-  on, mint/freeze authority newly set, transfer-fee raised → emergency exit.
-  WHY: a rug can happen without the dev selling from a watched wallet (LP
-  unlock + pull, authority abuse). (memecentral.fun 8-check guide; avcards0
-  watch-alert design)
+- **P1-1 Held-token guard ✅ SHIPPED (2026-12-29 night — see "Shipped later").**
 - **P1-2 Cloud-cycle soft deadline.** Per-source HTTP timeouts are up to 15s;
   a slow chain of sources can push a cycle past 120s → Vercel kills it
   (FUNCTION_INVOCATION_TIMEOUT, cycle_lock self-heals in 90s). ADD a cycle
@@ -61,16 +81,14 @@
   "200 with skipped:true forever" or "cron alive, cycles erroring". ADD a
   free healthchecks.io ping INSIDE the cycle route (only after a real cycle
   runs); alerts us if no genuine cycle in N minutes.
-- **P1-4 Telegram command receiver.** The bot only SENDS today. ADD a long-
-  polling receiver for `/status`, `/pause`, `/resume`, `/positions`
-  (paper-only actions: pause sets kill-switch-equivalent in DB). WHY:
-  kill the bot from your phone without the dashboard.
+- **P1-4 Telegram command receiver ✅ SHIPPED (2026-12-29 night — see
+  "Shipped later"). Follow-ups (ideas, not yet built): `/buy <sym>` manual
+  paper entry, `/fla<tab>`-style full position report with live marks,
+  group-chat allowlist (currently owner's private chat only).**
 
 ### P2 — quality of data & ops
-- **P2-1 Reports retention pruning.** `reports` grows ~3-5k rows/day in the
-  cloud (unbounded). ADD: on UTC day roll, DELETE reports older than 14 days
-  (keep trades/positions forever). WHY: keeps Turso reads fast + storage
-  tiny on free tier.
+- **P2-1 Reports retention pruning ✅ SHIPPED (2026-12-29 night — see
+  "Shipped later").**
 - **P2-2 Record replay-able snapshots.** Add `vol_5m`, `buys_5m`, `sells_5m`,
   `liq_change_1h_pct` columns to `reports` (ALTER fallback pattern) so a
   future backtester can replay scoring decisions — earlier replay attempts

@@ -49,6 +49,8 @@ eng.llm = NarrativeEngine(cfg, eng.conn)   # disabled without API key -> no call
 from src.safety.helius import HeliusClient
 eng.helius = HeliusClient("")              # no key in offline tests -> disabled
 eng._watch_last_check = {}
+eng._guard_last_check = {}
+eng._guard_last_lp = {}
 eng.broker = PaperBroker(cfg, eng.conn)
 eng.risk = RiskManager(cfg, eng.conn)
 eng.notifier = Notifier(cfg)            # not configured -> no-ops

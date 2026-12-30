@@ -15,6 +15,10 @@ bot:
   # TELEGRAM_CHAT_ID to be your PRIVATE chat.
   entry_mode: auto
   copilot_wait_seconds: 45
+  # Reports retention (docs/IMPROVEMENTS.md P2-1): delete scan reports older
+  # than this many days on each UTC day roll. 0 disables. trades/positions
+  # are NEVER pruned.
+  report_retention_days: 14
   name: "memebot"
   chains: ["solana", "base", "ethereum", "bsc"]   # chains to monitor
   scan_interval_seconds: 30        # pause between discovery scans
@@ -160,6 +164,9 @@ exits:
     dev_sells: true               # ENFORCED (Helius): watch wallet (creator > insider > top holder) sells -> bail
     liquidity_drop_pct: 60        # LP drops this much -> bail (ENFORCED)
     only_buys_no_sells_minutes: 5 # ENFORCED: zero sells while buys continue, position older than this -> bail
+    held_guard: true              # ENFORCED (RugCheck re-check of HELD positions, Solana): LP unlock drop / rugged flag / authorities active / Token-2022 danger
+    held_guard_recheck_seconds: 300  # one RugCheck call per held Solana position per 5 min
+    held_guard_lp_drop_pts: 20    # LP locked % drop (vs last re-check) -> bail
 
 # ---------------------------------------------------------------------------
 # LLM (Deepseek by default; pluggable). Secondary signal only.

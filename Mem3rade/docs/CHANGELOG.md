@@ -2,6 +2,33 @@
 
 Format: keep-an-ansible-style, newest first. Dates are UTC.
 
+## Unreleased (2026-12-29, later still) — held-token guard, Telegram commands, retention
+
+### Added
+- **Held-token guard (IMPROVEMENTS P1-1)** — periodic RugCheck re-parse of
+  OPEN Solana positions, throttled to one check per
+  `held_guard_recheck_seconds` (300) per trade_id. Emergency-exits on:
+  LP-locked drop ≥ `held_guard_lp_drop_pts` (20) vs baseline, RUGGED flag,
+  newly-active mint/freeze authority, Token-2022 danger. Missing data is
+  never treated as a rug. Exit reasons "guard: …" + Telegram `risk_event`.
+  `rugcheck.parse` gained `has_rugged_flag` ("rugged" name match, excluding
+  creator *history*). New config keys under `exits.emergency_exit_on`.
+- **Telegram command receiver (IMPROVEMENTS P1-4)** — `/status /positions
+  /pause /resume /help`, owner-only (chat+from strict check). Shared
+  getUpdates offset (`Notifier._poll_updates`) between the approval waiter
+  and command drain — no polling conflicts. Locally the loop sleeps in ~5s
+  chunks and drains commands continuously (instant); cloud polls once per
+  cron cycle (≤ ~1 min latency). `/pause` blocks new ENTRIES while exits
+  keep running (NOT the kill switch).
+- **Reports retention (IMPROVEMENTS P2-1)** — on each UTC day roll, reports
+  older than `bot.report_retention_days` (default 14; 0 = keep all) are
+  deleted; trades/positions/risk_state are never pruned. Protects the Turso
+  free tier from unbounded growth (~3–5k report rows/day).
+- Tests: test_held_guard.py (7), test_telegram_commands.py (6),
+  test_retention.py (5) → **13 suites** in CI + verify_all, ALL PASS.
+  (test_copilot/test_offline/test_emergency_exits harnesses updated for the
+  new signatures/state; no behavior change.)
+
 ## Unreleased (2026-12-29, even later) — trading modes configurable on the dashboard
 
 ### Added
