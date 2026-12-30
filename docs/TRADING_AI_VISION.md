@@ -343,6 +343,17 @@ market speed from day one.
   the final palette); mobile navigation gets no hamburger: Watchlist,
   Quick actions, and Settings move into a bottom-bar "More" sheet
   (the header mode chip remains the one-tap path to Settings).
+- **2026-12-30 (later):** owner reveals a parallel sister project,
+  `Mem3rade/` (built with another agent): a standalone multi-chain
+  meme bot, ~7.2k LOC, paper-first with a guarded live scaffold,
+  24/7 Turso+Vercel paper run, deeper safety stack (GoPlus, Jupiter
+  sell-sim, Token-2022 gate), bonding-curve/migration strategies,
+  Helius dev-sell emergency exits; its `docs/S3NTINEL_LESSONS.md`
+  studies this repo and back-ports lessons (copilot Telegram cards,
+  CI gate, secret scans, cycle telemetry). Verified 2026-12-30:
+  12/13 offline test suites pass (dashboard_modes needs a local
+  .env). Relationship to S3ntinel's meme lane open — back-port
+  candidates map to §9 Explorer sleeves and the feed-upgrade slice.
 
 This doc is the living Trading-AI plan until the owner declares it
 frozen and green-lights build slices (§8 order, §9 sequencing).
