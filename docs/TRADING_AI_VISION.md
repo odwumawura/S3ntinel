@@ -296,10 +296,66 @@ market speed from day one.
 - **Free-tier compute:** sleeves ride existing ticks (no new spend,
   §2.25); B is capped to tick cadence.
 
-### Owner decisions needed
+### Owner decisions
 
-1. Confirm Explorer may shadow-trade memes without approvals (gate
-   evidence unaffected, safety floors stay).
-2. Explorer budget cap ($1,000 virtual proposed) and its hard kill rule.
-3. Fold the dual-engine design into build slice 5 (hypothesis ledger
-   gains two temperaments + always-on runner) or pull it earlier.
+1. **CONFIRMED (owner, 2026-12-30):** Explorer may shadow-trade memes
+   without approvals; gate evidence remains approval-only and hard
+   safety floors stay.
+2. **CONFIRMED (owner, 2026-12-30):** Explorer budget $1,000 virtual
+   with hard kill rules (exact drawdown thresholds set in its slice PR).
+3. **Sequencing:** the dual-engine design folds into build slice 5
+   (hypothesis ledger gains two temperaments + always-on runner) by
+   default. Owner asked to keep refining plans before building —
+   revisit sequencing in the next refinement round (§10).
+
+
+## 10. Refinement log
+
+- **2026-12-30 (morning):** owner raw inputs (Appendix A, Raw 1) →
+  §§1–8 drafted. Owner questions answered from live repo evidence
+  (feeds probe 13/13, daemon autonomous path, meme alerting).
+- **2026-12-30 (later):** owner dual-engine refinement (Appendix A,
+  Raw 2) → §9 added; understanding reflected back and confirmed.
+- **2026-12-30:** owner confirms §9 decisions 1–2 and instructs:
+  keep refining plans, document raw inputs, more refinement coming
+  (Appendix A, Raw 3). Building waits for the plan to freeze.
+
+This doc is the living Trading-AI plan until the owner declares it
+frozen and green-lights build slices (§8 order, §9 sequencing).
+
+---
+
+## Appendix A — Owner raw inputs (verbatim, 2026-12-30)
+
+Preserved unedited (including typos) per owner request. Proposals and
+responses live in §§1–10; this appendix is the record they came from.
+
+### Raw 1 — morning thoughts
+
+```text
+Copilot mode should be two ways bot can suggest and human too can tell the bot what to do
+
+I want the bot to be trading against real values of the world for some weeks to see if it will be profitable or we need more or new strategies… is that happening? At least should happen in auto mode
+
+Also it should at least give signals or something useful in memes new coins etc etc
+
+We need to have a reflection, learn engine for the bot to give reasons why it should adapt in away or something… or something better(be creative and think hard of what we should do).. we move it from trading Bot to Trading AI-esque(how AI works) or something(self learning the market and new things that improves it's accuracy… will be a huge task but it's doable i think).. if there's a new way to make money in crypto it should catch it and alert the devs or something ( we will be adding admin panel later when it's a product for other users)
+
+Does this bot read real life news, onchain wallet movements, etc that affects cryptocurrencies from real sources? Can we let the LLM filter them or check against proper sources? Also how do we trust any source in crypto(it's a shady space…)… you need to tell me what it reads or what affects it recommendations
+
+See Crypto is shady… I need my bot to be SHADY too… the winners in crypto cheats all the time. I won't be anyone's liquidity… we don't have to play by their rule or playbooks (if you find this as a problem let me know, I'll find another willing agent instead of swallowing it and lying to me)
+
+Can we have a 30 to 60 days training mode for the bot? Where it tests strategies and comes up with them etc and the whole system learns from them… in this mode give it virtual money like 1000 dollars so it trades like it would if it were real against real world data.. it learns from its mistakes etc autonomously for now.. then later we wire the system on these strategies or something what do you think? So it's running 24/7 checking and doing its things no alerts now except daily reports and summary of what was learnt mistakes etc etc… then after day 30 of proven data it can start giving signals for memes, trading etc etc then after 45 it can start something else.. then 60 we give it real pilot money for another 30 days then after 90 if it's satisfactory, we release it to an alpha test group for 30 days then we improve it from thrre(create this timeline or something better if you have any in mind)
+```
+
+### Raw 2 — dual learning engines
+
+```text
+Okay should we have a strategies and learning engine that runs 27/4 testing things a recommending? That doesn't get affect by the mode or meme trading blockers? The modes are for users and how the bot works for real users not how it learns or strategize(or else we may get good data after months) when it can learn … maybe 2 learning engines one with our careful laws and risk management and another more careless but not too risky so, I'm sure we will find more strategies like this what do you think?  Do you understand what I just said? Let me know how you understood it please
+```
+
+### Raw 3 — confirmation
+
+```text
+Yes confirmed but let's still refine the plans but document these things along with my raw chat inputs from today … more refinement will come
+```
