@@ -34,3 +34,14 @@
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
+
+/* UI-3 a11y: one consistent, visible keyboard-focus ring on the dark
+   theme. Unlayered on purpose so it also covers elements that use
+   outline-none utilities (e.g. the command-palette input). Interactive
+   chart wrappers opt in with .kb-focus. */
+a:focus-visible, button:focus-visible, input:focus-visible,
+select:focus-visible, textarea:focus-visible, summary:focus-visible,
+.kb-focus:focus-visible {
+  outline: 2px solid #22d3ee;
+  outline-offset: 2px;
+}

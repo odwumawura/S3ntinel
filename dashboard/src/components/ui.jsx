@@ -60,7 +60,7 @@ export function FreshChip({ lastSync, now, onRefresh, source = 'the S3ntinel eng
   const age = lastSync ? Math.max(0, (now - lastSync) / 1000) : null;
   const stale = age != null && age > 120;
   return (
-    <span className="relative inline-flex">
+    <span className="relative inline-flex" onKeyDown={e => { if (e.key === 'Escape') setOpen(false); }}>
       <button onClick={() => setOpen(o => !o)} aria-label="Data freshness details" aria-expanded={open}
         className={`min-h-[36px] inline-flex items-center gap-1.5 rounded-full border px-3 text-[11px] font-bold ${stale ? 'border-amber-700 bg-amber-500/10 text-amber-300' : 'border-slate-700 bg-slate-800 text-slate-300'}`}>
         <Clock className="w-3.5 h-3.5" /> {age == null ? 'Not loaded yet' : <>Updated {fmtAge(age)}</>}
@@ -108,7 +108,7 @@ const GLOSSARY = {
 export function GlossaryTerm({ term, children }) {
   const [open, setOpen] = useState(false);
   return (
-    <span className="relative inline-flex items-center gap-1">
+    <span className="relative inline-flex items-center gap-1" onKeyDown={e => { if (e.key === 'Escape') setOpen(false); }}>
       {children}
       <button type="button" onClick={() => setOpen(o => !o)} aria-label={`Explain ${term}`} aria-expanded={open}
         className="min-w-[28px] min-h-[28px] rounded-full inline-flex items-center justify-center text-cyan-300 hover:bg-slate-800">
