@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell, Bot, Check, ChevronRight, Command, Flame, Gauge, LayoutDashboard,
   PauseCircle, Radar, RefreshCw, ScrollText, Settings as GearIcon, Shield, ShieldAlert,
@@ -6,14 +6,16 @@ import {
 } from 'lucide-react';
 import { api, errText } from './api';
 import { cap, money, num } from './utils/format';
-import AutoChat from './components/Chat';
+const AutoChat = lazy(() => import('./components/Chat')); // autonomous mode only
 import CopilotHome from './pages/Copilot';
-import ExpertHome from './pages/Expert';
-import MemesPage from './pages/Memes';
-import ListingPage from './pages/Listing';
-import JournalPage from './pages/Journal';
-import WatchlistPage from './pages/Watchlist';
-import SettingsPage from './pages/Settings';
+/* UI-3 perf: non-default views load on first navigation (Copilot stays
+   eager — it is the default home). Chunk sizes in the PR description. */
+const ExpertHome = lazy(() => import('./pages/Expert'));
+const MemesPage = lazy(() => import('./pages/Memes'));
+const ListingPage = lazy(() => import('./pages/Listing'));
+const JournalPage = lazy(() => import('./pages/Journal'));
+const WatchlistPage = lazy(() => import('./pages/Watchlist'));
+const SettingsPage = lazy(() => import('./pages/Settings'));
 import { chip } from './components/ui';
 
 const MODE_META = {
@@ -42,7 +44,7 @@ function Palette({ open, onClose, commands }) {
           <Command className="w-5 h-5 text-cyan-300 shrink-0" />
           <input autoFocus value={q} onChange={e => { setQ(e.target.value); setIdx(0); }} placeholder="Jump to a page, switch mode, star ETH…"
             aria-label="Quick action search"
-            className="flex-1 min-w-0 min-h-[54px] bg-transparent outline-none text-sm text-white placeholder:text-slate-500"
+            className="flex-1 min-w-0 min-h-[54px] bg-transparent outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 rounded-lg text-sm text-white placeholder:text-slate-500"
             onKeyDown={e => {
               if (e.key === 'ArrowDown') { e.preventDefault(); setIdx(i => Math.min(list.length - 1, i + 1)); }
               if (e.key === 'ArrowUp') { e.preventDefault(); setIdx(i => Math.max(0, i - 1)); }
@@ -436,6 +438,10 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#070a12] text-slate-100 pb-[76px] lg:pb-0">
+      <a href="#main-content"
+        className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-[60] focus:rounded-xl focus:bg-cyan-500 focus:px-4 focus:py-2 focus:text-sm focus:font-extrabold focus:text-slate-950">
+        Skip to main content
+      </a>
       {data.kill_switch && (
         <div className="bg-rose-600 text-white text-center text-sm font-extrabold py-2 px-3 flex items-center justify-center gap-2 flex-wrap" role="alert">
           <PauseCircle className="w-4 h-4 shrink-0" />
@@ -540,7 +546,7 @@ export default function App() {
           </div>
         </aside>
 
-        <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8">
+        <main id="main-content" tabIndex={-1} className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8">
           {takeover ? (
             <div className="max-w-lg mx-auto mt-10 rounded-3xl border border-rose-800 bg-rose-950/20 p-8 text-center" role="alert">
               <WifiOff className="w-10 h-10 mx-auto text-rose-400" />
@@ -557,6 +563,12 @@ export default function App() {
             </div>
           ) : (
             <>
+             <Suspense fallback={(
+                <div role="status" className="rounded-3xl border border-slate-800 bg-slate-900/80 p-10 text-center">
+                  <RefreshCw className="w-5 h-5 mx-auto animate-spin text-slate-400" aria-hidden />
+                  <p className="mt-2 text-sm text-slate-400">Loading view…</p>
+                </div>
+              )}>
               {page === 'home' && mode === 'autonomous' && (
                 <AutoChat go={go} notify={notify} isStarred={isStarred} toggleStar={toggleStar}
                   lastSync={lastSync} now={now} onRefresh={refreshAll} online={online} U={U} refreshAll={refreshAll} />
@@ -587,9 +599,10 @@ export default function App() {
                 <SettingsPage U={U} mode={mode} setModeRequest={setModeRequest} toggleTypesRequest={toggleTypesRequest}
                   goHome={goHome} notify={notify} onReplayTour={() => setShowOnboard(true)} online={online} refreshAll={refreshAll} />
               )}
+             </Suspense>
 
               <footer className="mt-10 text-center text-[11px] text-slate-600 leading-relaxed">
-                S3ntinel UI-1 · paper rehearsal build · every figure comes straight from the engine · configuration & technical details in Settings
+                S3ntinel UI-3 · paper rehearsal build · every figure comes straight from the engine · configuration & technical details in Settings
               </footer>
             </>
           )}

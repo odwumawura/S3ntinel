@@ -40,10 +40,27 @@ export function CandleChart({ candles, height = 220, onHover, entry, stop, label
     setHot(i); onHover?.(candles[i]);
   };
 
+  /* Keyboard inspection (UI-3 a11y): arrows/Home/End move the hot candle. */
+  const onKeyDown = (e) => {
+    let next = null;
+    if (e.key === 'Escape') { setHot(null); onHover?.(null); return; }
+    if (hot == null) {
+      if (e.key === 'ArrowRight' || e.key === 'Home') next = 0;
+      else if (e.key === 'ArrowLeft' || e.key === 'End') next = candles.length - 1;
+    } else if (e.key === 'ArrowRight') next = Math.min(candles.length - 1, hot + 1);
+    else if (e.key === 'ArrowLeft') next = Math.max(0, hot - 1);
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = candles.length - 1;
+    if (next != null) { e.preventDefault(); setHot(next); onHover?.(candles[next]); }
+  };
+  const hotCandle = hot != null ? candles[hot] : null;
+
   return (
-    <div ref={wrapRef} className="relative cursor-crosshair touch-none"
+    <div ref={wrapRef} className="kb-focus relative cursor-crosshair touch-none" tabIndex={0} role="group"
+      aria-label={`${label} — interactive chart. Focus and use the arrow keys to inspect candles.`}
       onMouseMove={e => pick(e.clientX)} onMouseLeave={() => { setHot(null); onHover?.(null); }}
-      onTouchStart={e => pick(e.touches[0].clientX)} onTouchMove={e => pick(e.touches[0].clientX)}>
+      onTouchStart={e => pick(e.touches[0].clientX)} onTouchMove={e => pick(e.touches[0].clientX)}
+      onKeyDown={onKeyDown}>
       <svg viewBox={`0 0 ${W} ${H}`} className="w-full block" style={{ height }} preserveAspectRatio="none"
         role="img" aria-label={label}>
         {[0.25, 0.5, 0.75].map(f => (
@@ -75,7 +92,10 @@ export function CandleChart({ candles, height = 220, onHover, entry, stop, label
           );
         })}
       </svg>
-      <span className="absolute bottom-1 right-1 text-[10px] text-slate-600 hidden sm:block">hover / drag to inspect</span>
+      <span className="sr-only" role="status">
+        {hotCandle ? `Candle ${hot + 1} of ${candles.length}: open ${money(hotCandle.o, 2)}, high ${money(hotCandle.h, 2)}, low ${money(hotCandle.l, 2)}, close ${money(hotCandle.c, 2)}.` : ''}
+      </span>
+      <span className="absolute bottom-1 right-1 text-[10px] text-slate-600 hidden sm:block">hover, drag, or ←/→ keys to inspect</span>
     </div>
   );
 }
@@ -101,12 +121,28 @@ export function InteractiveChart({ candles, entry, stop, height = 210, label = '
     const f = Math.max(0, Math.min(1, (clientX - r.left) / r.width));
     setIdx(Math.round(f * (closes.length - 1)));
   };
+
+  /* Keyboard inspection (UI-3 a11y): arrows/Home/End move the cursor. */
+  const onKeyDown = (e) => {
+    let next = null;
+    if (e.key === 'Escape') { setIdx(null); return; }
+    if (idx == null) {
+      if (e.key === 'ArrowRight' || e.key === 'Home') next = 0;
+      else if (e.key === 'ArrowLeft' || e.key === 'End') next = closes.length - 1;
+    } else if (e.key === 'ArrowRight') next = Math.min(closes.length - 1, idx + 1);
+    else if (e.key === 'ArrowLeft') next = Math.max(0, idx - 1);
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = closes.length - 1;
+    if (next != null) { e.preventDefault(); setIdx(next); }
+  };
   const hot = idx != null ? candles[idx] : null;
 
   return (
-    <div ref={ref} className="relative touch-none cursor-crosshair"
+    <div ref={ref} className="kb-focus relative touch-none cursor-crosshair" tabIndex={0} role="group"
+      aria-label={`${label} — interactive chart. Focus and use the arrow keys to inspect prices.`}
       onMouseMove={e => pick(e.clientX)} onMouseLeave={() => setIdx(null)}
-      onTouchStart={e => pick(e.touches[0].clientX)} onTouchMove={e => pick(e.touches[0].clientX)}>
+      onTouchStart={e => pick(e.touches[0].clientX)} onTouchMove={e => pick(e.touches[0].clientX)}
+      onKeyDown={onKeyDown}>
       <svg viewBox={`0 0 ${W} ${H}`} className="w-full block" style={{ height }} preserveAspectRatio="none"
         role="img" aria-label={label}>
         {[0.33, 0.66].map(f => (
@@ -133,6 +169,9 @@ export function InteractiveChart({ candles, entry, stop, height = 210, label = '
           </>
         )}
       </svg>
+      <span className="sr-only" role="status">
+        {hot ? `Point ${idx + 1} of ${closes.length}: ${money(hot.c, 2)} at ${timeOfDay(hot.t)}.` : ''}
+      </span>
       {hot && (
         <div className="absolute top-2 rounded-xl bg-slate-950/95 border border-slate-600 px-3 py-1.5 text-xs num pointer-events-none"
           style={{ left: `${Math.min(80, Math.max(2, (idx / (closes.length - 1)) * 100 - 8))}%` }}>
@@ -140,7 +179,7 @@ export function InteractiveChart({ candles, entry, stop, height = 210, label = '
           <span className="text-slate-400">· {timeOfDay(hot.t)}</span>
         </div>
       )}
-      <span className="absolute bottom-1 right-1 text-[10px] text-slate-600 hidden sm:block">hover / drag to inspect</span>
+      <span className="absolute bottom-1 right-1 text-[10px] text-slate-600 hidden sm:block">hover, drag, or ←/→ keys to inspect</span>
     </div>
   );
 }
