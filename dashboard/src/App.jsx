@@ -503,14 +503,14 @@ export default function App() {
       )}
 
       <header className="sticky top-0 z-20 backdrop-blur bg-bar/95 border-b border-slate-800">
-        <div className="max-w-[1440px] mx-auto px-4 h-[60px] flex items-center gap-2 sm:gap-3">
-          <span className="text-base font-black tracking-widest text-white">S3NTINEL</span>
+        <div className="max-w-[1440px] mx-auto px-4 min-h-[60px] py-2 flex flex-wrap items-center gap-x-2 gap-y-2 sm:gap-x-3">
+          <span className="shrink-0 text-base font-black tracking-widest text-white">S3NTINEL</span>
           <button onClick={() => go('settings')} aria-label={`Current mode: ${modeLabel}. Open settings to change.`}
-            className={`${chip} bg-slate-900 text-slate-300 border-slate-700 hover:border-slate-500 min-h-[36px]`}>
+            className={`${chip} bg-slate-900 text-slate-300 border-slate-700 hover:border-slate-500 min-h-[36px] whitespace-nowrap`}>
             <ModeIcon className="w-3.5 h-3.5" /> <span className="sm:inline">{modeLabel}</span>
             <ChevronRight className="w-3.5 h-3.5 text-slate-500" />
           </button>
-          <span className="ml-auto flex items-center gap-1.5 sm:gap-2.5">
+          <span className="ml-auto flex flex-wrap items-center justify-end gap-1.5 sm:gap-2.5">
             <button onClick={() => setPaletteOpen(true)} aria-label="Quick actions (Command K)"
               className="min-h-[44px] px-2.5 sm:px-3 rounded-xl bg-slate-900 border border-slate-700 text-slate-300 text-xs font-bold hidden md:inline-flex items-center gap-1.5 hover:border-cyan-500">
               <Command className="w-4 h-4" /> Quick actions <kbd className="text-[10px] text-slate-500 border border-slate-700 rounded px-1">⌘K</kbd>
@@ -522,13 +522,13 @@ export default function App() {
             <button onClick={() => go('watchlist')} aria-label={`Watchlist, ${starCount} starred`}
               className="relative min-h-[44px] min-w-[44px] rounded-xl bg-slate-900 border border-slate-700 text-amber-300 inline-flex items-center justify-center hover:border-amber-500">
               <Star className={`w-4 h-4 ${starCount ? 'fill-amber-300' : ''}`} />
-              {starCount > 0 && <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-amber-400 text-slate-950 text-[10px] font-extrabold inline-flex items-center justify-center num">{starCount}</span>}
+              {starCount > 0 && <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-amber-400 text-slate-950 text-[10px] font-extrabold inline-flex items-center justify-center num">{starCount > 99 ? '99+' : starCount}</span>}
             </button>
             <span className="relative inline-flex">
               <button onClick={() => setNotifOpen(o => !o)} aria-label={`Notifications, ${notifs.unread} unread`} aria-expanded={notifOpen}
                 className="relative min-h-[44px] min-w-[44px] rounded-xl bg-slate-900 border border-slate-700 text-slate-300 inline-flex items-center justify-center hover:border-cyan-500">
                 <Bell className="w-4 h-4" />
-                {notifs.unread > 0 && <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-extrabold inline-flex items-center justify-center num">{notifs.unread}</span>}
+                {notifs.unread > 0 && <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-extrabold inline-flex items-center justify-center num">{notifs.unread > 99 ? '99+' : notifs.unread}</span>}
               </button>
               {notifOpen && (
                 <span className="absolute right-0 top-full mt-2 z-40 w-[330px] max-w-[86vw] rounded-3xl border border-slate-700 bg-panel shadow-2xl block overflow-hidden">
@@ -573,7 +573,7 @@ export default function App() {
             <button key={id} onClick={() => go(id)} aria-current={page === id}
               className={`min-h-[48px] rounded-xl px-3.5 text-sm font-bold inline-flex items-center gap-2.5 text-left ${page === id ? 'bg-slate-800 text-white border border-slate-600' : 'text-slate-400 hover:text-white hover:bg-slate-900 border border-transparent'}`}>
               <Icon className="w-5 h-5" />{label}
-              {id === 'watchlist' && starCount > 0 && <span className="ml-auto text-[10px] font-extrabold bg-amber-400 text-slate-950 rounded-full px-1.5 py-0.5 num">{starCount}</span>}
+              {id === 'watchlist' && starCount > 0 && <span className="ml-auto text-[10px] font-extrabold bg-amber-400 text-slate-950 rounded-full px-1.5 py-0.5 num">{starCount > 99 ? '99+' : starCount}</span>}
               {page === id && starCount === 0 && <span className="ml-auto w-2 h-2 rounded-full bg-cyan-400" />}
               {page === id && id === 'watchlist' && starCount > 0 && <span className="w-2 h-2 rounded-full bg-cyan-400" />}
             </button>

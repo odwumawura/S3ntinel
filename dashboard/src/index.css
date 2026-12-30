@@ -15,6 +15,9 @@
 }
 
 @layer base {
+  html {
+    overflow-x: hidden;
+  }
   body {
     background-color: var(--color-ink);
     color: var(--color-paper);
@@ -49,4 +52,12 @@ select:focus-visible, textarea:focus-visible, summary:focus-visible,
 .kb-focus:focus-visible {
   outline: 2px solid var(--color-focus);
   outline-offset: 2px;
+}
+
+
+/* Mobile: clip (not hidden) where supported — same sideways-scroll
+   guard without creating a scroll container, so the sticky header
+   keeps working everywhere. */
+@supports (overflow: clip) {
+  html, body { overflow-x: clip; }
 }

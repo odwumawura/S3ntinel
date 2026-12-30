@@ -283,7 +283,7 @@ export default function SettingsPage({ U, mode, setModeRequest, toggleTypesReque
             <p className="mt-2 text-[11px] text-slate-600">Present/not-set only — secret values never appear in the app.</p>
           </div>
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <h3 className="text-xs font-extrabold uppercase tracking-widest text-slate-500">Data sources</h3>
               <button onClick={runFeedCheck} disabled={feed.phase === 'loading'}
                 className="ml-auto min-h-[36px] px-3 rounded-full bg-slate-800 border border-slate-700 text-[11px] font-bold text-slate-200 inline-flex items-center gap-1.5 disabled:opacity-50">
