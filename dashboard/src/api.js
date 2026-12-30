@@ -67,6 +67,7 @@ export const api = {
   journal: () => get('/api/journal'),
   memeGate: () => get('/api/meme/gate'),
   learner: () => get('/api/brain/learning'),
+  reflection: () => get('/api/reflection/report'),
 
   sniperScan: (address) => post('/api/sniper/scan', { address }),
   sniperApprove: (address, amount_usd) => post('/api/sniper/approve', { address, amount_usd }),
