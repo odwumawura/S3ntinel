@@ -325,6 +325,9 @@ export default function ExpertHome({ U, items, toggleStar, toggleAlert, notify, 
   const rejectedCount = allInsights.filter(i => i.status === 'REJECTED').length;
 
   const positions = U.positions || [];
+  const memePosition = U.memePosition || null;
+  const listingPaper = U.listingPaper || [];
+  const futuresPaper = U.futuresPaper || [];
   const summary = U.journalSummary || {};
   const ethSnap = (U.watchlistSnap || []).find(s => s.symbol === 'ETHUSDT');
   const btcSnap = (U.watchlistSnap || []).find(s => s.symbol === 'BTCUSDT');
@@ -518,7 +521,7 @@ export default function ExpertHome({ U, items, toggleStar, toggleAlert, notify, 
           <p className="mt-2 text-[10px] text-slate-500 px-1">★ = on your watchlist everywhere. Bell = device preference (engine alerts arrive via Telegram).</p>
 
           <h2 className="text-xs font-extrabold text-white tracking-widest uppercase px-1 mt-4">Open positions</h2>
-          {positions.length === 0 ? (
+          {positions.length === 0 && !memePosition && !listingPaper.length && !futuresPaper.length ? (
             <p className="text-xs text-slate-500 px-1 mt-1.5">No open trades. Paper ledger is empty — nothing is being hidden.</p>
           ) : (
             <div className="mt-1.5 space-y-1.5">
@@ -526,6 +529,24 @@ export default function ExpertHome({ U, items, toggleStar, toggleAlert, notify, 
                 <p key={i} className="flex flex-wrap justify-between gap-x-3 gap-y-0.5 text-xs rounded-lg bg-slate-950/70 border border-slate-800 px-2.5 py-2">
                   <span className="text-slate-200 num font-bold">{p.symbol} {p.side || ''}</span>
                   <span className="text-slate-400 num">{money(p.size_usd, 2)} · stop {money(p.current_stop, 2)}</span>
+                </p>
+              ))}
+              {memePosition && (
+                <p className="flex flex-wrap justify-between gap-x-3 gap-y-0.5 text-xs rounded-lg bg-amber-950/40 border border-amber-800 px-2.5 py-2">
+                  <span className="text-amber-200 num font-bold">Meme paper · {memePosition.symbol || memePosition.name || 'token'} {memePosition.status || ''}</span>
+                  <span className="text-amber-100/80 num">{money(memePosition.initial_amount_usd)} in · entry {money(memePosition.entry_price_usd)} · trail {money(memePosition.trailing_stop_usd)}</span>
+                </p>
+              )}
+              {listingPaper.map((p, i) => (
+                <p key={`l${i}`} className="flex flex-wrap justify-between gap-x-3 gap-y-0.5 text-xs rounded-lg bg-cyan-950/40 border border-cyan-900 px-2.5 py-2">
+                  <span className="text-cyan-200 num font-bold">Listing paper · {p.symbol || p.candidate_id} {p.venue || ''}</span>
+                  <span className="text-cyan-100/80 num">{money(p.stake_usd)} @ {money(p.effective_entry_price)}</span>
+                </p>
+              ))}
+              {futuresPaper.map((p, i) => (
+                <p key={`f${i}`} className="flex flex-wrap justify-between gap-x-3 gap-y-0.5 text-xs rounded-lg bg-violet-950/40 border border-violet-900 px-2.5 py-2">
+                  <span className="text-violet-200 num font-bold">Futures paper · {p.instrument} {p.side || ''} {p.leverage ? `${p.leverage}×` : ''}</span>
+                  <span className="text-violet-100/80 num">{money(p.margin_usd)} margin @ {money(p.entry_price, 2)}</span>
                 </p>
               ))}
             </div>
@@ -669,7 +690,7 @@ export default function ExpertHome({ U, items, toggleStar, toggleAlert, notify, 
               </p>
             ))}
             {!U.journal?.length && <p className="text-slate-600">journal empty — nothing happened yet</p>}
-            <p className="text-slate-600 num">wallet={money(U.wallet, 2)} positions={positions.length} mode={U.operating_mode || '—'}</p>
+            <p className="text-slate-600 num">wallet={money(U.wallet, 2)} positions={positions.length + (memePosition ? 1 : 0) + listingPaper.length + futuresPaper.length} mode={U.operating_mode || '—'}</p>
           </div>
           <p className="mt-2 text-[10px] text-slate-500 px-1">Full record: Journal page.</p>
         </section>

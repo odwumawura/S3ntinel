@@ -119,6 +119,13 @@ export default function AutoChat({ go, notify, isStarred, toggleStar, lastSync, 
   const pending = U.pending;
   const wallet = U.wallet;
   const positions = U.positions || [];
+  /* Non-majors open paper positions (owner bug 2026-12-31): these were
+     invisible here — an ACTIVE meme moonbag read as "no positions". */
+  const memePosition = U.memePosition || null;
+  const listingPaper = U.listingPaper || [];
+  const futuresPaper = U.futuresPaper || [];
+  const openTradeCount = positions.length + (memePosition ? 1 : 0)
+    + listingPaper.length + futuresPaper.length;
 
   const push = (m) => setMsgs(prev => [...prev, m]);
   const scrollSoon = () => setTimeout(() => scrollRef.current?.scrollTo({ top: 99999, behavior: 'smooth' }), 60);
@@ -132,7 +139,7 @@ export default function AutoChat({ go, notify, isStarred, toggleStar, lastSync, 
     if (pending) intro.push({ from: 'bot', card: 'suggestion' });
     intro.push({ from: 'bot', text: pending
       ? `Your paper balance is ${money(wallet)}. Want me to explain the ${pending.symbol} idea, or show your positions?`
-      : `Your paper balance is ${money(wallet)} with ${positions.length} open trade${positions.length === 1 ? '' : 's'}. No suggestion is waiting — the engine is still watching the market. Ask me anything below.` });
+      : `Your paper balance is ${money(wallet)} with ${openTradeCount} open trade${openTradeCount === 1 ? '' : 's'}${memePosition ? ` — including your ${memePosition.symbol || 'meme'} meme paper trade` : ''}. No suggestion is waiting — the engine is still watching the market. Ask me anything below.` });
     setMsgs(intro);
     scrollSoon();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -150,6 +157,7 @@ export default function AutoChat({ go, notify, isStarred, toggleStar, lastSync, 
 
   function stopMathText() {
     const p = pending || positions[0];
+    if (!p && memePosition) return [{ from: 'bot', text: `Your ${memePosition.symbol || 'meme'} meme paper trade: ${money(memePosition.initial_amount_usd)} in @ ${money(memePosition.entry_price_usd)} entry, now ${money(memePosition.current_price_usd)}. The moonbag law sells half at 2× to return your stake, then trails the rest — trailing stop is ${money(memePosition.trailing_stop_usd)}${memePosition.capital_recovered ? ' (stake already recovered)' : ''}. The worker manages the exit and journals it.` }];
     if (!p) return [{ from: 'bot', text: 'No suggestion or open trade to do math on right now. When the engine prepares one, ask me again and I’ll show the size and worst-case loss.' }];
     const entry = Number(p.price ?? p.entry_price);
     const stop = Number(p.stop_loss ?? p.current_stop);
@@ -184,10 +192,12 @@ export default function AutoChat({ go, notify, isStarred, toggleStar, lastSync, 
       return [{ from: 'bot', text: 'I can’t pause the engine from here yet — there is no stop endpoint in this build. Your trading-type switches live in Settings, and meme trades always need your approval. Opening Settings:', action: { label: 'Open Settings', page: 'settings' } }];
     }
     if (t.includes('listing')) return [{ from: 'bot', text: `The listing watcher is ${U.listing?.enabled ? 'on' : 'ready but switched off at the server'}. ${U.listing?.recent_candidates?.length ? `Latest detection: ${U.listing.recent_candidates[0].symbol || U.listing.recent_candidates[0].title || 'an announcement'}.` : 'No candidates detected yet.'} Opening it for you:`, action: { label: 'Open Listings', page: 'listing' } }];
-    if (t.includes('meme') || t.includes('snipe') || t.includes('token')) return [{ from: 'bot', text: 'Memes always need your approval first — that rule never switches off. Here’s the scanner:', action: { label: 'Open Memes', page: 'memes' } }];
+    if (t.includes('meme') || t.includes('snipe') || t.includes('token')) return [{ from: 'bot', text: memePosition
+      ? `Memes always need your approval first — that rule never switches off. You currently have your ${memePosition.symbol || 'meme'} meme paper trade open (${money(memePosition.initial_amount_usd)} in @ ${money(memePosition.entry_price_usd)}, trailing stop ${money(memePosition.trailing_stop_usd)}). Here's the scanner:`
+      : 'Memes always need your approval first — that rule never switches off. Here’s the scanner:', action: { label: 'Open Memes', page: 'memes' } }];
     if (t.includes('watchlist') || t.includes('star')) return [{ from: 'bot', text: 'Your watchlist lives under the ★ button at the top — star any pair or token anywhere and it lands there. Opening it:', action: { label: 'Open Watchlist', page: 'watchlist' } }];
     if (t.includes('journal') || t.includes('activity') || t.includes('history') || t.includes('what happened')) return [{ from: 'bot', text: 'Here’s the plain-English record:', action: { label: 'Open Journal', page: 'journal' } }];
-    if (t.includes('hello') || t.includes('hi')) return [{ from: 'bot', text: `Hello. Paper balance ${money(wallet)}, ${positions.length} open trade${positions.length === 1 ? '' : 's'}${pending ? ', one suggestion waiting below' : ', nothing needs you right now'}. Ask me about positions, listings, or the suggestion anytime.` }];
+    if (t.includes('hello') || t.includes('hi')) return [{ from: 'bot', text: `Hello. Paper balance ${money(wallet)}, ${openTradeCount} open trade${openTradeCount === 1 ? '' : 's'}${memePosition ? ` (including your ${memePosition.symbol || 'meme'} meme trade)` : ''}${pending ? ', one suggestion waiting below' : ', nothing needs you right now'}. Ask me about positions, listings, or the suggestion anytime.` }];
     return [{ from: 'bot', text: 'I can explain a suggestion (try “why?”), do stop-loss math, show your positions, or open Listings / Memes / Journal / Watchlist. (Answers come from live engine state — a full AI chat layer arrives in a later phase.)' }];
   }
 
@@ -303,9 +313,12 @@ export default function AutoChat({ go, notify, isStarred, toggleStar, lastSync, 
                   BRIEFING · {new Date(now).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}
                 </p>
                 <ul className="mt-2 space-y-1.5 text-sm text-slate-200">
-                  <li>· Paper balance {money(wallet)} · {positions.length} open trade{positions.length === 1 ? '' : 's'}</li>
+                  <li>· Paper balance {money(wallet)} · {positions.length} open majors trade{positions.length === 1 ? '' : 's'}</li>
+                  {memePosition && <li>· Meme paper trade open: <b className="text-amber-300">{memePosition.symbol || 'token'}</b> · {money(memePosition.initial_amount_usd)} in</li>}
+                  {listingPaper.length > 0 && <li>· Listing paper positions: {listingPaper.length} open</li>}
+                  {futuresPaper.length > 0 && <li>· Futures paper positions: {futuresPaper.length} open</li>}
                   {tickAge && <li>· Last market check {tickAge}</li>}
-                  <li>· Listing watcher {U.listing?.enabled ? 'on' : 'off (server switch)'} · {U.listing?.recent_candidates?.length || 0} candidates seen</li>
+                  <li>· Listing watcher {U.listing?.enabled ? 'on' : 'off (server switch)'} · {U.listing?.candidate_counts?.detected ?? U.listing?.recent_candidates?.length ?? 0} candidates detected</li>
                   <li>· {pending ? `One suggestion waiting for your OK (${pending.symbol})` : 'No suggestion waiting — engine is watching'}</li>
                 </ul>
                 <button onClick={() => go('journal')} className="mt-3 min-h-[40px] px-3.5 rounded-xl bg-slate-800 border border-slate-700 text-xs font-bold text-cyan-200 inline-flex items-center gap-1.5">See journal <ArrowUpRight className="w-3.5 h-3.5" /></button>
@@ -317,13 +330,48 @@ export default function AutoChat({ go, notify, isStarred, toggleStar, lastSync, 
             if (m.card === 'positions') return bubble(
               <div className="rounded-2xl bg-slate-950/80 border border-slate-700 p-4 max-w-md w-full text-sm">
                 <p className="flex justify-between"><span className="text-slate-400">Paper balance</span><b className="text-white num">{money(wallet)}</b></p>
-                <p className="flex justify-between mt-1.5"><span className="text-slate-400">Open trades</span><b className="text-white num">{positions.length}</b></p>
+                <p className="flex justify-between mt-1.5"><span className="text-slate-400">Open trades</span><b className="text-white num">{openTradeCount}</b></p>
                 {positions.map((p, j) => (
                   <p key={j} className="flex justify-between mt-1.5 text-xs">
                     <span className="text-slate-400 num">{p.symbol} {p.side || ''}</span>
                     <span className="text-slate-300 num">{money(p.size_usd, 2)} @ {money(p.entry_price, 2)}</span>
                   </p>
                 ))}
+                {memePosition && (
+                  <>
+                    <p className="mt-3 text-[11px] font-extrabold tracking-widest text-amber-300">MEME PAPER POSITION</p>
+                    <p className="flex justify-between mt-1.5 text-xs">
+                      <span className="text-slate-200 font-bold num">{memePosition.symbol || memePosition.name || 'Meme token'}</span>
+                      <span className="text-slate-300 num">{money(memePosition.initial_amount_usd)} in @ {money(memePosition.entry_price_usd)}</span>
+                    </p>
+                    <p className="flex justify-between mt-1 text-xs">
+                      <span className="text-slate-400">Now {money(memePosition.current_price_usd)} · {memePosition.status || ''}{memePosition.capital_recovered ? ' · stake recovered' : ''}</span>
+                      <span className="text-slate-400 num">trail stop {money(memePosition.trailing_stop_usd)}</span>
+                    </p>
+                  </>
+                )}
+                {listingPaper.length > 0 && (
+                  <>
+                    <p className="mt-3 text-[11px] font-extrabold tracking-widest text-cyan-300">LISTING PAPER POSITIONS</p>
+                    {listingPaper.map((p, j) => (
+                      <p key={j} className="flex justify-between mt-1.5 text-xs">
+                        <span className="text-slate-300 num">{p.symbol || p.candidate_id} <span className="text-slate-500">{p.venue || ''}</span></span>
+                        <span className="text-slate-300 num">{money(p.stake_usd)} @ {money(p.effective_entry_price)}</span>
+                      </p>
+                    ))}
+                  </>
+                )}
+                {futuresPaper.length > 0 && (
+                  <>
+                    <p className="mt-3 text-[11px] font-extrabold tracking-widest text-violet-300">FUTURES PAPER POSITIONS</p>
+                    {futuresPaper.map((p, j) => (
+                      <p key={j} className="flex justify-between mt-1.5 text-xs">
+                        <span className="text-slate-300 num">{p.instrument} {p.side || ''} {p.leverage ? `${p.leverage}×` : ''}</span>
+                        <span className="text-slate-300 num">{money(p.margin_usd)} margin @ {money(p.entry_price, 2)}</span>
+                      </p>
+                    ))}
+                  </>
+                )}
                 {U.riskProfile && (
                   <p className="flex justify-between mt-1.5">
                     <span className="text-slate-400">Risk per trade</span>
@@ -383,7 +431,10 @@ export default function AutoChat({ go, notify, isStarred, toggleStar, lastSync, 
           </div>
           <dl className="mt-3 space-y-2 text-sm">
             <div className="flex justify-between"><dt className="text-slate-400">Paper balance</dt><dd className="font-bold text-white num">{money(wallet)}</dd></div>
-            <div className="flex justify-between"><dt className="text-slate-400">Open trades</dt><dd className="font-bold text-white num">{positions.length}</dd></div>
+            <div className="flex justify-between"><dt className="text-slate-400">Open trades</dt><dd className="font-bold text-white num">{openTradeCount}</dd></div>
+            {memePosition && <div className="flex justify-between"><dt className="text-amber-300/80">Meme paper</dt><dd className="font-bold text-amber-200 num">{memePosition.symbol || 'token'} · {money(memePosition.initial_amount_usd)}</dd></div>}
+            {listingPaper.length > 0 && <div className="flex justify-between"><dt className="text-cyan-300/80">Listing paper</dt><dd className="font-bold text-cyan-200 num">{listingPaper.length} open</dd></div>}
+            {futuresPaper.length > 0 && <div className="flex justify-between"><dt className="text-violet-300/80">Futures paper</dt><dd className="font-bold text-violet-200 num">{futuresPaper.length} open</dd></div>}
             <div className="flex justify-between"><dt className="text-slate-400">Waiting for you</dt><dd className={`font-bold num ${pending ? 'text-emerald-300' : 'text-slate-400'}`}>{pending ? `${pending.symbol} suggestion` : 'Nothing'}</dd></div>
             <div className="flex justify-between"><dt className="text-slate-400">Mode</dt><dd className="font-bold text-violet-300">{cap(U.operating_mode || 'copilot')}</dd></div>
           </dl>

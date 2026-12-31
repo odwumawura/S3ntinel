@@ -1199,3 +1199,73 @@ still labelled in the home views and ⌘K palette. Header measure
 switched to useLayoutEffect (no wrong-height first paint). SW
 cache v3 + registration.update() so stale shells purge. Suite
 unchanged 548 OK (no engine changes).
+
+### Open-position visibility: meme/listing/futures were invisible (2026-12-31 night)
+
+Owner: opened a meme coin paper trade, Autonomous chat answered
+"You have no open positions right now." Reproduced before fixing:
+engine state held `active_moonbag` ACTIVE while `_chat_context()`
+(the only facts the chat LLM may use) carried majors
+`active_positions` only — the model answered truthfully from an
+incomplete snapshot. The same blind spot existed on every
+dashboard surface (all read majors positions only), and the
+Memes page showed no live moonbag position at all. Fix:
+`/api/status` now carries fail-soft `meme_position` (allowlisted
+slice of active_moonbag, open statuses ACTIVE/FREE_MOONBAG only),
+`listing_paper_positions` and `futures_paper_positions`;
+`_chat_context()` carries the same three plus a system rule that
+any of them present means positions ARE open. Dashboard maps them
+into state with a client-side open-status gate and renders them
+in the chat briefing/card/intro, the At-a-glance panel, Copilot's
+"Your money", Expert's Open positions (whose empty state falsely
+claimed "nothing is being hidden"), the sidebar paper card, and a
+new "Your open meme paper trade" card on the Memes page. Majors
+exposure maths stays majors-only by design (separate sleeves,
+labelled now). Regression tests: context + HTTP payloads incl.
+CLOSED/corrupt shapes and per-source fail-soft (8 tests). Repro
+script flips from BUG REPRODUCED to position-visible. Suite 556 OK.
+
+### Deep audit follow-up: silent notifications + chat-context gaps (2026-12-31 night)
+
+Owner: "What else??? please investigate" after the positions fix.
+Reproduced-first audit (script flips every item from CONFIRMED GAP
+to CLEAR after fixes): (A) The notifications inbox silently dropped
+MEME_AUTO_ENTRY (Autonomous + season auto meme trades — Telegram
+cards exist, inbox had nothing), FUTURES_OPENED/CLOSED and funding
+carry events. Builders added for all five; MEME_SNIPE_ENTERED is
+deliberately unmapped (executor logs it on every lane alongside a
+richer lane event — mapping it would double-notify). Season auto
+entries surface labelled as season evidence in the pull inbox;
+Telegram stays digest-only per B2. (B) Journal summary mixing
+investigated and CLEAR by design (majors POSITION_CLOSED only;
+futures/season/shadow excluded) — pinned by test. (C) Chat
+context gained: listing recent candidates + paper counts (health
+had them, chat didn't), majors_tick timing slice, price alerts
+(active + fired count), enabled trading types, season state, and
+notifications_unread (computed from the same journal read as
+recent_activity); recent_activity symbol now falls back to
+instrument/token. All fail-soft per slice, allowlisted fields.
+(D) Dashboard local answers: briefing listing count now uses
+candidate_counts.detected (was the last-8 recent list labelled
+"candidates seen" — a false undercount once detections pass 8);
+meme intent mentions the open meme trade; stop-loss math answers
+with the moonbag trailing-stop rule when only a meme trade is
+open. Cleared without change: Telegram auto-entry cards exist,
+journal summary isolation, manual snipe notifications. Suite 566 OK.
+
+### Memes page: scan tiles on-demand, hunt auto-loads top 5, copy de-revealed (2026-12-31 night)
+
+Owner screenshots of the Memes page: (1) the pre-scan tiles
+(Safety light "No scan yet", Liquidity/Contract safety "Unknown")
+are dead space — removed; tiles now render only with a completed
+scan's real numbers. (2) Trending hunt auto-loads on page open
+(top 5 shown, Hunt button remains as refresh). (3) User-copy
+rule restated by owner — modes are for users, devs read docs:
+removed the tracked-tokens registry footnote, the "(same ⭐ as
+Telegram)" header, the Telegram/registry empty-state wording,
+the hunt footnote about device-vs-shared stars, "engine audits
+boosted tokens" mechanism copy, and "worker manages exits"
+wording on the new open-trade card. Replacement copy is plain
+user language; safety honesty kept ("nothing is pre-approved",
+approval-first). Verified in built chunk: revealing strings
+absent, top-5 slice present. No engine changes.
