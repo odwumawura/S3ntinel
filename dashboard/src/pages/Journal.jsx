@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Download, RefreshCw, ScrollText } from 'lucide-react';
-import { dateTimeOf, eventGroup, eventLabel, money, num, signedMoney, timeOfDay } from '../utils/format';
+import { HISTORY_KINDS, dateTimeOf, eventGroup, eventLabel, kindLabel, money, num, reasonLabel, signedMoney, timeOfDay } from '../utils/format';
 import { api, errText } from '../api';
-import { EmptyNote, FreshChip, GlossaryTerm, card } from '../components/ui';
+import { EmptyNote, ErrorNote, FreshChip, GlossaryTerm, card } from '../components/ui';
 import { EquityChart, usePullRefresh } from '../components/charts';
 
 const TAG_CLS = {
@@ -33,6 +33,44 @@ function fmtHold(seconds) {
   const h = Math.floor(m / 60);
   if (h < 48) return `${h}h ${m % 60}m`;
   return `${Math.floor(h / 24)}d ${h % 24}h`;
+}
+
+const KIND_CLS = {
+  majors: 'text-cyan-300',
+  meme: 'text-amber-300',
+  listing: 'text-violet-300',
+  futures: 'text-sky-300',
+  shadow: 'text-slate-400',
+};
+
+// Price formatting that survives meme-scale numbers (no $0.00 lies).
+function px(v) {
+  if (v == null) return '—';
+  const a = Math.abs(v);
+  return money(v, a < 0.01 ? 8 : a < 1 ? 4 : 2);
+}
+
+function tradeDetail(t) {
+  const parts = [];
+  if (t.entry_price != null && t.exit_price != null) {
+    parts.push(`${px(t.entry_price)} → ${px(t.exit_price)}`);
+  } else if (t.exit_price != null) {
+    parts.push(`exit ${px(t.exit_price)}`);
+  }
+  if (t.size_usd != null) parts.push(`${money(t.size_usd, 2)} size`);
+  if (t.kind === 'futures') {
+    if (t.leverage != null) parts.push(`${num(t.leverage, 1)}×`);
+    if (t.margin_usd != null) parts.push(`${money(t.margin_usd, 2)} margin`);
+    if (t.fees_usd != null) parts.push(`fees ${money(t.fees_usd, 2)}`);
+    if (t.funding_usd != null) parts.push(`funding ${signedMoney(t.funding_usd)}`);
+    if (t.liquidation) parts.push('liquidated');
+  }
+  if (t.kind === 'shadow' && t.sleeve) parts.push(`sleeve ${String(t.sleeve)}`);
+  if (t.season) parts.push('season evidence');
+  if (t.venue) parts.push(String(t.venue).toLowerCase());
+  const r = reasonLabel(t.reason);
+  if (r) parts.push(r);
+  return parts.join(' · ');
 }
 
 /* Phase A2: deterministic reflection — postmortems + weekly digest
@@ -117,18 +155,34 @@ function ReflectionCard() {
 
 export default function JournalPage({ U, lastSync, now, onRefresh, refreshAll, notify }) {
   const [filter, setFilter] = useState('ALL');
+  const [kindFilter, setKindFilter] = useState('ALL');
+  const [hist, setHist] = useState(null);
+  const [histError, setHistError] = useState(null);
+  const loadHist = () => {
+    setHistError(null);
+    api.tradeHistory()
+      .then(h => { setHist(h); setHistError(null); })
+      .catch(e => setHistError(errText(e, 'Trade history unavailable.')));
+  };
+  useEffect(() => { loadHist(); }, []);
   const pull = usePullRefresh(refreshAll);
   const rows = (U.journal || []).filter(j => filter === 'ALL' || eventGroup(j.event) === filter.replace('Decisions', 'Decision').replace('Trades', 'Trade').replace('System', 'Update'));
   const s = U.journalSummary || {};
   const curve = s.equity_curve || [];
   const totalPnl = (Number(s.total_pnl_usd) || 0) + (Number(s.meme_pnl_usd) || 0);
   const closedAll = (s.closed_trades || 0) + (s.meme_closed_trades || 0);
+  const histTrades = hist?.trades || [];
+  const histAggs = hist?.aggregates || {};
+  const histKinds = Object.keys(HISTORY_KINDS).filter(k => histAggs[k]);
+  const shownTrades = (kindFilter === 'ALL' ? histTrades : histTrades.filter(t => t.kind === kindFilter)).slice(0, 100);
 
   function exportMd() {
     const lines = (U.journal || []).map(j =>
       `- ${dateTimeOf(j.timestamp)} [${eventGroup(j.event)}] ${eventLabel(j.event)}${rowDetail(j) ? ` — ${rowDetail(j)}` : ''} (${j.event})`);
     const md = `# S3ntinel journal — exported ${new Date(now).toUTCString()}\n\n` +
-      `Closed paper trades: ${closedAll} · Total PnL: ${signedMoney(totalPnl)} · Expectancy/trade (majors): ${s.closed_trades ? signedMoney(s.expectancy_usd) : '—'}\n\n` +
+      (hist
+        ? `Closed trades (all modes): ${hist.total_trades} · Total PnL (all modes): ${signedMoney(hist.total_net_pnl_usd)} · Expectancy/trade (majors): ${s.closed_trades ? signedMoney(s.expectancy_usd) : '—'}\n\n`
+        : `Closed (majors + meme): ${closedAll} · Total PnL (majors + meme): ${signedMoney(totalPnl)} · Expectancy/trade (majors): ${s.closed_trades ? signedMoney(s.expectancy_usd) : '—'}\n\n`) +
       (lines.length ? lines.join('\n') : 'No entries yet.');
     const url = URL.createObjectURL(new Blob([md], { type: 'text/markdown' }));
     const a = document.createElement('a');
@@ -154,13 +208,13 @@ export default function JournalPage({ U, lastSync, now, onRefresh, refreshAll, n
       </div>
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-center">
-        {[['Closed paper trades', closedAll ? String(closedAll) : '0'],
-          ['Expectancy / trade', s.closed_trades ? signedMoney(s.expectancy_usd) : '—'],
+        {[['Closed (majors + meme)', closedAll ? String(closedAll) : '0'],
+          ['Expectancy / trade (majors)', s.closed_trades ? signedMoney(s.expectancy_usd) : '—'],
           ['Win rate (majors)', s.closed_trades ? `${num(s.win_rate_pct, 1)}%` : '—'],
-          ['Total PnL (all)', closedAll ? signedMoney(totalPnl) : '—']].map(([k, v]) => (
+          ['Total PnL (majors + meme)', closedAll ? signedMoney(totalPnl) : '—']].map(([k, v]) => (
           <div key={k} className="rounded-2xl bg-slate-900/80 border border-slate-800 py-3 px-2">
             <p className="text-[10px] uppercase tracking-widest text-slate-500 inline-flex items-center">
-              {k === 'Expectancy / trade' ? <><GlossaryTerm term="expectancy">Expectancy</GlossaryTerm><span className="-ml-1">/ trade</span></> : k}
+              {k.startsWith('Expectancy') ? <><GlossaryTerm term="expectancy">Expectancy</GlossaryTerm><span className="-ml-1">/ trade (majors)</span></> : k}
             </p>
             <p className="text-lg font-extrabold text-white num mt-0.5">{v}</p>
           </div>
@@ -174,7 +228,7 @@ export default function JournalPage({ U, lastSync, now, onRefresh, refreshAll, n
       )}
 
       <section className={card}>
-        <h2 className="text-sm font-extrabold text-white tracking-wide">Equity curve <span className="text-slate-500 font-bold">(cumulative closed-trade PnL)</span></h2>
+        <h2 className="text-sm font-extrabold text-white tracking-wide">Equity curve <span className="text-slate-500 font-bold">(majors + meme, cumulative)</span></h2>
         {curve.length > 0 ? (
           <div className="mt-3">
             <EquityChart curve={curve} />
@@ -184,6 +238,65 @@ export default function JournalPage({ U, lastSync, now, onRefresh, refreshAll, n
           <p className="mt-3 text-xs text-slate-500 leading-relaxed">
             The curve appears after the first closed paper trade — it is drawn only from real closes, never seeded.
           </p>
+        )}
+      </section>
+
+      <section className={card}>
+        <h2 className="text-sm font-extrabold text-white tracking-wide">Trade history — all modes</h2>
+        <p className="mt-0.5 text-[11px] text-slate-500 leading-relaxed">
+          Every closed trade the bot has taken — majors, meme, listing, futures paper and shadow research.
+          Shadow trades are paper research only; they never count toward live-trading gates.
+          {hist && hist.available ? ` · ${hist.total_trades} closed · net ${signedMoney(hist.total_net_pnl_usd)} (all modes)` : ''}
+        </p>
+        {hist === null && !histError && <p className="mt-3 text-xs text-slate-400 inline-flex items-center gap-2"><RefreshCw className="w-4 h-4 animate-spin text-cyan-300" /> Loading trade history…</p>}
+        {histError && <div className="mt-3"><ErrorNote titleText="Trade history unavailable." body={histError} onRetry={loadHist} /></div>}
+        {hist && !histError && hist.available === false && <div className="mt-3"><ErrorNote titleText="Trade history unavailable." body="The engine could not read the journal." onRetry={loadHist} /></div>}
+        {hist && hist.available && hist.total_trades === 0 && (
+          <p className="mt-3 text-xs text-slate-500 leading-relaxed">No closed trades yet in any mode — this list builds itself from real closes as paper trades finish. Nothing is seeded.</p>
+        )}
+        {hist && hist.available && hist.total_trades > 0 && (
+          <>
+            <div className="mt-3 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 text-center">
+              {histKinds.map(k => {
+                const a = histAggs[k];
+                return (
+                  <div key={k} className="rounded-xl bg-slate-950/70 border border-slate-800 py-2 px-1">
+                    <p className={`text-[10px] uppercase tracking-widest font-bold ${KIND_CLS[k] || 'text-slate-400'}`}>{kindLabel(k)}</p>
+                    <p className="text-sm font-extrabold text-white num mt-0.5">{a.count} closed</p>
+                    <p className={`text-xs font-bold num ${a.net_pnl_usd >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>{signedMoney(a.net_pnl_usd)}</p>
+                    <p className="text-[10px] text-slate-500 num">avg {signedMoney(a.avg_pnl_usd)}</p>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="mt-3 flex flex-wrap gap-1.5" role="group" aria-label="Trade history filter">
+              {['ALL', ...histKinds].map(k => (
+                <button key={k} onClick={() => setKindFilter(k)} aria-pressed={kindFilter === k}
+                  className={`min-h-[44px] px-4 rounded-full text-xs font-bold border ${kindFilter === k ? 'bg-cyan-500 text-slate-950 border-cyan-400' : 'bg-slate-800 text-slate-300 border-slate-700'}`}>
+                  {k === 'ALL' ? 'All modes' : kindLabel(k)}
+                </button>
+              ))}
+            </div>
+            <div className="mt-3 space-y-2">
+              {shownTrades.map((t, i) => (
+                <div key={i} className="flex gap-3 rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-3">
+                  <span className="text-xs text-slate-500 num w-10 shrink-0 pt-0.5">{timeOfDay(t.closed_at)}</span>
+                  <span className={`text-[10px] font-extrabold uppercase tracking-wider w-[70px] shrink-0 pt-0.5 ${KIND_CLS[t.kind] || 'text-slate-400'}`}>{kindLabel(t.kind)}</span>
+                  <span className="flex-1 min-w-0">
+                    <span className="block text-sm font-bold text-slate-100 num truncate">{t.symbol}{t.side ? <span className="text-slate-400 font-semibold"> · {String(t.side).toLowerCase()}</span> : null}</span>
+                    <span className="block text-xs text-slate-500 num leading-relaxed">{tradeDetail(t) || '—'}</span>
+                  </span>
+                  <span className="text-right shrink-0">
+                    <span className={`block text-sm font-extrabold num ${t.pnl_usd >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>{signedMoney(t.pnl_usd)}</span>
+                    <span className="block text-[10px] text-slate-500 num">{dateTimeOf(t.closed_at)}</span>
+                  </span>
+                </div>
+              ))}
+            </div>
+            {shownTrades.length < (kindFilter === 'ALL' ? hist.total_trades : (histAggs[kindFilter]?.count || 0)) && (
+              <p className="mt-2 text-[11px] text-slate-500">Showing the latest {shownTrades.length} — export the journal (.md) above for the full record.</p>
+            )}
+          </>
         )}
       </section>
 
@@ -197,6 +310,8 @@ export default function JournalPage({ U, lastSync, now, onRefresh, refreshAll, n
       </div>
 
       <section className={card}>
+        <h2 className="text-sm font-extrabold text-white tracking-wide">Activity log</h2>
+        <p className="mt-0.5 mb-3 text-[11px] text-slate-500 leading-relaxed">Raw engine events, newest first — decisions, trades and system updates, not just closes.</p>
         <div className="space-y-2">
           {rows.length === 0 && <EmptyNote icon={ScrollText} titleText="Nothing in this view" body="The journal only shows things that actually happened." />}
           {rows.map((j, i) => {

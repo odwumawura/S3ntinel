@@ -306,7 +306,7 @@ function BacktestLiveCard() {
   );
 }
 
-export default function ExpertHome({ U, items, toggleStar, toggleAlert, notify, online, lastSync, now, onRefresh, refreshAll }) {
+export default function ExpertHome({ U, items, toggleStar, toggleAlert, notify, online, lastSync, now, onRefresh, refreshAll, go }) {
   const [tf, setTf] = useState('1h');
   const [density, setDensity] = useState('comfortable');
   const [hot, setHot] = useState(null);
@@ -692,7 +692,7 @@ export default function ExpertHome({ U, items, toggleStar, toggleAlert, notify, 
             {!U.journal?.length && <p className="text-slate-600">journal empty — nothing happened yet</p>}
             <p className="text-slate-600 num">wallet={money(U.wallet, 2)} positions={positions.length + (memePosition ? 1 : 0) + listingPaper.length + futuresPaper.length} mode={U.operating_mode || '—'}</p>
           </div>
-          <p className="mt-2 text-[10px] text-slate-500 px-1">Full record: Journal page.</p>
+          <p className="mt-2 text-[10px] text-slate-500 px-1">Full record: every closed trade (all modes) lives on the Journal page.{go && <button onClick={() => go('journal')} className="ml-1 underline underline-offset-2 text-cyan-300 font-bold">Open trade history</button>}</p>
         </section>
       </div>
 

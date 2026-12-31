@@ -110,7 +110,9 @@ export const EVENT_GROUPS = {
     'OPERATING_MODE_CHANGED', 'TYPE_SETTINGS_CHANGED', 'RISK_PROFILE_UPDATED',
     'MEME_APPROVAL_GRANTED'],
   Trades: ['POSITION_OPENED', 'POSITION_CLOSED', 'MOONBAG_SNIPE_OPENED',
-    'MOONBAG_CAPITAL_RECOVERED', 'MOONBAG_EXITED', 'MANUAL_ENTRY_OPENED'],
+    'MOONBAG_CAPITAL_RECOVERED', 'MOONBAG_EXITED', 'MANUAL_ENTRY_OPENED',
+    'LISTING_EXITED', 'SHADOW_EXITED', 'FUTURES_CLOSED',
+    'FUTURES_OPENED', 'FUNDING_CARRY_OPENED'],
 };
 
 export const eventGroup = (e) => {
@@ -127,3 +129,32 @@ export const shortAddr = (a) => {
 
 export const pairLabel = (sym) =>
   sym ? String(sym).replace(/USDT$/, '/USDT').replace('USDT', 'USDT') : '—';
+
+// Owner UX ask: funds visible everywhere + history of all trades.
+// Shared by Journal / Memes / listing surfaces so the lanes read
+// identically everywhere (labelled by kind, never conflated).
+export const HISTORY_KINDS = {
+  majors: 'Majors',
+  meme: 'Meme',
+  listing: 'Listing',
+  futures: 'Futures paper',
+  shadow: 'Shadow research',
+};
+
+export const kindOfTrade = (t) => {
+  if (t && typeof t === 'object' && t.kind) return t.kind;
+  return 'majors';
+};
+
+export const kindLabel = (kind) =>
+  HISTORY_KINDS[kind] || HISTORY_KINDS.majors;
+
+// Short human reason text for a closed-trade row.
+export const reasonLabel = (reason) => {
+  if (!reason) return null;
+  if (reason === 'horizon_expired') return 'held full term';
+  if (reason === 'trailing_stop') return 'trailing stop';
+  if (reason === 'manual_exit') return 'manual';
+  if (reason === 'liquidation') return 'liquidated';
+  return String(reason).replace(/_/g, ' ');
+};

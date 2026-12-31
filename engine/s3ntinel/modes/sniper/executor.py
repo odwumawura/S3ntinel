@@ -375,6 +375,15 @@ class MoonbagSniperExecutor:
 
             event = {
                 "action": "MOONBAG_EXITED",
+                # Identity fields (deep-audit): exit rows previously
+                # carried no symbol/address, so trade history could
+                # not say WHICH token closed.
+                "symbol": pos.symbol, "token": pos.symbol,
+                "address": pos.token_address,
+                "entry_price_usd": pos.entry_price_usd,
+                "exit_price_usd": current_price_usd,
+                "initial_amount_usd": pos.initial_amount_usd,
+                "exit_reason": "trailing_stop",
                 "message": f"Trailing stop triggered for {pos.symbol} @ ${current_price_usd:.8f}. Net profit: ${net_profit_usd:+.2f} (after {slip_pct:.2f}% slippage + {fee_pct:.2f}% fees)",
                 "net_profit_usd": net_profit_usd,
                 "paper_slippage_pct": slip_pct,

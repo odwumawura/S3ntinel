@@ -634,6 +634,11 @@ export default function App() {
               <Star className={`w-[18px] h-[18px] lg:w-5 lg:h-5 ${starCount ? 'fill-amber-300' : ''}`} />
               {starCount > 0 && <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-amber-400 text-slate-950 text-[10px] font-extrabold inline-flex items-center justify-center num">{starCount > 99 ? '99+' : starCount}</span>}
             </button>
+            <button onClick={() => go('journal')} aria-label={`Paper funds ${money(data.wallet)} — open trade history`} title="Paper funds — tap for trade history"
+              className="min-h-[44px] px-2.5 sm:px-3 rounded-xl bg-slate-900 border border-slate-700 text-slate-200 inline-flex items-center gap-1.5 hover:border-cyan-500">
+              <Wallet className="w-4 h-4 text-emerald-300 shrink-0" />
+              <span className="text-xs font-extrabold num">{money(data.wallet)}</span>
+            </button>
             <span className="inline-flex">
               <button onClick={() => setNotifOpen(o => !o)} aria-label={`Notifications, ${notifs.unread} unread`} aria-expanded={notifOpen}
                 className="relative min-h-[44px] min-w-[44px] lg:min-h-[48px] lg:min-w-[48px] rounded-xl bg-slate-900 border border-slate-700 text-slate-300 inline-flex items-center justify-center hover:border-cyan-500">
@@ -740,7 +745,7 @@ export default function App() {
               )}
               {page === 'home' && mode === 'expert' && (
                 <ExpertHome U={U} items={items} toggleStar={toggleStar} toggleAlert={toggleAlert}
-                  notify={notify} online={online} lastSync={lastSync} now={now} onRefresh={refreshAll} refreshAll={refreshAll} />
+                  notify={notify} online={online} lastSync={lastSync} now={now} onRefresh={refreshAll} refreshAll={refreshAll} go={go} />
               )}
               {page === 'memes' && (
                 <MemesPage U={U} items={items} toggleStar={toggleStar} notify={notify}
