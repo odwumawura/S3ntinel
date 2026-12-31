@@ -435,6 +435,19 @@ market speed from day one.
   gate), inside the season sleeve's risk rules (B2 defines them;
   Autonomous hard-limit discipline by default). Recorded in §3,
   §8(a), and §14-B2. Season mode itself remains slice B2, next up.
+- **2026-12-31 (evening, later):** owner says go for B2. **Training
+  Season shipped** (§3/§11/§14-B2): engine-owned `season_state.json`
+  (start/end/day counters, lifecycle via `/api/season/*`, 409 guards,
+  Settings card); $1,000 virtual sleeve accounted purely from
+  season-stamped journal rows; journal stamps `season`/`season_day`
+  on every row while active and the trading summaries, meme gate,
+  and Reflection all exclude season rows (evidence never counts as
+  gate/wallet performance); season memes auto-fire in any operating
+  mode under the Autonomous hard limits tagged `SEASON_AUTO`,
+  digest-only (no per-trade cards — digest computed on read);
+  Day-30 verdicts per strategy (expectancy/count/label:
+  graduate/kill/flat/insufficient) frozen into state + journal at
+  season end. 16 new tests; suite 335 OK.
 
 This doc is the living Trading-AI plan until the owner declares it
 frozen and green-lights build slices (§8 order, §9 sequencing).

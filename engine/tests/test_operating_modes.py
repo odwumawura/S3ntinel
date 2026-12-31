@@ -358,15 +358,44 @@ class TestOperatingModeAPI(unittest.TestCase):
                                            "amount_usd": 5.0, "approval_token": token})
             self.assertEqual(code, 200, payload)
             self.assertIn("position", payload)
-            # replay: token burned
+            # replay: slot now occupied → 409 before token check
+            # (hardening: slot guard precedes consume; the burned
+            # token is only reached once the slot is free — see
+            # test_sniper_slot_occupied_token_not_burned).
             code, payload = self._request("POST", "/api/sniper/execute",
                                           {"address": "MintA1111111111111111111111111111111111",
                                            "amount_usd": 5.0, "approval_token": token})
-            self.assertEqual(code, 403)
-            self.assertEqual(payload["error"], "meme_approval_required")
+            self.assertEqual(code, 409)
+            self.assertEqual(payload["error"], "slot_occupied")
         granted = [e for e in self._journal_entries() if e["event"] == "MEME_APPROVAL_GRANTED"]
         self.assertEqual(len(granted), 1)
         self.assertNotIn("approval_token", json.dumps(granted))  # token never journalled
+
+    def test_sniper_slot_occupied_token_not_burned(self):
+        # Hardening: with a moonbag already open, execute refuses
+        # 409 slot_occupied WITHOUT burning the approval token, so
+        # the same token succeeds once the slot frees.
+        with mock.patch("s3ntinel.modes.sniper.executor.scan_onchain_token",
+                        return_value=self._meme_report()):
+            _, payload = self._request("POST", "/api/sniper/approve",
+                                       {"address": "MintA1111111111111111111111111111111111", "amount_usd": 5.0})
+            token = payload["approval_token"]
+            state = self._state()
+            state["active_moonbag"] = {"symbol": "OLD", "status": "ACTIVE"}
+            _write_state(self.state_file, state)
+            code, payload = self._request("POST", "/api/sniper/execute",
+                                          {"address": "MintA1111111111111111111111111111111111",
+                                           "amount_usd": 5.0, "approval_token": token})
+            self.assertEqual(code, 409, payload)
+            self.assertEqual(payload["error"], "slot_occupied")
+            # Slot frees → the SAME token still works (not burned).
+            state = self._state()
+            state["active_moonbag"] = None
+            _write_state(self.state_file, state)
+            code, payload = self._request("POST", "/api/sniper/execute",
+                                          {"address": "MintA1111111111111111111111111111111111",
+                                           "amount_usd": 5.0, "approval_token": token})
+            self.assertEqual(code, 200, payload)
 
     def test_sniper_wrong_address_mismatch_then_retry_ok(self):
         with mock.patch("s3ntinel.modes.sniper.executor.scan_onchain_token",
@@ -636,6 +665,23 @@ class TestMemeAutoEntryDecision(unittest.TestCase):
         # One cent of exposure over the cap denies.
         self.assertFalse(self._base(
             auto_exposure_today_usd=20.01)["allowed"])
+
+    def test_season_lane_allows_non_autonomous_modes(self):
+        # B2: an active Training Season unlocks the auto lane in any
+        # operating mode (season memes auto-fire as tagged evidence);
+        # without an active season, Co-Pilot/Expert still deny.
+        self.assertTrue(self._base(operating_mode="copilot",
+                                   season_active=True)["allowed"])
+        self.assertTrue(self._base(operating_mode="expert",
+                                   season_active=True)["allowed"])
+        d = self._base(operating_mode="copilot", season_active=False)
+        self.assertFalse(d["allowed"])
+        self.assertIn(op.REASON_AUTO_MODE, d["reasons"])
+        # Season does not waive the other hard limits.
+        d = self._base(operating_mode="copilot", season_active=True,
+                       effective_mode="live")
+        self.assertFalse(d["allowed"])
+        self.assertIn(op.REASON_AUTO_LIVE, d["reasons"])
 
     def test_multiple_breaches_all_reported(self):
         d = self._base(operating_mode="copilot", kill_switch=True,

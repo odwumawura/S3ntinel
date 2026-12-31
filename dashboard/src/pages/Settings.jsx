@@ -44,6 +44,31 @@ export default function SettingsPage({ U, mode, setModeRequest, toggleTypesReque
   const [savingRisk, setSavingRisk] = useState(false);
   const [savedPresets, setSavedPresets] = useState(() => loadJson('s3ntinel.riskPresets', []));
   const [feed, setFeed] = useState({ phase: 'idle', data: null, error: null });
+  const [season, setSeason] = useState({ phase: 'idle', data: null, error: null, busy: false });
+
+  const loadSeason = async () => {
+    try {
+      const data = await api.seasonStatus();
+      setSeason((s) => ({ ...s, phase: 'done', data, error: null }));
+    } catch (e) {
+      setSeason((s) => ({ ...s, phase: 'error', data: null, error: errText(e, 'Season status failed.') }));
+    }
+  };
+
+  useEffect(() => { loadSeason(); }, []);
+
+  const seasonAction = async (which) => {
+    setSeason((s) => ({ ...s, busy: true, error: null }));
+    try {
+      if (which === 'start') await api.seasonStart(); else await api.seasonEnd();
+      notify?.(which === 'start' ? 'Training Season started — $1,000 virtual sleeve.' : 'Season ended — verdicts frozen from the journal.');
+      await loadSeason();
+    } catch (e) {
+      setSeason((s) => ({ ...s, error: errText(e, 'Season action failed.') }));
+    } finally {
+      setSeason((s) => ({ ...s, busy: false }));
+    }
+  };
 
   const profile = U.riskProfile;
   useEffect(() => {
@@ -139,8 +164,69 @@ export default function SettingsPage({ U, mode, setModeRequest, toggleTypesReque
       )}
 
       <section className={card}>
+        <h2 className={title}>\uD83C\uDF31 Training Season</h2>
+        <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+          A 30-day evidence run on a separate $1,000 virtual sleeve (your trading wallet is untouched).
+          Majors run Autonomous inside the sleeve, listings auto-run, and memes auto-fire as tagged
+          <code> season-evidence</code> — never counted toward the human-approved meme gate. Season trades
+          send no per-trade alerts; this card is the digest. Ending the season freezes Day-30 verdicts
+          (expectancy · trades · verdict per strategy) from the journal.
+        </p>
+        {season.phase === 'error' && <p className="text-xs font-bold text-rose-300 mt-2" role="alert">{season.error}</p>}
+        {season.data && season.data.available === false && (
+          <p className="text-xs text-slate-400 mt-2">Season data unavailable ({season.data.error_type || 'unknown error'}).</p>
+        )}
+        {season.data?.season && (() => {
+          const s = season.data.season;
+          const d = season.data.digest || {};
+          const fmt = (v) => (v == null ? '—' : `$${Number(v).toFixed(2)}`);
+          return (
+            <div className="mt-3">
+              <dl className="rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-2.5 space-y-1.5 text-xs">
+                {[
+                  ['Status', s.active ? `Active — Day ${s.day ?? '—'} of ${s.season_length_days} (${s.days_remaining ?? '—'} left)` : (s.ended_at ? 'Ended — verdicts frozen below' : 'Not started')],
+                  ['Sleeve equity (virtual)', fmt(d.sleeve_equity_usd)],
+                  ['Season P&L', fmt(d.season_pnl_usd)],
+                  ['Closed trades / expectancy', `${d.closed_trades ?? '—'} · ${fmt(d.expectancy_usd)}`],
+                  ['Per strategy', Object.entries(d.by_strategy || {}).map(([k, v]) => `${k}: ${v}`).join(' · ') || '—'],
+                ].map(([k, v]) => (
+                  <div key={k} className="flex justify-between gap-3">
+                    <dt className="text-slate-500 shrink-0">{k}</dt>
+                    <dd className="font-bold text-slate-200 num text-right">{v}</dd>
+                  </div>
+                ))}
+              </dl>
+              {s.verdicts?.strategies && (
+                <dl className="mt-2 rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-2.5 space-y-1.5 text-xs">
+                  {Object.entries(s.verdicts.strategies).map(([name, v]) => (
+                    <div key={name} className="flex justify-between gap-3">
+                      <dt className="text-slate-500 shrink-0">{name}</dt>
+                      <dd className="font-bold text-slate-200 num text-right">{v.trades} trades · {fmt(v.expectancy_usd)} · <b>{String(v.verdict).replaceAll('_', ' ')}</b></dd>
+                    </div>
+                  ))}
+                </dl>
+              )}
+              <div className="mt-3 flex gap-2">
+                {!s.active && (
+                  <button type="button" className={btnGhost} disabled={!online || season.busy} onClick={() => seasonAction('start')}>
+                    {season.busy ? 'Working…' : 'Start Training Season'}
+                  </button>
+                )}
+                {s.active && (
+                  <button type="button" className={btnGhost} disabled={!online || season.busy} onClick={() => seasonAction('end')}>
+                    {season.busy ? 'Working…' : 'End season + freeze verdicts'}
+                  </button>
+                )}
+                <button type="button" className={btnGhost} disabled={season.busy} onClick={loadSeason}>Refresh</button>
+              </div>
+            </div>
+          );
+        })()}
+      </section>
+
+      <section className={card}>
         <h2 className={title}>Operating mode</h2>
-        <p className="text-xs text-slate-500 mt-1 leading-relaxed">This changes your home screen instantly. Meme trades always ask for your approval first — in every mode. The engine validates and records every change.</p>
+        <p className="text-xs text-slate-500 mt-1 leading-relaxed">This changes your home screen instantly. Meme trades ask for your approval first — except inside the hard limits in Autonomous mode, and automatically as tagged evidence during a Training Season. The engine validates and records every change.</p>
         <div className="mt-4 grid gap-3 md:grid-cols-3" role="radiogroup" aria-label="Operating mode">
           {Object.entries(MODES_UI).map(([id, m]) => {
             const Icon = m.icon;

@@ -68,6 +68,9 @@ export const api = {
   memeGate: () => get('/api/meme/gate'),
   learner: () => get('/api/brain/learning'),
   reflection: () => get('/api/reflection/report'),
+  seasonStatus: () => get('/api/season/status'),
+  seasonStart: () => post('/api/season/start', {}),
+  seasonEnd: () => post('/api/season/end', {}),
 
   sniperScan: (address) => post('/api/sniper/scan', { address }),
   sniperApprove: (address, amount_usd) => post('/api/sniper/approve', { address, amount_usd }),
