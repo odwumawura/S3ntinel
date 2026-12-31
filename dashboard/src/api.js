@@ -75,6 +75,8 @@ export const api = {
   researchStatus: () => get('/api/research/status'),
   researchCreateHypothesis: (statement, detector) => post('/api/research/hypothesis', { statement, detector }),
   researchTransition: (id, action) => post('/api/research/hypothesis/transition', { id, action }),
+  smartMoneyStatus: () => get('/api/smartmoney/status'),
+  smartMoneyWallets: (action, address, label) => post('/api/smartmoney/wallets', { action, address, label }),
 
   sniperScan: (address) => post('/api/sniper/scan', { address }),
   sniperApprove: (address, amount_usd) => post('/api/sniper/approve', { address, amount_usd }),
