@@ -202,7 +202,8 @@ def evaluate_copy_trade(c: DetectorCandidate) -> tuple[bool, list[str], float]:
         r.append(f"1h {c.price_change_1h_pct:+.1f}% below {MAX_1H_DRAWDOWN_PCT:.0f}% "
                  f"(falling knife)")
     exp_sol = c.smart_wallet_expectancy_sol
-    if exp_sol is None or not math.isfinite(float(exp_sol)):
+    if exp_sol is None or isinstance(exp_sol, bool) \
+            or not math.isfinite(float(exp_sol)):
         fit = 0.5
     else:
         fit = min(1.0, max(0.0, 0.5 + float(exp_sol) * 2.0))

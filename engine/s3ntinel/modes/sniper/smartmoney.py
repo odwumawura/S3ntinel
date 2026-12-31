@@ -51,8 +51,22 @@ SCORE_REFRESH_SECONDS = 900.0   # per-wallet score cadence (worker)
 BUY_SIGNAL_WINDOW_SECONDS = 1800.0
 SCORE_FETCH_LIMIT = 100
 SIGNAL_FETCH_LIMIT = 25
+# Hardening: per-pass work bounds. The research pass runs every
+# ~60s inside the worker cycle — an unbounded scoring sweep (20
+# wallets × fetch timeouts) or failure retries every pass would
+# stall the governed loop and burn Helius credits.
+MAX_REFRESH_PER_CALL = 5
+SIGNAL_CACHE_SECONDS = 300.0
+MAX_CANDIDATE_SCORE_AGE_SECONDS = 7 * 86400.0
 LAMPORTS_PER_SOL = 1_000_000_000.0
 SOL_MINT = "So11111111111111111111111111111111111111112"
+# Cash-equivalent mints are never meme bags: SOL↔USDC/USDT churn
+# would otherwise inflate dead-bag cost with parked cash.
+SKIP_MINTS = frozenset({
+    SOL_MINT,
+    "EPjFWdd5AufqSSqbM2qN1xzybapC8G4wEGGkZwyTDt1v",  # USDC
+    "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNY",  # USDT
+})
 
 _WALLET_RE = re.compile(r"^[1-9A-HJ-NP-Za-km-z]{32,44}$")
 _LABEL_MAX_LEN = 40
@@ -136,7 +150,7 @@ def extract_wallet_events(transactions: Any, wallet: str) -> list[dict[str, Any]
             if not isinstance(tt, dict):
                 continue
             mint = str(tt.get("mint") or "")
-            if not mint or mint == SOL_MINT:
+            if not mint or mint in SKIP_MINTS:
                 continue
             qty = _f(tt.get("tokenAmount"))
             if qty is None or qty <= 0:
@@ -274,6 +288,32 @@ def _state_path(state_path: str | Path | None = None) -> Path:
             else settings.state_dir / STATE_FILENAME)
 
 
+_SCORE_TIERS = frozenset({TIER_CANDIDATE, TIER_INSUFFICIENT, TIER_UNPROVEN, TIER_NEGATIVE})
+_SCORE_NUM_KEYS = (
+    "closed_trades", "buys_seen", "sells_seen", "skipped_unknown",
+    "winning_sells", "win_rate_pct", "realized_sol", "expectancy_sol",
+    "dead_bag_cost_sol", "open_mints", "adjusted_expectancy_sol",
+    "haircut_pct", "min_closed_trades",
+)
+
+
+def _sanitize_score(raw: Any) -> dict[str, Any] | None:
+    """Lenient shape, strict values: a corrupt/poisoned stored score
+    (non-numeric expectancy, unknown tier) reads as no score, never
+    as a candidate."""
+    if not isinstance(raw, dict):
+        return None
+    tier = raw.get("tier")
+    if tier not in _SCORE_TIERS:
+        return None
+    out: dict[str, Any] = {"tier": tier}
+    for key in _SCORE_NUM_KEYS:
+        val = _f(raw.get(key))
+        if val is not None:
+            out[key] = val
+    return out
+
+
 def _normalize(raw: Any) -> list[dict[str, Any]]:
     rows = raw.get("wallets") if isinstance(raw, dict) else None
     out: list[dict[str, Any]] = []
@@ -287,13 +327,13 @@ def _normalize(raw: Any) -> list[dict[str, Any]]:
                 continue
             seen.add(addr)
             label = str(r.get("label") or "")[:_LABEL_MAX_LEN]
-            score = r.get("last_score") if isinstance(r.get("last_score"), dict) else None
             out.append({
                 "address": addr,
                 "label": label,
                 "added_at": _f(r.get("added_at")),
-                "last_score": score,
+                "last_score": _sanitize_score(r.get("last_score")),
                 "last_scored_at": _f(r.get("last_scored_at")),
+                "last_attempt_at": _f(r.get("last_attempt_at")),
                 "last_error": str(r.get("last_error") or "")[:120] or None,
             })
     return out[:MAX_WATCH_WALLETS]
@@ -342,7 +382,8 @@ def add_wallet(address: Any, label: Any = "", *,
             raise ValueError("watchlist_full")
         row = {"address": addr, "label": clean_label,
                "added_at": float(now if now is not None else time.time()),
-               "last_score": None, "last_scored_at": None, "last_error": None}
+               "last_score": None, "last_scored_at": None,
+               "last_attempt_at": None, "last_error": None}
         wallets.append(row)
         _write_wallets(wallets, state_path)
         return row
@@ -363,12 +404,20 @@ def remove_wallet(address: Any, *,
 
 
 def _save_score_locked(wallets, address, score, error, now, state_path):
-    """Mutate + persist one wallet's score; return (prev_tier, new_tier)."""
-    prev_tier = None
+    """Mutate + persist one wallet's score; return (prev_tier, new_tier).
+
+    Hardening: a wallet removed while its fetch was in flight is not
+    resurrected and reports (None, None) so no tier-change journal
+    fires for a wallet the owner just dropped. Every attempt stamps
+    last_attempt_at so the 900s cadence throttles failures too —
+    a Helius outage must not turn the research pass into a retry
+    loop writing the store every minute.
+    """
     for row in wallets:
         if row["address"] == address:
             prev = row.get("last_score") or {}
             prev_tier = prev.get("tier") if isinstance(prev, dict) else None
+            row["last_attempt_at"] = float(now)
             if score is not None:
                 row["last_score"] = score
                 row["last_scored_at"] = float(now)
@@ -376,6 +425,8 @@ def _save_score_locked(wallets, address, score, error, now, state_path):
             else:
                 row["last_error"] = str(error or "fetch_failed")[:120]
             break
+    else:
+        return None, None
     _write_wallets(wallets, state_path)
     new_tier = (score or {}).get("tier") if score else prev_tier
     return prev_tier, new_tier
@@ -387,7 +438,9 @@ def _save_score_locked(wallets, address, score, error, now, state_path):
 
 def _default_fetch(wallet: str, limit: int):
     from s3ntinel.modes.sniper.devwatch import fetch_wallet_transactions
-    return fetch_wallet_transactions(wallet, limit=limit)
+    # Shorter than devwatch's 8s default: scoring/signals run inside
+    # the worker cycle and must degrade fast, never stall it.
+    return fetch_wallet_transactions(wallet, limit=limit, timeout=6)
 
 
 def refresh_wallet_scores(
@@ -406,10 +459,20 @@ def refresh_wallet_scores(
     results: list[dict[str, Any]] = []
     with _LOCK:
         wallets = _read_wallets(state_path)
-    for row in wallets:
-        last = row.get("last_scored_at")
-        if last is not None and now_ts - float(last) < SCORE_REFRESH_SECONDS:
-            continue
+
+    def _attempted_at(row):
+        att = row.get("last_attempt_at")
+        if att is None:
+            att = row.get("last_scored_at")
+        return float(att) if att is not None else None
+
+    # Bounded work per call (hardening): due wallets oldest-first,
+    # at most MAX_REFRESH_PER_CALL fetches — the rest next pass.
+    due = [r for r in wallets
+           if _attempted_at(r) is None
+           or now_ts - _attempted_at(r) >= SCORE_REFRESH_SECONDS]
+    due.sort(key=lambda r: (_attempted_at(r) is not None, _attempted_at(r) or 0.0))
+    for row in due[:MAX_REFRESH_PER_CALL]:
         addr = row["address"]
         try:
             txs, error = fetch(addr, SCORE_FETCH_LIMIT)
@@ -443,11 +506,30 @@ def refresh_wallet_scores(
     return results
 
 
-def candidate_wallets(state_path: str | Path | None = None) -> list[dict[str, Any]]:
-    """Watchlist rows whose last score tier is `candidate`."""
-    return [w for w in list_wallets(state_path)
-            if isinstance(w.get("last_score"), dict)
-            and w["last_score"].get("tier") == TIER_CANDIDATE]
+def candidate_wallets(state_path: str | Path | None = None,
+                      now: float | None = None) -> list[dict[str, Any]]:
+    """Watchlist rows whose last score tier is `candidate`.
+
+    With `now` given, scores older than MAX_CANDIDATE_SCORE_AGE stop
+    signaling (hardening): a wallet scored candidate weeks ago whose
+    refreshes have been failing must not keep mirroring buys on
+    stale evidence.
+    """
+    out = []
+    for w in list_wallets(state_path):
+        score = w.get("last_score")
+        if not isinstance(score, dict) or score.get("tier") != TIER_CANDIDATE:
+            continue
+        if now is not None:
+            scored_at = _f(w.get("last_scored_at"))
+            if scored_at is None or float(now) - scored_at > MAX_CANDIDATE_SCORE_AGE_SECONDS:
+                continue
+        out.append(w)
+    return out
+
+
+_SIGNAL_CACHE: dict[str, Any] = {"at": None, "key": None, "signals": {}}
+_SIGNAL_CACHE_LOCK = threading.Lock()
 
 
 def recent_buy_signals(
@@ -466,8 +548,22 @@ def recent_buy_signals(
     """
     now_ts = float(now if now is not None else time.time())
     fetch = fetch_fn or _default_fetch
+    candidates = candidate_wallets(state_path, now=now_ts)
+    # Hardening: signal fetches are cached for SIGNAL_CACHE_SECONDS
+    # per (store, candidate set, window). The research pass runs
+    # every ~60s; without this it would refetch every candidate's
+    # history every minute, burning Helius credits for buys that
+    # cannot be younger than one pass interval anyway.
+    cache_key = (str(_state_path(state_path)),
+                 tuple(sorted(w["address"] for w in candidates)),
+                 float(window_seconds))
+    with _SIGNAL_CACHE_LOCK:
+        if (_SIGNAL_CACHE["key"] == cache_key
+                and _SIGNAL_CACHE["at"] is not None
+                and now_ts - float(_SIGNAL_CACHE["at"]) < SIGNAL_CACHE_SECONDS):
+            return dict(_SIGNAL_CACHE["signals"])
     signals: dict[str, dict[str, Any]] = {}
-    for row in candidate_wallets(state_path):
+    for row in candidates:
         addr = row["address"]
         try:
             txs, error = fetch(addr, SIGNAL_FETCH_LIMIT)
@@ -490,4 +586,7 @@ def recent_buy_signals(
                     "expectancy_sol": score.get("expectancy_sol"),
                     "adjusted_expectancy_sol": score.get("adjusted_expectancy_sol"),
                 }
+    with _SIGNAL_CACHE_LOCK:
+        _SIGNAL_CACHE.update({"at": now_ts, "key": cache_key,
+                              "signals": dict(signals)})
     return signals

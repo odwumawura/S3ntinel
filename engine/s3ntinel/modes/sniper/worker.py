@@ -1061,7 +1061,9 @@ def _run_research_pass(gems, now_epoch: float) -> None:
         # candidate-tier wallets. Inert without a Helius key; any
         # failure degrades to no signals (other sleeves unaffected).
         smart_signals: dict = {}
-        if "copy_trade" in sleeves:
+        # Only when the sleeve can actually take entries — fetching
+        # signals for a paused/killed sleeve wastes Helius credits.
+        if (sleeves.get("copy_trade") or {}).get("status") == "active":
             try:
                 from s3ntinel.modes.sniper.smartmoney import (
                     recent_buy_signals, refresh_wallet_scores)
