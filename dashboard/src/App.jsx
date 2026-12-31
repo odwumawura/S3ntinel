@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell, Bot, Check, ChevronRight, Command, FlaskConical, Flame, Gauge, LayoutDashboard,
   MoreHorizontal, PauseCircle, Radar, RefreshCw, ScrollText, Settings as GearIcon, Shield, ShieldAlert,
@@ -168,7 +168,7 @@ export default function App() {
      size itself to the space actually left above the bottom nav at any
      header wrap (owner: composer pinned at the bottom, no dead space). */
   const headerRef = useRef(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = headerRef.current;
     if (!el) return;
     const root = document.documentElement;
@@ -420,7 +420,7 @@ export default function App() {
 
   const mode = MODE_IDS.includes(data.operating_mode) ? data.operating_mode : 'copilot';
   const modeLabel = MODE_META[mode].label;
-  const ModeIcon = MODE_META[mode].icon;
+
 
   async function postOperating(payload) {
     const body = await api.operatingMode(payload);
@@ -605,11 +605,10 @@ export default function App() {
       <header ref={headerRef} className="sticky top-0 z-20 backdrop-blur bg-bar/95 border-b border-slate-800">
         <div className="max-w-[1760px] mx-auto px-4 sm:px-6 xl:px-8 min-h-[60px] py-2 flex flex-wrap items-center gap-x-2 gap-y-2 sm:gap-x-3">
           <span className="shrink-0 text-base font-black tracking-widest text-white">S3NTINEL</span>
-          <button onClick={() => go('settings')} aria-label={`Current mode: ${modeLabel}. Open settings to change.`}
-            className={`${chip} bg-slate-900 text-slate-300 border-slate-700 hover:border-slate-500 min-h-[36px] whitespace-nowrap`}>
-            <ModeIcon className="w-3.5 h-3.5" /> <span className="sm:inline">{modeLabel}</span>
-            <ChevronRight className="w-3.5 h-3.5 text-slate-500" />
-          </button>
+          {/* Operating mode (Autonomous/Co-Pilot/Expert) deliberately NOT
+              in the header anymore — it forced a second header row on
+              mobile (owner). Mode is chosen in Settings; the current
+              mode still names the home views and the ⌘K palette. */}
           <span className="relative ml-auto flex flex-wrap items-center justify-end gap-1.5 sm:gap-2.5">
             <button onClick={() => setPaletteOpen(true)} aria-label="Quick actions (Command K)"
               className="min-h-[44px] px-2.5 sm:px-3 rounded-xl bg-slate-900 border border-slate-700 text-slate-300 text-xs font-bold hidden md:inline-flex items-center gap-1.5 hover:border-cyan-500">
