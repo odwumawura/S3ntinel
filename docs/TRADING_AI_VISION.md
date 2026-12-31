@@ -1136,3 +1136,20 @@ never drop a persisted star. Telegram-tracked tokens keep their
 default-starred semantics (shared registry). The Expert page's
 device-local alert bell is unchanged (the Watchlist bell already
 uses engine price alerts). Suite 548 OK.
+
+### Notifications panel: full-width below lg + SW cache v2 (2026-12-31 night)
+
+Owner still saw the panel not filling the space after the first
+full-width attempt. Two causes addressed: the 330px cap restored at
+`sm:` (≥640px — tablets, landscape phones, foldables all got the
+narrow dropdown), and a stale-shell risk from the PWA service
+worker still on cache v1. The panel is now full-width at every
+size below `lg` (32px total gutter under 640px matching `px-4`,
+48px from `sm:` matching `px-6`), with the original 330px/86vw
+dropdown only at `lg:`+ where the desktop shell lives. SW cache
+bumped to `s3ntinel-app-v2` to purge v1 shells on installed PWAs.
+Verified in the production build CSS (base/sm/lg width rules under
+their correct media queries) — the sandbox has no browser binary
+and Chromium downloads remain blocked, so no Puppeteer screenshot
+is possible from here; owner screenshot after deploy is the visual
+check. Suite unchanged 548 OK (no engine changes).
