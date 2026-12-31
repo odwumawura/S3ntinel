@@ -245,7 +245,7 @@ export default function MemesPage({ U, items, toggleStar, notify, online, refres
             {hunt.phase === 'loading' ? <><RefreshCw className="w-4 h-4 animate-spin" /> Hunting…</> : <><Flame className="w-4 h-4 text-rose-300" /> Hunt trending tokens</>}
           </button>
         </div>
-        {hunt.phase === 'idle' && <p className="mt-2 text-xs text-slate-500">Only tokens rated SAFE are shown. Nothing here is pre-approved — always check a token yourself before acting.</p>}
+        {hunt.phase === 'idle' && <p className="mt-2 text-xs text-slate-500">Only tokens rated SAFE are shown, ranked by how strongly they're moving right now. Momentum is not a profit promise — nothing here is pre-approved, always check a token yourself before acting.</p>}
         {hunt.phase === 'error' && <div className="mt-3"><ErrorNote titleText="Hunt failed." body={hunt.error} onRetry={runHunt} /></div>}
         {hunt.phase === 'done' && hunt.tokens.length === 0 && (
           <p className="mt-2 text-xs text-slate-500">No tokens passed our safety checks this round. Try again later.</p>
@@ -263,6 +263,11 @@ export default function MemesPage({ U, items, toggleStar, notify, online, refres
                 <span className="font-bold text-white num">{t.symbol || '?'}</span>
                 <span className="text-xs text-slate-400 hidden sm:inline">{t.name}</span>
                 {t.risk_level && <span className={`${chip} ${RISK_CLS[t.risk_level] || 'text-slate-300 border-slate-700'}`}>{t.risk_level.replace(/_/g, ' ')}</span>}
+                {t.momentum_score != null && (
+                  <span className={`${chip} num ${t.momentum_score >= 20 ? 'text-emerald-300 border-emerald-700' : t.momentum_score >= 0 ? 'text-slate-300 border-slate-700' : 'text-rose-300 border-rose-700'}`}>
+                    {t.momentum_score >= 0 ? '+' : ''}{num(t.momentum_score, 0)} momentum{t.price_change_1h_pct != null ? ` · ${t.price_change_1h_pct >= 0 ? '+' : ''}${num(t.price_change_1h_pct, 0)}% 1h` : ''}
+                  </span>
+                )}
                 <span className="text-xs text-slate-400 num">
                   {t.liquidity_usd != null ? `Liq ${money(t.liquidity_usd, 0)}` : ''}
                   {t.volume_24h_usd != null ? ` · Vol ${money(t.volume_24h_usd, 0)}` : ''}
@@ -281,7 +286,7 @@ export default function MemesPage({ U, items, toggleStar, notify, online, refres
             );
           })}
         </div>
-        {safeHuntTokens.length > 0 && <p className="mt-2 text-[11px] text-slate-600">{safeHuntTokens.length > 5 ? 'Showing the top 5 SAFE tokens. ' : ''}☆ saves a token to your list.</p>}
+        {safeHuntTokens.length > 0 && <p className="mt-2 text-[11px] text-slate-600">{safeHuntTokens.length > 5 ? 'Showing the top 5 SAFE tokens by momentum. ' : ''}☆ saves a token to your list.</p>}
       </section>
 
       <div className="grid gap-5 lg:grid-cols-2">

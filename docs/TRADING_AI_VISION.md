@@ -1306,3 +1306,23 @@ emitters now stamp symbol/stake so future rows are identifiable
 (legacy meme exits show a labelled fallback). Also fixed a latent
 crash: Journal's ReflectionCard used ErrorNote without importing
 it. Suite 573 OK.
+
+### Profit hunt: safety gates, momentum orders (2026-12-31 night)
+
+Owner asked what the meme hunt is for — trending, safe, or
+profitable — and chose profit hunt: rank by real momentum among
+safety-passing tokens. The scanner now records DexScreener pair
+momentum (price change h1/h6/h24, 1h volume vs 24h pace, 1h buy
+pressure) and folds it into a capped `momentum_score` (price
+trend renormalized over present components; missing/non-finite
+inputs drop out; no inputs -> None = unknown, ranked last, never
+guessed). The hunter keeps its absolute safety gates (honeypot
+out, risk >35 out, liquidity <$8k out) but sorts survivors by
+momentum descending instead of safest-first, so movers surface
+and dumpers sink. The dashboard endpoint requests the full
+passing pool (max_results=8) before its SAFE filter so the
+top-5 stays full of SAFE movers; hunt rows show a momentum chip
+(score + 1h %). The sniper worker shares the hunter (its top-3
+SAFE gem alerts now also follow momentum; its stricter gates
+unchanged). Copy says plainly that momentum is not a profit
+promise. Suite 584 OK.

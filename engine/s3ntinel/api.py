@@ -531,7 +531,10 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
         elif self.path == "/api/sniper/hunt":
             try:
                 from s3ntinel.modes.sniper.hunter import hunt_safe_memecoins
-                safe = hunt_safe_memecoins()
+                # Full passing pool (hunter audits <=8), momentum-
+                # ordered; SAFE filter below then keeps dashboard
+                # top 5 undiluted by cautious rows.
+                safe = hunt_safe_memecoins(max_results=8)
                 # Owner: show only proper (SAFE) coins in the hunt —
                 # CAUTION/RISKY/CRITICAL_RUG filtered out here so the
                 # dashboard top 5 is never diluted. (Telegram radar

@@ -49,7 +49,8 @@ def hunt_safe_memecoins(
 ) -> list[TokenAuditReport]:
     """
     Autonomously hunts for fresh trending tokens and runs an Anti-Rug Audit.
-    Returns only tokens that pass honeypot, mint, and liquidity safety filters.
+    Returns only tokens that pass honeypot, mint, and liquidity safety filters,
+    ranked by momentum (profit hunt: safety gates, momentum orders).
     """
     candidates = fetch_latest_dex_tokens(limit=12)
     if not candidates:
@@ -79,6 +80,15 @@ def hunt_safe_memecoins(
             if res is not None:
                 verified_safe.append(res)
 
-    # Sort by lowest risk score, then highest liquidity
-    verified_safe.sort(key=lambda x: (x.risk_score, -x.liquidity_usd))
+    # Profit hunt (owner): the safety gates above are absolute — a
+    # surging honeypot still never appears. Among survivors, rank by
+    # momentum so tokens actually moving surface first and dumping
+    # ones sink. Unknown momentum (None) ranks below every measured
+    # token. Ties: safer first, then deeper liquidity.
+    verified_safe.sort(key=lambda x: (
+        getattr(x, "momentum_score", None) is None,
+        -(getattr(x, "momentum_score", None) or 0.0),
+        x.risk_score,
+        -x.liquidity_usd,
+    ))
     return verified_safe[:max_results]
