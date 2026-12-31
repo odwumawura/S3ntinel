@@ -20,6 +20,10 @@ class WatchlistAssetSnapshot:
     confirmed: bool = False
     data_sources: list[str] | None = None
     price_deviation_pct: float | None = None
+    # F1: which manipulation defence withheld confirmation, if any
+    # (single_source | disagreement | stale_skew | stale_bar |
+    # outlier_bar); None when confirmed.
+    halt_reason: str | None = None
 
     def to_dict(self):
         return asdict(self)
@@ -92,6 +96,7 @@ class WatchlistScanner:
                 confirmed=bool(meta_map.get(sym, {}).get("confirmed", False)),
                 data_sources=list(meta_map.get(sym, {}).get("sources_ok", [])),
                 price_deviation_pct=meta_map.get(sym, {}).get("deviation_pct"),
+                halt_reason=meta_map.get(sym, {}).get("halt_reason"),
             ))
 
         # Sort by setup quality descending

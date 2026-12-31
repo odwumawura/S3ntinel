@@ -942,9 +942,18 @@ changes build order only, no safety law.
 **Phase F — Hardening & sharing (M9/M10)**
 - F1. M9: API authentication, manipulation defences (stale /
   outlier / disagreement halts, wash sanity), secrets re-audit;
-  delete the dead `/api/report` endpoint.
+  delete the dead `/api/report` endpoint. ✅ Built: shared-secret
+  API token (`S3NTINEL_API_TOKEN`, loopback exempt, fail-closed
+  remotely); stale-bar + outlier-bar halts added to confirmed
+  candles (`halt_reason` surfaced to scanner/daemon); wash-sanity
+  flag on token audits (evidence only, unscored); secrets re-audit
+  clean; `/api/report` deleted. **Rollout requires setting
+  `S3NTINEL_API_TOKEN` (Render) + `VITE_S3NTINEL_API_TOKEN`
+  (Vercel) — unset refuses non-loopback API calls.**
 - F2. M10 design track: accounts, per-user settings/isolation,
   Ghana VASP checkpoint, spend plan (trigger-based, design first).
+  ✅ Design doc: `docs/ACCOUNTS_AND_SHARING_DESIGN.md`. No build
+  until the Day-90 alpha trigger + owner approval.
 
 **Parallel owner track (not engine slices):** rebrand via the
 separate agent (`docs/REBRAND_BRIEF.md`) → theme token migration +
@@ -1644,3 +1653,54 @@ radar crashed on huge-int `value` (uncaught `OverflowError` killed
 negative threshold alerted on zero-value transfers — all sanitized
 (finite checks, constructor threshold reset to the 1,000 BTC
 default, finite value products). +11 tests. Suite 699 OK.
+
+### Phase F1 built + F2 design doc (2026-12-31)
+
+F1 (three slice commits): **API authentication** — remote
+(non-loopback) `/api/*` GET/POST/DELETE now require the
+`S3NTINEL_API_TOKEN` shared secret (`X-API-Token` or Bearer,
+constant-time compare); loopback (dev/Vite proxy/tests) exempt;
+unset token fails closed remotely rather than serving the journal
+and controls to anyone who finds the URL. CORS allow-headers cover
+the token headers; origin pinnable via `S3NTINEL_CORS_ORIGIN`.
+Dashboard sends `VITE_S3NTINEL_API_TOKEN` when configured
+(documented as owner-only shared secret, embedded in the bundle —
+real accounts are F2). Dead `/api/report` deleted (404; had no
+callers). **Manipulation defences**: confirmed candles previously
+passed when both venues were stale together or carried the same
+outlier tick — confirmation now also requires absolute bar
+freshness (≤2 intervals) and no >25% single-bar outlier/non-finite
+close, with `halt_reason` (single_source | disagreement |
+stale_skew | stale_bar | outlier_bar) surfaced on snapshots and in
+the daemon withheld-signal log; empty source frames degrade to
+single-source instead of crashing. **Wash sanity**: token audits
+gain `wash_suspect` (24h volume ≥100× liquidity + balanced 1h
+flow), evidence-only and unscored pending shadow validation.
+**Secrets re-audit**: `secret_scan` clean; only `.example` env
+files tracked. **F2** is `docs/ACCOUNTS_AND_SHARING_DESIGN.md`
+(accounts/auth evolution, per-user isolation architecture, Ghana
+VASP checkpoint questions, spend plan, trigger-based build order) —
+no code until the Day-90 alpha trigger + owner approval. Live
+trading remains locked. ⚠️ Rollout: set `S3NTINEL_API_TOKEN` on
+Render and `VITE_S3NTINEL_API_TOKEN` on Vercel, then redeploy both.
+
+### Phase F hardening: auth/header + parameter hygiene (2026-12-31)
+
+Reproduce-first audit of the F1 diff (script-confirmed, all clear
+after): (1) a non-ASCII `X-API-Token` crashed `_is_authorized` with
+`TypeError` (`compare_digest` rejects non-ASCII str) — an
+attacker-controlled header must never crash the auth check; now
+bytes-compared. IPv6-mapped loopback (`::ffff:127.0.0.1`) is
+recognised as loopback again. (2) `fetch_confirmed_candles`
+accepted garbage defence parameters: `now_ms="junk"` raised
+`ValueError`, and `outlier_move_pct=NaN` silently disabled the
+outlier halt (a +40% bar confirmed) — invalid thresholds now fall
+back to module defaults, invalid `now_ms` to wall time. (3) The
+audit's own huge-int-close test exposed a deeper layering bug:
+`compute_indicators` ran unguarded before the guarded close
+parsing, so one malformed frame crashed the whole confirmed fetch
+— a source whose indicators cannot compute now drops out (other
+source serves unconfirmed; both bad ⇒ `MarketDataUnavailable`),
+and the cross-venue deviation block is exception-guarded fail-closed.
+Wash-ratio overflow and string-input unknowns were already safe.
++7 tests. Suite 724 OK.

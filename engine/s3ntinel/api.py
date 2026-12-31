@@ -1,4 +1,5 @@
 from __future__ import annotations
+import hmac
 import json
 import math
 import os
@@ -58,7 +59,33 @@ def _env_presence() -> dict:
         "telegram": bool(os.getenv("TELEGRAM_BOT_TOKEN") and os.getenv("TELEGRAM_CHAT_ID")),
         "listing_watch_enabled": str(os.getenv("LISTING_WATCH_ENABLED", "")).strip().lower()
         in {"1", "true", "yes", "on"},
+        "api_token_configured": bool(_configured_api_token()),
     }
+
+
+# --- F1 API authentication (vision §14-F1) ---
+# Shared-secret gate for /api/*: remote callers must present the
+# token configured in S3NTINEL_API_TOKEN (X-API-Token header or
+# Authorization: Bearer). Loopback callers (local dev + the Vite
+# proxy + tests) are exempt so development keeps working unauthenticated;
+# an UNSET token fails closed remotely -- a deployed engine without
+# S3NTINEL_API_TOKEN refuses non-loopback API calls instead of serving
+# the owner's journal/controls to anyone who finds the URL. The
+# dashboard sends VITE_S3NTINEL_API_TOKEN the same way (value lives in
+# the deployed bundle -- this is a single-owner shared secret, not
+# per-user accounts; that is F2).
+def _configured_api_token() -> str:
+    return (os.getenv("S3NTINEL_API_TOKEN") or "").strip()
+
+
+def _provided_api_token(headers) -> str:
+    raw = headers.get("X-API-Token") or ""
+    if raw and str(raw).strip():
+        return str(raw).strip()
+    auth = headers.get("Authorization") or ""
+    if str(auth).lower().startswith("bearer "):
+        return str(auth)[7:].strip()
+    return ""
 
 
 def _chart_payload(symbol: str, timeframe: str, limit: int) -> dict:
@@ -585,15 +612,66 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
     def _set_headers(self, status: int = 200):
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        # Single-owner deployment defaults to "*"; set
+        # S3NTINEL_CORS_ORIGIN=https://<dashboard-origin> to pin it.
+        self.send_header("Access-Control-Allow-Origin",
+                         (os.getenv("S3NTINEL_CORS_ORIGIN") or "").strip() or "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers",
+                         "Content-Type, X-API-Token, Authorization")
         self.end_headers()
 
+    def _client_is_loopback(self) -> bool:
+        try:
+            ip = str(self.client_address[0]).strip().lower()
+        except Exception:
+            return False
+        if ip.startswith("::ffff:"):  # IPv6-mapped IPv4 loopback
+            ip = ip[len("::ffff:"):]
+        return ip in ("127.0.0.1", "::1") or ip.startswith("127.")
+
+    def _is_authorized(self) -> bool:
+        if self._client_is_loopback():
+            return True
+        token = _configured_api_token()
+        if not token:
+            return False
+        # Bytes compare: compare_digest on str raises TypeError for
+        # non-ASCII -- an attacker-controlled header must never crash
+        # the auth check itself.
+        provided = _provided_api_token(self.headers)
+        return hmac.compare_digest(provided.encode("utf-8", "replace"),
+                                   token.encode("utf-8"))
+
+    def _require_authorized(self) -> bool:
+        """F1 gate: returns True to proceed; writes 401 otherwise."""
+        if self._is_authorized():
+            return True
+        reason = "token unset on engine" if not _configured_api_token() \
+            else "missing/invalid token"
+        try:
+            where = self.client_address[0]
+        except Exception:
+            where = "?"
+        print(f"[api] unauthorized {self.command} {self.path} from {where} ({reason})",
+              file=sys.stderr)
+        self._set_headers(401)
+        self.wfile.write(json.dumps({
+            "status": "error",
+            "error": "unauthorized",
+            "message": "Missing or invalid API token. Set S3NTINEL_API_TOKEN "
+                       "on the engine and VITE_S3NTINEL_API_TOKEN on the dashboard.",
+        }).encode("utf-8"))
+        return False
+
     def do_OPTIONS(self):
+        # Preflight carries no data or action; stays open. Actual
+        # /api/* requests are gated in do_GET/do_POST/do_DELETE.
         self._set_headers(204)
 
     def do_GET(self):
+        if self.path.startswith("/api/") and not self._require_authorized():
+            return
         if self.path == "/api/telemetry":
             try:
                 evidence = collect_all_evidence()
@@ -944,13 +1022,8 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                 self._set_headers(500)
                 self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
 
-        elif self.path == "/api/report":
-            report_path = settings.output_dir / "report.md"
-            content = ""
-            if report_path.exists():
-                content = report_path.read_text(encoding="utf-8")
-            self._set_headers(200)
-            self.wfile.write(json.dumps({"report": content}).encode("utf-8"))
+        # F1: dead /api/report endpoint deleted (nothing called it;
+        # it served a stale report.md). Requests now fall to the 404.
 
         elif self.path.startswith("/api/chart"):
             qs = parse_qs(urlparse(self.path).query)
@@ -1069,6 +1142,8 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
             self.wfile.write(json.dumps({"error": "Endpoint not found"}).encode("utf-8"))
 
     def do_DELETE(self):
+        if self.path.startswith("/api/") and not self._require_authorized():
+            return
         if self.path.startswith("/api/alerts"):
             try:
                 from s3ntinel.execution.price_alerts import PriceAlertStore
@@ -1092,6 +1167,8 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
             self.wfile.write(json.dumps({"error": "Endpoint not found"}).encode("utf-8"))
 
     def do_POST(self):
+        if self.path.startswith("/api/") and not self._require_authorized():
+            return
         st = get_engine_state()
 
         if self.path == "/api/copilot/approve":

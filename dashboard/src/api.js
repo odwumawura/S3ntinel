@@ -7,6 +7,9 @@
  * the vite proxy (/api → localhost:8000).
  */
 const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+// F1: shared-secret API token (engine env S3NTINEL_API_TOKEN). Sent
+// only when configured; local dev (Vite proxy / loopback) needs none.
+const API_TOKEN = (import.meta.env.VITE_S3NTINEL_API_TOKEN || '').trim();
 
 async function request(path, opts = {}) {
   const ctl = new AbortController();
@@ -14,7 +17,10 @@ async function request(path, opts = {}) {
   let res;
   try {
     res = await fetch(`${API_BASE}${path}`, {
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(API_TOKEN ? { 'X-API-Token': API_TOKEN } : {}),
+      },
       signal: ctl.signal,
       ...opts,
     });

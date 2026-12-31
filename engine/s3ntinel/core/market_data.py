@@ -1,5 +1,7 @@
 from __future__ import annotations
 import json
+import math
+import time
 import urllib.request
 from datetime import datetime, timezone
 import pandas as pd
@@ -242,6 +244,12 @@ def get_watchlist_candles(symbols: list[str] | None = None, timeframe: str = "1h
 
 
 _INTERVAL_MS = {"15m": 900_000, "1h": 3_600_000, "4h": 14_400_000, "1d": 86_400_000}
+# F1 manipulation defences (vision §14-F1): beyond cross-venue
+# agreement, a confirmed pair must also be ABSOLUTELY fresh (both
+# venues stale together still halts) and free of a single-bar outlier
+# jump (both venues carrying the same bad tick still halts).
+CONFIRMED_MAX_BAR_AGE_INTERVALS = 2.0
+CONFIRMED_OUTLIER_MOVE_PCT = 25.0
 
 
 def fetch_confirmed_candles(
@@ -249,6 +257,9 @@ def fetch_confirmed_candles(
     timeframe: str = "1h",
     limit: int = 100,
     max_deviation_pct: float = 0.5,
+    now_ms: int | None = None,
+    max_bar_age_intervals: float = CONFIRMED_MAX_BAR_AGE_INTERVALS,
+    outlier_move_pct: float = CONFIRMED_OUTLIER_MOVE_PCT,
 ) -> tuple[pd.DataFrame, dict]:
     """Fetch from BOTH Bitget and OKX; return (indicators_df, meta).
 
@@ -258,13 +269,36 @@ def fetch_confirmed_candles(
     confirmation had silently degraded to single-source. OKX is the
     reachable second source from the same environments.
 
-    Cross-confirmation (M2, USER_INTENT §2.9): `meta["confirmed"]` is True
-    only when both independent sources returned data, their latest closes
-    agree within `max_deviation_pct`, and their last bar timestamps are
-    fresh relative to each other (<= 2 intervals apart). Single-source or
-    disagreeing data is explicitly labelled unconfirmed so callers can
-    withhold signals. Raises MarketDataUnavailable when neither works.
+    Cross-confirmation (M2, USER_INTENT §2.9; F1-hardened 2026-12-31):
+    `meta["confirmed"]` is True only when both independent sources
+    returned non-empty data, their latest closes agree within
+    `max_deviation_pct`, their last bar timestamps are fresh relative
+    to each other (<= 2 intervals apart) AND absolutely fresh (last
+    bar opened within `max_bar_age_intervals` of now), and the last
+    bar is not a single-bar outlier (`outlier_move_pct` vs the prior
+    close) or a non-finite close. Otherwise `meta["halt_reason"]`
+    names the defence that fired (single_source | disagreement |
+    stale_skew | stale_bar | outlier_bar) so callers can withhold
+    signals with a reason. Raises MarketDataUnavailable when neither
+    source returns usable data.
     """
+    # Parameter hygiene (F1 hardening): a NaN/garbage threshold must
+    # never silently disable a defence (NaN outlier threshold made
+    # every bar "not an outlier") or crash the fetch. Invalid values
+    # fall back to the module defaults; invalid now_ms to wall time.
+    def _threshold(value, default):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return default
+        value = float(value)
+        return value if math.isfinite(value) and value >= 0 else default
+
+    max_bar_age_intervals = _threshold(max_bar_age_intervals,
+                                       CONFIRMED_MAX_BAR_AGE_INTERVALS)
+    outlier_move_pct = _threshold(outlier_move_pct, CONFIRMED_OUTLIER_MOVE_PCT)
+    try:
+        now_ms = None if (now_ms is None or isinstance(now_ms, bool)) else int(now_ms)
+    except (TypeError, ValueError, OverflowError):
+        now_ms = None
     raw_by_source: dict[str, pd.DataFrame] = {}
     errors: list[str] = []
     for name, fn, kw in (
@@ -272,15 +306,36 @@ def fetch_confirmed_candles(
         ("okx", fetch_okx_candles, {"interval": timeframe}),
     ):
         try:
-            raw_by_source[name] = fn(symbol=symbol, limit=limit, **kw)
+            frame = fn(symbol=symbol, limit=limit, **kw)
+            if frame is None or len(frame) == 0:
+                errors.append(f"{name}: empty")
+                continue
+            raw_by_source[name] = frame
         except Exception as e:
             errors.append(f"{name}: {type(e).__name__}: {e}")
     if not raw_by_source:
         raise MarketDataUnavailable(
             f"Market data unavailable for {symbol}: " + "; ".join(errors)
         )
-    primary = "bitget" if "bitget" in raw_by_source else "okx"
-    df = compute_indicators(raw_by_source[primary])
+    # A frame whose indicators cannot compute (malformed numbers)
+    # drops out as a failed source instead of crashing the fetch.
+    primary = None
+    df = None
+    for name in ("bitget", "okx"):
+        if name not in raw_by_source:
+            continue
+        try:
+            df = compute_indicators(raw_by_source[name])
+        except Exception as e:
+            errors.append(f"{name}: indicators {type(e).__name__}")
+            continue
+        primary = name
+        break
+    if primary is None or df is None:
+        raise MarketDataUnavailable(
+            f"Market data unavailable for {symbol}: " + "; ".join(errors)
+        )
+    interval_ms = _INTERVAL_MS.get(timeframe, 3_600_000)
     meta: dict = {
         "confirmed": False,
         "sources_ok": sorted(raw_by_source.keys()),
@@ -288,21 +343,71 @@ def fetch_confirmed_candles(
         "primary": primary,
         "deviation_pct": None,
         "ts_skew_ms": None,
+        "bar_age_ms": None,
+        "fresh": False,
+        "outlier": False,
+        "halt_reason": "single_source",
     }
+
+    # Absolute freshness + outlier on the primary frame (F1).
+    try:
+        last_ts = int(raw_by_source[primary]["timestamp"].iloc[-1])
+        closes = [float(c) for c in raw_by_source[primary]["close"].tolist()]
+    except Exception:
+        last_ts, closes = None, []
+    if last_ts is not None:
+        now_value = int(time.time() * 1000) if now_ms is None else int(now_ms)
+        bar_age = now_value - last_ts
+        meta["bar_age_ms"] = bar_age
+        # Small negative age = clock/bar-boundary skew, tolerated to
+        # one interval; beyond that the bar is from the future.
+        max_age = max_bar_age_intervals * interval_ms
+        meta["fresh"] = bool(-interval_ms <= bar_age <= max_age)
+    bad_close = bool(closes) and not math.isfinite(closes[-1])
+    if len(closes) >= 2 and math.isfinite(closes[-1]) and math.isfinite(closes[-2]) \
+            and closes[-2] > 0:
+        move_pct = abs(closes[-1] / closes[-2] - 1.0) * 100.0
+        meta["outlier"] = bool(move_pct > outlier_move_pct)
+
+    skew_ok = False
     if len(raw_by_source) == 2:
-        bg = raw_by_source["bitget"].iloc[-1]
-        ok = raw_by_source["okx"].iloc[-1]
-        bg_close, ok_close = float(bg["close"]), float(ok["close"])
-        if bg_close > 0:
-            meta["deviation_pct"] = round(abs(ok_close - bg_close) / bg_close * 100.0, 4)
-        skew_ms = abs(int(bg["timestamp"]) - int(ok["timestamp"]))
-        meta["ts_skew_ms"] = skew_ms
-        fresh_ok = skew_ms <= 2 * _INTERVAL_MS.get(timeframe, 3_600_000)
+        try:
+            bg = raw_by_source["bitget"].iloc[-1]
+            ok = raw_by_source["okx"].iloc[-1]
+            bg_close, ok_close = float(bg["close"]), float(ok["close"])
+            if bg_close > 0 and math.isfinite(bg_close) and math.isfinite(ok_close):
+                meta["deviation_pct"] = round(abs(ok_close - bg_close) / bg_close * 100.0, 4)
+            skew_ms = abs(int(bg["timestamp"]) - int(ok["timestamp"]))
+            meta["ts_skew_ms"] = skew_ms
+            skew_ok = skew_ms <= 2 * interval_ms
+        except Exception:
+            # Unparseable second-source row: deviation/skew stay
+            # unknown, which keeps confirmation False (fail closed).
+            meta["deviation_pct"] = None
+            skew_ok = False
         meta["confirmed"] = bool(
             meta["deviation_pct"] is not None
             and meta["deviation_pct"] <= max_deviation_pct
-            and fresh_ok
+            and skew_ok
+            and meta["fresh"]
+            and not meta["outlier"]
+            and not bad_close
         )
+    if not meta["confirmed"]:
+        if len(raw_by_source) < 2:
+            meta["halt_reason"] = "single_source"
+        elif bad_close or meta["outlier"]:
+            meta["halt_reason"] = "outlier_bar"
+        elif not meta["fresh"]:
+            meta["halt_reason"] = "stale_bar"
+        elif meta["deviation_pct"] is None or meta["deviation_pct"] > max_deviation_pct:
+            meta["halt_reason"] = "disagreement"
+        elif not skew_ok:
+            meta["halt_reason"] = "stale_skew"
+        else:
+            meta["halt_reason"] = "unconfirmed"
+    else:
+        meta["halt_reason"] = None
     return df, meta
 
 

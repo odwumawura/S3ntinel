@@ -111,6 +111,103 @@ class TestConfirmedCandles(unittest.TestCase):
         with self.assertRaises(MarketDataUnavailable):
             self._run(_down, _down)
 
+    # --- F1 manipulation defences ---
+    def test_confirmed_pair_carries_no_halt_reason(self):
+        fixture = make_candle_fixture(n=120)
+        _df, meta = self._run(lambda **kw: fixture, lambda **kw: fixture)
+        self.assertTrue(meta["confirmed"])
+        self.assertIsNone(meta["halt_reason"])
+        self.assertTrue(meta["fresh"])
+        self.assertFalse(meta["outlier"])
+
+    def test_stale_bars_halt_even_when_venues_agree(self):
+        stale = make_candle_fixture(n=120).copy()
+        stale["timestamp"] = stale["timestamp"] - 9 * 3600 * 1000
+        _df, meta = self._run(lambda **kw: stale, lambda **kw: stale)
+        self.assertFalse(meta["confirmed"])
+        self.assertEqual(meta["halt_reason"], "stale_bar")
+        self.assertFalse(meta["fresh"])
+        self.assertGreater(meta["bar_age_ms"], 2 * 3600 * 1000)
+
+    def test_outlier_bar_halts_even_when_venues_agree(self):
+        wild = make_candle_fixture(n=120).copy()
+        wild.loc[wild.index[-1], "close"] = float(wild["close"].iloc[-1]) * 1.40
+        _df, meta = self._run(lambda **kw: wild, lambda **kw: wild)
+        self.assertFalse(meta["confirmed"])
+        self.assertEqual(meta["halt_reason"], "outlier_bar")
+        self.assertTrue(meta["outlier"])
+
+    def test_nan_close_halts_as_outlier(self):
+        bad = make_candle_fixture(n=120).copy()
+        bad.loc[bad.index[-1], "close"] = float("nan")
+        _df, meta = self._run(lambda **kw: bad, lambda **kw: bad)
+        self.assertFalse(meta["confirmed"])
+        self.assertEqual(meta["halt_reason"], "outlier_bar")
+
+    def test_empty_frame_is_single_source_not_crash(self):
+        empty = make_candle_fixture(n=120).iloc[0:0]
+        fixture = make_candle_fixture(n=120)
+        df, meta = self._run(lambda **kw: empty, lambda **kw: fixture)
+        self.assertFalse(meta["confirmed"])
+        self.assertEqual(meta["halt_reason"], "single_source")
+        self.assertEqual(meta["sources_ok"], ["okx"])
+        self.assertGreater(len(df), 0)
+
+    # --- F1 hardening: garbage params must not disable defences ---
+    def _run_kw(self, fixture, **kw):
+        from s3ntinel.core.market_data import fetch_confirmed_candles
+        with patch("s3ntinel.core.market_data.fetch_bitget_candles",
+                   side_effect=lambda **k: fixture), \
+             patch("s3ntinel.core.market_data.fetch_okx_candles",
+                   side_effect=lambda **k: fixture):
+            return fetch_confirmed_candles(symbol="BTCUSDT", timeframe="1h",
+                                           limit=120, **kw)
+
+    def test_junk_now_ms_falls_back_to_wall_clock(self):
+        fixture = make_candle_fixture(n=120)
+        _df, meta = self._run_kw(fixture, now_ms="junk")
+        self.assertTrue(meta["confirmed"])
+
+    def test_nan_outlier_threshold_restores_default(self):
+        wild = make_candle_fixture(n=120).copy()
+        wild.loc[wild.index[-1], "close"] = float(wild["close"].iloc[-1]) * 1.40
+        _df, meta = self._run_kw(wild, outlier_move_pct=float("nan"))
+        self.assertFalse(meta["confirmed"])
+        self.assertEqual(meta["halt_reason"], "outlier_bar")
+
+    def test_nan_age_threshold_restores_default(self):
+        fixture = make_candle_fixture(n=120)
+        _df, meta = self._run_kw(fixture, max_bar_age_intervals=float("nan"))
+        self.assertTrue(meta["confirmed"])
+
+    def test_huge_int_close_halts_fail_closed(self):
+        bad = make_candle_fixture(n=120).copy()
+        bad["close"] = bad["close"].astype(object)
+        bad.loc[bad.index[-1], "close"] = 10**400
+        # Both sources malformed -> fail-closed MarketDataUnavailable,
+        # never a crash out of compute_indicators.
+        with self.assertRaises(MarketDataUnavailable):
+            self._run_kw(bad)
+        # One malformed + one good -> good source serves, unconfirmed.
+        good = make_candle_fixture(n=120)
+        from s3ntinel.core.market_data import fetch_confirmed_candles
+        with patch("s3ntinel.core.market_data.fetch_bitget_candles",
+                   side_effect=lambda **k: bad), \
+             patch("s3ntinel.core.market_data.fetch_okx_candles",
+                   side_effect=lambda **k: good):
+            df, meta = fetch_confirmed_candles(
+                symbol="BTCUSDT", timeframe="1h", limit=120)
+        self.assertFalse(meta["confirmed"])
+        self.assertEqual(meta["primary"], "okx")
+        self.assertGreater(len(df), 0)
+
+    def test_disagreement_halt_reason_named(self):
+        fixture = make_candle_fixture(n=120)
+        skewed = fixture.copy()
+        skewed.loc[skewed.index[-1], "close"] = float(skewed["close"].iloc[-1]) * 1.05
+        _df, meta = self._run(lambda **kw: fixture, lambda **kw: skewed)
+        self.assertEqual(meta["halt_reason"], "disagreement")
+
 
 class _FakeResp(io.BytesIO):
     def __enter__(self):

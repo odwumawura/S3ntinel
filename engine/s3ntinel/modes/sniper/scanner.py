@@ -71,6 +71,13 @@ class TokenAuditReport:
     buys_1h: int | None = None
     sells_1h: int | None = None
     momentum_score: float | None = None
+    # F1 wash sanity (evidence only, NOT scored yet -- enforcement
+    # waits for shadow evidence like other sanity flags): True =
+    # churn signature (24h volume >=100x liquidity with balanced 1h
+    # buy/sell flow); False = clearly not churn (ratio <20x);
+    # None = inputs missing (unknown, never guessed).
+    wash_suspect: bool | None = None
+    volume_liq_ratio_24h: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -94,6 +101,36 @@ def _str_or(value: Any, default: str) -> str:
 def _finite_num(v: Any) -> bool:
     return (isinstance(v, (int, float)) and not isinstance(v, bool)
             and math.isfinite(float(v)))
+
+
+def compute_wash_suspect(volume_24h_usd: Any = None,
+                         liquidity_usd: Any = None,
+                         buys_1h: Any = None,
+                         sells_1h: Any = None) -> tuple[bool | None, float | None]:
+    """F1 wash sanity: (suspect, volume_24h/liquidity ratio).
+
+    Churn signature = 24h volume >=100x the liquidity pool AND
+    near-balanced 1h buy/sell counts (0.8..1.25) -- manufactured
+    flow recycling the same pool. Ratio <20x is clearly not churn
+    (False). Anything between, or missing inputs, is None (unknown,
+    never guessed). Evidence only -- not scored/enforced yet.
+    """
+    if not _finite_num(volume_24h_usd) or not _finite_num(liquidity_usd):
+        return None, None
+    vol, liq = float(volume_24h_usd), float(liquidity_usd)
+    if vol <= 0 or liq <= 0:
+        return None, None
+    ratio = vol / liq
+    if not math.isfinite(ratio):
+        return None, None
+    ratio = round(ratio, 2)
+    if ratio < 20:
+        return False, ratio
+    if ratio >= 100 and _finite_num(buys_1h) and _finite_num(sells_1h):
+        buys, sells = float(buys_1h), float(sells_1h)
+        if buys > 0 and sells > 0 and 0.8 <= buys / sells <= 1.25:
+            return True, ratio
+    return None, ratio
 
 
 def compute_momentum(price_change_1h_pct: Any = None,
@@ -389,6 +426,15 @@ def scan_onchain_token(token_address: str) -> TokenAuditReport:
     else:
         risk_level = "CRITICAL_RUG"
 
+    # F1 wash sanity (evidence only -- deliberately NOT scored into
+    # risk_score until shadow evidence says the thresholds bite).
+    wash_suspect, volume_liq_ratio = compute_wash_suspect(
+        volume_24h, liquidity_usd, buys_1h, sells_1h)
+    if wash_suspect:
+        red_flags.append(
+            f"Wash-suspect volume (24h volume {volume_liq_ratio:.0f}x liquidity "
+            "with balanced buy/sell flow) — treat reported volume as manufactured.")
+
     return TokenAuditReport(
         address=clean_addr,
         name=name,
@@ -430,4 +476,6 @@ def scan_onchain_token(token_address: str) -> TokenAuditReport:
         buys_1h=buys_1h,
         sells_1h=sells_1h,
         momentum_score=momentum_score,
+        wash_suspect=wash_suspect,
+        volume_liq_ratio_24h=volume_liq_ratio,
     )
