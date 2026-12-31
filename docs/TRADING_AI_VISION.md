@@ -448,6 +448,17 @@ market speed from day one.
   Day-30 verdicts per strategy (expectancy/count/label:
   graduate/kill/flat/insufficient) frozen into state + journal at
   season end. 16 new tests; suite 335 OK.
+- **2026-12-31 (night):** owner says go for Phase C. **C1 safety
+  probes shipped** (§13.1): Jupiter sell-sim round-trip probe
+  (buy quoted, sell must quote and return >50% — fail/unknown hard-
+  blocks via score/is_honeypot; sell impact ≥5% flagged), Token-2022
+  dangerous-extension gate from RugCheck risks (+70 hard block),
+  holder/creator evidence (top-10 concentration, creator share;
+  unverified distribution scored) — all as labelled fields on the
+  scan report, approval screens (dashboard Memes page + Telegram
+  cards), unknown ⇒ blocked per law. Mechanisms absorbed from
+  Mem3rade (donor untouched). 20 new tests; suite 362 OK.
+  Slippage-realism quotes stay C2 at the next epoch boundary.
 
 This doc is the living Trading-AI plan until the owner declares it
 frozen and green-lights build slices (§8 order, §9 sequencing).

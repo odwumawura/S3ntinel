@@ -47,12 +47,33 @@ def _rug_payload():
     return json.dumps({
         "tokenInfo": {"mintAuthority": None, "freezeAuthority": None},
         "markets": [{"lp": {"lpLockedPct": 90.0}}],
+        "risks": [],
+        "creator": "CreatorWallet111",
+        "topHolders": [
+            {"owner": "CreatorWallet111", "pct": 4.0},
+            {"owner": "HolderB222", "pct": 3.0},
+            {"owner": "HolderC333", "pct": 2.0},
+        ],
     }).encode()
+
+
+def _jupiter_payload(url):
+    """Passing Jupiter quotes: buy (SOL in) → 2B units out; sell →
+    90% of input back. Enough for sell-sim PASS paths in tests."""
+    from urllib.parse import parse_qs, urlparse
+    q = parse_qs(urlparse(url).query)
+    amount = int((q.get("amount") or ["0"])[0])
+    if (q.get("inputMint") or [""])[0] == "So11111111111111111111111111111111111111112":
+        return json.dumps({"outAmount": "2000000000", "priceImpactPct": "0.001"}).encode()
+    return json.dumps({"outAmount": str(int(amount * 0.9)),
+                       "priceImpactPct": "0.01"}).encode()
 
 
 def _urlopen_side_effect(rug_ok=True):
     def fake(req, timeout=None):
         url = req.full_url if hasattr(req, "full_url") else str(req)
+        if "jup.ag" in url:
+            return _FakeResp(_jupiter_payload(url))
         if "dexscreener" in url:
             return _FakeResp(_dex_payload())
         if not rug_ok:

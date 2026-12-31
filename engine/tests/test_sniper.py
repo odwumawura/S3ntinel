@@ -118,11 +118,25 @@ def _dex_bytes():
 def _rug_router(rug_payload=None, rug_exc=None):
     def fake(req, timeout=None):
         url = req.full_url if hasattr(req, "full_url") else str(req)
+        if "jup.ag" in url:
+            # C1: passing Jupiter quotes (sell returns ~90% of spend)
+            from urllib.parse import parse_qs, urlparse
+            q = parse_qs(urlparse(url).query)
+            if (q.get("inputMint") or [""])[0] == "So11111111111111111111111111111111111111112":
+                return _FakeResp(json.dumps(
+                    {"outAmount": "2000000000", "priceImpactPct": "0.001"}).encode())
+            return _FakeResp(json.dumps(
+                {"outAmount": "9000000", "priceImpactPct": "0.01"}).encode())
         if "dexscreener" in url:
             return _FakeResp(_dex_bytes())
         if rug_exc is not None:
             raise rug_exc
-        return _FakeResp(json.dumps(rug_payload or {}).encode())
+        payload = dict(rug_payload or {})
+        # C1 probe evidence defaults so authority-focused tests keep
+        # their exact-score intent (holders verified, no danger risks).
+        payload.setdefault("risks", [])
+        payload.setdefault("topHolders", [{"owner": "HolderW1", "pct": 2.0}])
+        return _FakeResp(json.dumps(payload).encode())
     return fake
 
 

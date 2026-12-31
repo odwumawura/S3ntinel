@@ -5,6 +5,8 @@ import urllib.request
 from dataclasses import dataclass, asdict
 from typing import Any
 
+from s3ntinel.modes.sniper.probes import parse_rugcheck_probes, run_sell_sim
+
 
 @dataclass
 class TokenAuditReport:
@@ -29,6 +31,16 @@ class TokenAuditReport:
     # fields (present-null = renounced is verified; absent = unknown).
     # Consumers (feed probe) must check this, not the raw None fields.
     authorities_verified: bool = False
+    # C1 safety probes (probes.py): Jupiter sell-sim exit check,
+    # Token-2022 dangerous extensions, holder/creator evidence.
+    # None = unknown (unverified), never a guessed safe.
+    sell_sim_status: str = "unknown"  # pass | fail | unknown | skipped
+    sell_sim_roundtrip_pct: float | None = None
+    sell_price_impact_pct: float | None = None
+    token_2022_danger: bool | None = None
+    top10_holder_pct: float | None = None
+    creator_address: str | None = None
+    creator_holdings_pct: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -213,6 +225,56 @@ def scan_onchain_token(token_address: str) -> TokenAuditReport:
             score += 20
             red_flags.append("RugCheck returned no market/LP data — lock status unverified.")
 
+    # --- C1 safety probes (§13.1): sell-sim exit gate, Token-2022
+    # danger gate, holder/creator evidence. Unknown blocks for the
+    # hard gates; holder gaps are scored evidence (see probes.py).
+    probe_info = parse_rugcheck_probes(rug_data if rug_ok else {})
+
+    if probe_info["token_2022_danger"]:
+        score += 70
+        exts = ", ".join(probe_info["danger_extensions"]) or "dangerous extension"
+        red_flags.append(f"Token-2022 dangerous extension ({exts}) — can tax, block, or seize sells after entry.")
+
+    if rug_ok:
+        if not probe_info["holders_verified"]:
+            score += 25
+            red_flags.append("Holder distribution unverified — top-holder concentration unknown.")
+        else:
+            top10 = probe_info["top10_holder_pct"]
+            if top10 is not None and top10 >= 50.0:
+                score += 25
+                red_flags.append(f"Top-10 holders own {top10:.0f}% — concentrated supply, dump risk.")
+            elif top10 is not None and top10 < 35.0:
+                green_flags.append(f"Holder distribution dispersed (top-10 own {top10:.0f}%).")
+            creator_pct = probe_info["creator_holdings_pct"]
+            if creator_pct is not None and creator_pct >= 10.0:
+                score += 15
+                red_flags.append(f"Creator still holds {creator_pct:.1f}% — dev dump overhang.")
+
+    if chain == "solana" and not clean_addr.startswith("0x"):
+        sim = run_sell_sim(clean_addr)
+    else:
+        sim = {"status": "skipped", "roundtrip_pct": None, "impact_pct": None}
+    sell_sim_status = str(sim.get("status") or "unknown")
+    if sell_sim_status == "fail":
+        score += 70
+        is_honeypot = True
+        reason = sim.get("reason") or "sell simulation failed"
+        red_flags.append(f"Jupiter sell-sim FAILED — {reason} (likely sell-blocked/honeypot).")
+    elif sell_sim_status == "unknown":
+        score += 70
+        red_flags.append("Jupiter sell-sim unavailable — exit route UNVERIFIED (unknown is not sellable).")
+    elif sell_sim_status == "pass":
+        rt = sim.get("roundtrip_pct")
+        green_flags.append(
+            f"Jupiter sell-sim passed — round trip returns {rt:.0f}% (exit route verified)."
+            if isinstance(rt, (int, float)) else
+            "Jupiter sell-sim passed — exit route verified.")
+        impact = sim.get("impact_pct")
+        if isinstance(impact, (int, float)) and impact >= 5.0:
+            score += 25
+            red_flags.append(f"Jupiter sell price impact {impact:.1f}% — severe slippage on exit.")
+
     score = max(0, min(100, score))
 
     if score <= 25:
@@ -243,4 +305,11 @@ def scan_onchain_token(token_address: str) -> TokenAuditReport:
         red_flags=red_flags,
         green_flags=green_flags,
         authorities_verified=authorities_verified,
+        sell_sim_status=sell_sim_status,
+        sell_sim_roundtrip_pct=sim.get("roundtrip_pct"),
+        sell_price_impact_pct=sim.get("impact_pct"),
+        token_2022_danger=probe_info["token_2022_danger"],
+        top10_holder_pct=probe_info["top10_holder_pct"],
+        creator_address=probe_info["creator_address"],
+        creator_holdings_pct=probe_info["creator_holdings_pct"],
     )

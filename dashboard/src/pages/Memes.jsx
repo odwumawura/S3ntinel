@@ -156,6 +156,7 @@ export default function MemesPage({ U, items, toggleStar, notify, online, refres
               <span className="text-sm text-slate-400">{r.name}</span>
               {r.risk_level && <span className={`${chip} ${RISK_CLS[r.risk_level] || 'text-slate-300 border-slate-700'}`}>{r.risk_level.replace(/_/g, ' ')} · {r.risk_score}/100</span>}
               {r.is_honeypot && <span className={`${chip} bg-rose-600/25 text-rose-200 border-rose-600`}>Honeypot flagged</span>}
+              {r.token_2022_danger && <span className={`${chip} bg-rose-600/25 text-rose-200 border-rose-600`}>Token-2022 danger</span>}
               <span className="ml-auto">
                 <StarBtn active={r.address ? items.some(i => i.id === r.address && i.star) : false}
                   onToggle={() => { if (r.address) toggleStar(r.address); }}
@@ -183,6 +184,13 @@ export default function MemesPage({ U, items, toggleStar, notify, online, refres
               Authorities: mint {r.mint_authority === null ? 'renounced' : r.mint_authority ? 'active' : 'unknown'} ·
               freeze {r.freeze_authority === null ? 'renounced' : r.freeze_authority ? 'active' : 'unknown'}
               {!r.authorities_verified && ' · ⚠ authority fields absent from the safety report — treated as unverified, which blocks approval.'}
+              <br />
+              Sell-sim: {r.sell_sim_status || 'unknown'}
+              {r.sell_sim_roundtrip_pct != null ? ` · round trip ${Math.round(r.sell_sim_roundtrip_pct)}%` : ''}
+              {r.sell_price_impact_pct != null ? ` · sell impact ${Number(r.sell_price_impact_pct).toFixed(1)}%` : ''}
+              {' · '}Top-10 holders: {r.top10_holder_pct != null ? `${Math.round(r.top10_holder_pct)}%` : 'unknown'}
+              {' · '}Creator: {r.creator_address ? `${String(r.creator_address).slice(0, 6)}… (${r.creator_holdings_pct != null ? `${Number(r.creator_holdings_pct).toFixed(1)}%` : 'share unknown'})` : 'unknown'}
+              {r.token_2022_danger == null ? ' · Token-2022 extensions: unknown' : ''}
               {' '}“Unknown” is shown as unknown — unverified tokens are blocked, never guessed safe.
             </p>
 
