@@ -34,6 +34,9 @@ function HuntRow({ t, starred, onStar, onCopy, onScan }) {
           {t.momentum_score >= 0 ? '+' : ''}{num(t.momentum_score, 0)} momentum{t.price_change_1h_pct != null ? ` · ${t.price_change_1h_pct >= 0 ? '+' : ''}${num(t.price_change_1h_pct, 0)}% 1h` : ''}
         </span>
       )}
+      {t.pair_age_seconds != null && t.pair_age_seconds < 3600 && (
+        <span className="text-xs text-cyan-300 num">new · {Math.max(1, Math.round(t.pair_age_seconds / 60))}m</span>
+      )}
       <span className="text-xs text-slate-400 num">
         {t.liquidity_usd != null ? `Liq ${money(t.liquidity_usd, 0)}` : ''}
         {t.volume_24h_usd != null ? ` · Vol ${money(t.volume_24h_usd, 0)}` : ''}

@@ -1417,3 +1417,16 @@ entered; now honoured via prep eligibility. Also: assess wrapped
 fail-to-human-card in the worker, refusal events grouped under
 Journal Decisions. Fixes: MC must be >0 (else FDV fallback, else
 unknown), holder % valid range 0-100 else unknown. Suite 607 OK.
+
+### Meme Phase 3 built: creation feed + research wiring (2026-12-31 night)
+
+Newest pump.fun creations (still bonding) join the profit-hunt
+audit pool (top-6 boosted + up to 6 creations, deduped) behind
+the same safety gates with a $2,500 creation liquidity floor;
+hunt_early_candidates audits up to 6 more creations for the
+research plane only (excluding already-audited governed gems),
+feeding bonding/migration shadow detectors every research pass.
+Trending tab order unchanged. Honest latency: polling +
+indexing lag = minutes-early, not slot-0; audit still decides.
+Dashboard chips pairs <1h as "new · Nm". Bundle-proxy still
+deferred (no holder graph in creation payloads). Suite 612 OK.

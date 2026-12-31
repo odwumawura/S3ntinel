@@ -1044,8 +1044,19 @@ def _run_research_pass(gems, now_epoch: float) -> None:
                     print(f"[worker research] {detector} is a graduate candidate "
                           f"(expectancy ${stats['expectancy_usd']:+.2f} over {stats['closed_trades']} trades)")
 
-        # 3) Entries from this cycle's discovery gems.
-        for gem in gems or []:
+        # 3) Entries from this cycle's discovery gems + Phase 3
+        # early creations (audited separately, detector-gated here;
+        # the governed lane never consumes the early list directly,
+        # and addresses already audited as gems aren't re-scanned).
+        candidate_gems = list(gems or [])
+        try:
+            from s3ntinel.modes.sniper.hunter import hunt_early_candidates
+            candidate_gems += hunt_early_candidates(
+                exclude_addresses={getattr(g, "address", None)
+                                   for g in candidate_gems})
+        except Exception:
+            pass  # early feed is additive; governed gems still evaluated
+        for gem in candidate_gems:
             address = str(getattr(gem, "address", "") or "")
             if not address:
                 continue
