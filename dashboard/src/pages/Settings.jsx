@@ -340,6 +340,7 @@ export default function SettingsPage({ U, mode, setModeRequest, toggleTypesReque
             <h3 className="text-xs font-extrabold uppercase tracking-widest text-slate-500">Connection & reliability</h3>
             <dl className="mt-2 space-y-2 text-sm">
               {[
+                ['Build', 'S3ntinel UI-5 · paper rehearsal build — every figure comes straight from the engine', 'text-slate-200'],
                 ['App ↔ engine', online ? 'Connected' : 'Unreachable — showing last-known', online ? 'text-emerald-300' : 'text-rose-300'],
                 ['Paper/live ceiling', U.simulated ? 'Paper only (simulated) — live locked in this build' : `Mode: ${U.execution_mode || '—'}`, 'text-amber-300'],
                 ['Kill switch', U.kill_switch ? 'ON — new entries paused (resume from the header banner)' : 'Off — engine armed', U.kill_switch ? 'text-rose-300' : 'text-emerald-300'],

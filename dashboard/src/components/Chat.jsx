@@ -227,7 +227,7 @@ export default function AutoChat({ go, notify, isStarred, toggleStar, lastSync, 
 
   return (
     <div className="w-full grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_340px] gap-6 items-start">
-      <div className={`${card} !p-0 overflow-hidden flex flex-col h-[calc(100dvh-235px)] lg:h-[calc(100vh-168px)] min-h-[400px]`}>
+      <div className={`${card} !p-0 overflow-hidden flex flex-col h-[calc(100dvh-var(--hdr-h,140px)-90px-env(safe-area-inset-bottom))] sm:h-[calc(100dvh-var(--hdr-h,140px)-98px-env(safe-area-inset-bottom))] lg:h-[calc(100vh-168px)] min-h-[400px]`}>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 sm:px-5 py-3 border-b border-slate-800 bg-slate-950/60 shrink-0">
           <span className="w-10 h-10 rounded-full bg-gradient-to-br from-violet-500 to-cyan-400 flex items-center justify-center shrink-0"><Bot className="w-5 h-5 text-white" /></span>
           <div className="min-w-0 flex-1 basis-40">
@@ -325,7 +325,7 @@ export default function AutoChat({ go, notify, isStarred, toggleStar, lastSync, 
         </div>
 
         <div className="px-4 py-3 border-t border-slate-800 bg-slate-950/60 shrink-0">
-          <div className="flex flex-wrap gap-2 mb-3">
+          <div className="flex gap-2 mb-3 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [mask-image:linear-gradient(90deg,black_85%,transparent_100%)] lg:flex-wrap lg:overflow-visible lg:[mask-image:none]">
             {['Show my positions', 'Why this suggestion?', 'Show stop-loss math', 'Open listings', 'Open journal'].map(s => (
               <button key={s} onClick={() => send(s)} className="min-h-[40px] px-3.5 rounded-full bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-slate-200 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
                 <Sparkles className="w-3.5 h-3.5 text-violet-300" />{s}
@@ -338,7 +338,6 @@ export default function AutoChat({ go, notify, isStarred, toggleStar, lastSync, 
               className="flex-1 min-w-0 min-h-[50px] rounded-2xl bg-slate-900 border border-slate-700 px-4 text-sm outline-none focus:border-violet-400 placeholder:text-slate-500" />
             <button type="submit" aria-label="Send" className="min-h-[50px] w-12 rounded-2xl bg-violet-500 hover:bg-violet-400 text-white flex items-center justify-center shrink-0"><Send className="w-5 h-5" /></button>
           </form>
-          <p className="mt-2 text-[11px] text-slate-500 text-center">Autonomous trades only inside your risk rules — and meme trades always ask you first. Chat answers come from the engine (AI when configured, otherwise live state) and can never place trades.</p>
         </div>
       </div>
 

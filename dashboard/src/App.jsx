@@ -164,6 +164,20 @@ export default function App() {
   const [memesPrefill, setMemesPrefill] = useState(null);
   const [stars, setStars] = useState(() => loadPrefs('s3ntinel.stars', { BTCUSDT: true, ETHUSDT: true }));
   const [alerts, setAlerts] = useState(() => loadPrefs('s3ntinel.alerts', {}));
+  /* Measured header height → --hdr-h, so the Autonomous chat card can
+     size itself to the space actually left above the bottom nav at any
+     header wrap (owner: composer pinned at the bottom, no dead space). */
+  const headerRef = useRef(null);
+  useEffect(() => {
+    const el = headerRef.current;
+    if (!el) return;
+    const root = document.documentElement;
+    const setVar = () => root.style.setProperty('--hdr-h', `${el.offsetHeight}px`);
+    setVar();
+    const ro = new ResizeObserver(setVar);
+    ro.observe(el);
+    return () => { ro.disconnect(); root.style.removeProperty('--hdr-h'); };
+  }, []);
   /* Stars are engine-side (survive devices/refreshes); localStorage is
      only a cache + offline fallback. starsRef mirrors the latest map for
      async poll adoption; pendingStarsRef holds ids whose POST is in
@@ -588,7 +602,7 @@ export default function App() {
         </div>
       )}
 
-      <header className="sticky top-0 z-20 backdrop-blur bg-bar/95 border-b border-slate-800">
+      <header ref={headerRef} className="sticky top-0 z-20 backdrop-blur bg-bar/95 border-b border-slate-800">
         <div className="max-w-[1760px] mx-auto px-4 sm:px-6 xl:px-8 min-h-[60px] py-2 flex flex-wrap items-center gap-x-2 gap-y-2 sm:gap-x-3">
           <span className="shrink-0 text-base font-black tracking-widest text-white">S3NTINEL</span>
           <button onClick={() => go('settings')} aria-label={`Current mode: ${modeLabel}. Open settings to change.`}
@@ -741,9 +755,6 @@ export default function App() {
               )}
              </Suspense>
 
-              <footer className="mt-10 text-center text-[11px] text-slate-600 leading-relaxed">
-                S3ntinel UI-5 · paper rehearsal build · every figure comes straight from the engine · configuration & technical details in Settings
-              </footer>
             </>
           )}
         </main>
