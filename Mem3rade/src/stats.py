@@ -13,20 +13,19 @@ import time
 from typing import Dict, List, Optional
 
 
-def compute(conn, starting_bankroll: float, days: Optional[int] = None,
-            mode: Optional[str] = None) -> Dict:
+def compute(conn, starting_bankroll: float, days: Optional[int] = None) -> Dict:
     """Aggregate performance over all time, or the last `days` days.
-    `mode` filters the ledger (paper vs trial) — the trial instance reports
-    only its own $100 ledger, the control only the $1k one."""
-    if mode:
-        rows = conn.execute(
-            "SELECT * FROM trades WHERE side='sell' AND pnl_usd IS NOT NULL "
-            "AND mode=? ORDER BY closed_at ASC", (mode,)).fetchall()
-    else:
-        rows = conn.execute(
-            "SELECT * FROM trades WHERE side='sell' AND pnl_usd IS NOT NULL "
-            "ORDER BY closed_at ASC").fetchall()
+    When a run epoch exists (risk_state.run_epoch_ts, set at a fresh start),
+    only trades CLOSED after it count — the previous run's history stays in
+    the table for comparison but does not blend into the current run's stats."""
+    rows = conn.execute(
+        "SELECT * FROM trades WHERE side='sell' AND pnl_usd IS NOT NULL "
+        "ORDER BY closed_at ASC").fetchall()
     sells = [dict(r) for r in rows]
+    from .db import get_risk
+    epoch = get_risk(conn, "run_epoch_ts", 0.0)
+    if epoch:
+        sells = [s for s in sells if (s.get("closed_at") or 0) >= epoch]
     if days is not None:
         cutoff = time.time() - days * 86400
         sells = [s for s in sells if (s.get("closed_at") or 0) >= cutoff]

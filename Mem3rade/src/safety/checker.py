@@ -139,8 +139,8 @@ class SafetyChecker:
         hp = self.honeypot.evaluate(c)
         c.extra["honeypot_check"] = hp
         # S3ntinel probes law: an UNVERIFIABLE exit must be able to block.
-        # checks.require_sell_route: off | warn (default, control) | block
-        # (trial profile sets this via TRIAL_STRICT_CHECKS=1)
+        # safety.require_sell_route: off | warn (default — see config.yaml
+        # for why "block" is NOT set) | block
         route_policy = str(self.cfg_s.get("require_sell_route", "warn")).lower()
         if hp.get("honeypot") and self._flag("reject_on_honeypot"):
             out.append(CheckResult("honeypot_sim", CheckStatus.FAIL, 0.0,

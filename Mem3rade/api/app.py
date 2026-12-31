@@ -122,30 +122,6 @@ if _IMPORT_ERROR is None:
 
     @app.route("/api/cron-run", methods=["GET"])
     def cron_run():
-        # LEDGER SELECT (one project, two cron jobs — docs/IMPROVEMENTS.md
-        # live-trial plan): ?ledger=trial (or X-Ledger header) flips THIS
-        # invocation into the trial ledger (BOT_TRIAL_MODE=1) — every piece
-        # of isolation (trial:-prefixed state, mode='trial' rows, filtered
-        # reads) keys off the env read per call, so the flip must happen
-        # BEFORE any get_risk/get_conn/config-profile use. Default: control.
-        ledger = (request.args.get("ledger")
-                  or request.headers.get("x-ledger") or "paper").lower()
-        if ledger not in ("paper", "trial"):
-            return jsonify({"ok": False, "error": "bad ledger",
-                            "detail": "ledger must be paper or trial"}), 400
-        if ledger == "trial":
-            os.environ["BOT_TRIAL_MODE"] = "1"
-            import src.config as _sc
-            _sc._cfg = None          # rebuild the singleton WITH trial profile
-        try:
-            return _cron_run_locked(ledger)
-        finally:
-            if ledger == "trial":
-                os.environ.pop("BOT_TRIAL_MODE", None)
-                import src.config as _sc
-                _sc._cfg = None      # leave the container clean for others
-
-    def _cron_run_locked(ledger: str):
         config = get_cfg()
         secret = (config.secrets.get("CRON_SECRET") or "").strip()
         # 403s DISTINGUISH "unset" from "mismatch" (neither leaks the value):
@@ -170,7 +146,7 @@ if _IMPORT_ERROR is None:
             }), 403
 
         if not _CYCLE_THREAD_LOCK.acquire(blocking=False):
-            return jsonify({"ok": True, "ledger": ledger, "skipped": True,
+            return jsonify({"ok": True, "skipped": True,
                             "reason": "a cycle is already running (instance)"})
         try:
             conn = get_conn()
@@ -179,8 +155,7 @@ if _IMPORT_ERROR is None:
                 # cycle runs is a no-op (check-then-set race window is ms-wide,
                 # self-heals in 90 s — acceptable for 1-min paper cadence)
                 if get_risk(conn, "cycle_lock_until", 0.0) > time.time():
-                    return jsonify({"ok": True, "ledger": ledger,
-                                    "skipped": True,
+                    return jsonify({"ok": True, "skipped": True,
                                     "reason": "a cycle is already running"})
                 set_risk(conn, "cycle_lock_until", time.time() + 90)
             finally:
@@ -193,7 +168,7 @@ if _IMPORT_ERROR is None:
                 result = engine.run_cycle()
                 llm = engine.llm.breaker_status()
                 logger.info("cron-run cycle done: %s", result)
-                return jsonify({"ok": True, "ledger": ledger, **result,
+                return jsonify({"ok": True, **result,
                                 "entry_mode": engine._entry_mode(),
                                 "llm": {"state": llm.get("state", "unknown"),
                                         "calls_today": llm.get("calls_today", 0),

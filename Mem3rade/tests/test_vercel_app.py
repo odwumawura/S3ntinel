@@ -30,10 +30,6 @@ from src.db import get_conn, get_risk, set_risk   # noqa: E402
 from api.app import app                     # noqa: E402
 
 SECRET = "test-secret-123"
-# in os.environ: the trial-ledger path rebuilds the config singleton from
-# the environment (that's the point of the flip) — a dict-level value alone
-# would not survive the rebuild
-os.environ["CRON_SECRET"] = SECRET
 app.config["TESTING"] = True
 c = app.test_client()
 
@@ -65,9 +61,10 @@ assert r.status_code == 200 and r.get_json()["ok"] is True
 print("   ✔ button no longer errors on the hosted dashboard")
 
 print("5. cron-run rejects missing/wrong secret (403)")
+get_cfg().secrets["CRON_SECRET"] = SECRET
 # hold the control lock for the whole scenario: the correct-secret request
 # must return skipped:true WITHOUT running a real scan (offline law — no
-# engine import here; scenario 9's trial flip also relies on locks)
+# engine import here)
 set_risk(get_conn(_TMP), "cycle_lock_until", time.time() + 90)
 r = c.get("/api/cron-run")
 assert r.status_code == 403
@@ -102,40 +99,5 @@ print("8. unknown path → 404")
 assert c.get("/api/nope").status_code == 404
 assert c.get("/nothing").status_code == 404
 print("   ✔ 404s handled")
-
-print("9. ledger param: ?ledger=trial runs the TRIAL ledger in the SAME "
-      "project (one deployment, two cron jobs)")
-# namespaced lock held ⇒ the trial invocation skips WITHOUT a scan, but the
-# whole param/env-flip/config-profile plumbing still runs
-set_risk(get_conn(_TMP), "cycle_lock_until", time.time() + 90, ledger="trial")
-r = c.get("/api/cron-run?ledger=trial", headers={"X-Cron-Secret": SECRET})
-body = r.get_json()
-assert r.status_code == 200 and body.get("skipped") is True, body
-assert body.get("ledger") == "trial", body
-assert get_risk(get_conn(_TMP), "cycle_lock_until", 0.0,
-                ledger="trial") > time.time()   # the TRIAL lock was checked
-# control lock untouched by the trial invocation
-r = c.get("/api/cron-run", headers={"X-Cron-Secret": SECRET})
-assert r.get_json().get("ledger") == "paper", r.get_json()
-r = c.get("/api/cron-run?ledger=bogus", headers={"X-Cron-Secret": SECRET})
-assert r.status_code == 400, r.get_json()
-print("   ✔ trial ledger flips config+state namespaces; control intact; "
-      "bogus ⇒ 400")
-
-print("10. dashboard/API ?ledger=trial view")
-conn = get_conn(_TMP)
-set_risk(conn, "realized_pnl", -7.5, ledger="trial")
-set_risk(conn, "peak_bankroll", 100.0, ledger="trial")
-from dashboard.server import json_payload, status_payload
-sp = status_payload(conn, ledger="trial")
-assert sp["ledger"] == "trial" and sp["mode"] == "trial"
-assert abs(sp["realized_pnl"] - (-7.5)) < 1e-9
-assert abs(sp["bankroll"] - 92.5) < 1e-9     # trial starting = 100
-assert sp["n_open_positions"] == 0
-spc = status_payload(conn, ledger="paper")
-assert spc["ledger"] == "paper" and spc["realized_pnl"] == 0.0
-r = c.get("/api/status?ledger=trial")
-assert r.get_json().get("ledger") == "trial"
-print("   ✔ ?ledger=trial serves the $100 ledger; paper view separate")
 
 print("\nALL VERCEL APP TESTS PASSED ✔")

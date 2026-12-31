@@ -11,7 +11,7 @@ import uuid
 from typing import Dict, List, Optional
 
 from ..config import Config
-from ..db import active_mode, get_conn, get_open_positions, save_position, save_trade
+from ..db import get_conn, get_open_positions, save_position, save_trade
 from ..log import logger
 from ..models import Chain, Position, TokenCandidate, Trade
 
@@ -173,13 +173,13 @@ class PaperBroker:
         t = Trade(
             id=uuid.uuid4().hex[:12], chain=c.chain, address=c.address,
             symbol=c.symbol, side="buy", size_usd=size_usd, price_usd=fill_price,
-            strategy=strategy, mode=active_mode(),
+            strategy=strategy, mode="paper",
         )
         save_trade(self.conn, t)
         pos = Position(
             trade_id=t.id, chain=c.chain, address=c.address, symbol=c.symbol,
             size_usd=size_usd, entry_price=fill_price, current_price=c.price_usd,
-            stop_loss_price=0.0, strategy=strategy, mode=active_mode(),
+            stop_loss_price=0.0, strategy=strategy, mode="paper",
             entry_costs_usd=extra,
         )
         save_position(self.conn, pos)
@@ -220,7 +220,7 @@ class PaperBroker:
             address=pos["address"], symbol=pos["symbol"], side="sell",
             size_usd=sell_usd, price_usd=exit_price, pnl_usd=pnl_usd,
             status="closed", closed_at=time.time(), exit_reason=reason,
-            strategy=pos.get("strategy", ""), mode=active_mode(),
+            strategy=pos.get("strategy", ""), mode="paper",
         )
         save_trade(self.conn, t)
         # `fraction` is of the REMAINING position; convert to of-original

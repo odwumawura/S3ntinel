@@ -25,21 +25,6 @@ bot:
   report_retention_days: 14
 
 # ------------------------------------------------------------------ #
-# TRIAL LEDGER profile (docs/IMPROVEMENTS.md live-trial plan). Applied
-# ONLY when BOT_TRIAL_MODE=1 (the second Vercel project) — that env var
-# is the sole deployment switch; every trial NUMBER lives here in git.
-# The trial runs paper on a separate $100 ledger inside the same Turso DB.
-# ------------------------------------------------------------------ #
-trial:
-  starting_bankroll_usd: 100     # the "<$100 real money" proof budget
-  risk_per_trade_pct: 6          # micro-bankroll: 1.5% would make ~$4
-                                 # positions (fee-eaten — refused by the
-                                 # min_order_usd gate anyway)
-  max_position_pct: 20           # ~$20 positions
-  max_open_positions: 3          # concentrated: 3 × ~$20
-  strict_checks: true            # S3ntinel law: unknown exit route BLOCKS
-
-# ------------------------------------------------------------------ #
 # BRUTAL COST STACK (docs/IMPROVEMENTS.md, user directive: model EVERY
 # money-eating factor). Swap-route slippage/fees were already modeled;
 # these are the costs the route NEVER includes. All flow into PnL.
@@ -83,6 +68,14 @@ discovery:
 # NEVER be overridden by a high alpha score.
 # ---------------------------------------------------------------------------
 safety:
+  # Exit-route verification (S3ntinel law) — "warn" is a DOCUMENTED decision:
+  # "block" would reject every pump.fun bonding-curve candidate because
+  # Jupiter cannot quote pre-graduation mints (the exit venue there is the
+  # curve itself, which Jupiter does not see). The curve strategy is the
+  # engine of the record (94 of 96 entries) — blocking it would leave the
+  # 14-day trial with no trades. Discipline comes from the cost stack,
+  # holder gates, held-guard and min-order instead.
+  require_sell_route: warn
   # Hard fails (token rejected):
   reject_on_danger_risk: true      # RugCheck/GoPlus "danger" level risk present
   reject_on_honeypot: true         # simulated/flagged honeypot
@@ -160,13 +153,16 @@ strategies:
 # ---------------------------------------------------------------------------
 risk:
   mode: "paper"                  # paper | live  (live requires env + flag)
-  starting_bankroll_usd: 1000.0  # paper balance; real mode reads wallet
-  risk_per_trade_pct: 1.5        # % of bankroll risked per stop-loss
+  starting_bankroll_usd: 100.0   # FRESH START 2026-12-31 (docs/IMPROVEMENTS.md
+                                 # TRIAL RUN 1): the "<$100 real money" proof
+                                 # budget; previous $1k run is the frozen baseline
+  risk_per_trade_pct: 6          # micro-bankroll sizing: 1.5% would make ~$4
+                                 # positions (fee-eaten; refused by min_order)
   # entries below this are refused — fees would eat the position
   # (S3ntinel Project-1 law: "position too small — fees would eat it")
   min_order_usd: 10.0
-  max_open_positions: 6
-  max_position_pct: 5.0          # cap any single position at 5% of bankroll
+  max_open_positions: 3
+  max_position_pct: 20.0          # cap any single position (~$20 at $100)
   daily_loss_limit_pct: 8.0      # pause NEW entries for the day past this
   kill_switch_drawdown_pct: 25.0 # stop EVERYTHING past this drawdown
   loss_streak_cooldown: 5        # pause after N consecutive losing trades

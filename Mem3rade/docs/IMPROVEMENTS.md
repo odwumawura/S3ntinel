@@ -53,52 +53,54 @@
    Tests: tests/test_held_guard.py (7), tests/test_telegram_commands.py (6),
    tests/test_retention.py (5) — suites now 13.
 
-## Live-trial graduation plan (decided 2026-12-30 — NOT started)
+## TRIAL RUN 1 — ONE bot, fresh $100 start (decided 2026-12-31, user law)
 
-> User decision: live trading starts **LATER, only when paper trading is
-> demonstrably more successful**. Parameters TBD until then. Everything
-> below is the pre-agreed design so the trial can launch the day the gate
-> passes, with no re-litigating.
+> User decision, final: **no second engine, no second Vercel project, no
+> ledger switching.** The SAME bot (same cron job URL, untouched) simply
+> gets a new brain: the $100 disciplined profile. "Trial" is the NAME of
+> this run, not a mode. The dual-ledger machinery built earlier today
+> (BOT_TRIAL_MODE, ?ledger=trial, trial:-prefixed state) was REVERTED the
+> same day — codebase back to ONE engine. What survives from that work:
+> the brutal cost stack, the S3ntinel checks, gate_report, min-order law.
 
-**Proposed measurable gate** (user to confirm/tweak): trailing 30 closed
-paper trades with **profit factor ≥ 1.15 and net-positive**. Current
-standing at decision time: 43 closed, PF 1.01, +$3.48 (break-even — gate
-NOT passed).
+**Frozen control baseline ($1,000 run, 2026-12-28 → 12-31, RETIRED):**
 
-**Decided by user:**
-- Entry mode for the trial: **Hands-Free** (Ask First is unsafe in the
-  cloud — it blocks the cycle waiting for a tap and Vercel kills at 120s;
-  phone `/pause` is the manual brake instead).
-- Bankroll: **<$100 real SOL**, burner wallet funded ONCE, never topped up.
-- Sizing: TBD (concentrated 3 × ~$25 vs spread 4 × ~$15).
+| Metric | Value |
+|---|---|
+| Closed trades | 72 |
+| Win rate | 36% (26W/46L) |
+| Realized PnL | **+$15.18** (bankroll $1,000 → $1,015.18) |
+| Profit factor | 1.03 |
+| Peak bankroll | $1,049.69 (max drawdown from peak ≈ 3.3%) |
+| Note | PF was polluted to 1.06-1.11 in earlier reads by accidental test rows (scrubbed 2026-12-31; DB hygiene law below) |
 
-**Micro-bankroll rescale (REQUIRED — the sizing gotcha):** current config
-(risk_per_trade_pct 1.5, max_position_pct 5) produces ~$4 positions at a
-$100 bankroll — fee-dominated and meaningless. For the trial set:
-`risk_per_trade_pct` ~5-6, `max_position_pct` ~15-20,
-`max_open_positions` 3-4. Daily loss limit 8% then pauses after ~one
-stop-out; kill switch 25% = ~$25 drawdown = full stop.
+Its 3 "open positions" at retirement were fake test-mint rows (scrubbed) —
+the control was genuinely flat. Entries were paused, state zeroed, and the
+same cron job now drives the fresh run (old rows stay in the DB for the
+restraining-vs-discipline comparison; stats are epoch-filtered via
+`risk_state.run_epoch_ts`).
 
-**Trial structure (agreed):**
-- Paper bot keeps running unchanged as the **control** — live vs paper on
-  the same brain measures the true execution gap (pump.fun ~1%/side fees +
-  priority tips + slippage; fixed costs bite proportionally harder on
-  $15-20 positions than on paper's $50). Expect live PF a few % WORSE than
-  paper — that gap is the metric the trial exists to measure.
-- **Separate Turso DB** for the trial (clean ledger; trades.mode column
-  also distinguishes paper/live).
-- Gates: ALLOW_LIVE_TRADING=true via dashboard/Vercel env + redeploy;
-  exits stay machine-enforced; success criteria below are written BEFORE
-  funding.
-- Success criteria (preset): n ≥ 30 closed live trades (~2 days at ~17
-  closed/day) → net-positive AND PF ≥ 1.15 = graduate bankroll gradually;
-  PF < 1 = back to paper with findings; kill-switch trip = instant stop +
-  post-mortem before anything restarts.
+**TRIAL RUN 1 config (the "how I would set it" profile, all in config.yaml):**
+$100 bankroll · 6% risk/trade · 20% position cap (~$20) · max 3 open ·
+min order $10 · daily loss limit 8% ($8) · kill switch 25% ($25) · 5-loss
+cooldown 120min · Hands-Free · brutal cost stack ON (tx fees, ATA rent,
+failed-tx allowance, MEV extra, venue fees) · S3ntinel holder gates ON ·
+`require_sell_route: warn` (block would kill bonding_curve entries —
+Jupiter cannot quote pre-graduation mints; documented in config.yaml).
 
-**Cadence note (context):** cron confirmed at 1-min on 2026-12-30
-(measured completions every 46-75s). The earlier 2-min cron was a
-second-order factor only (later stop detection, staler momentum entries) —
-both loss and recovery days ran at 2-min, so selection/variance dominated.
+**Verdict criteria (frozen 2026-12-31, no goalpost-moving):** run ends
+**Jan 14** (14 days from epoch 2026-12-31 11:11 UTC). PASS = net-positive
+expectancy AFTER costs AND PF ≥ 1.15 with ≥ 30 closed trades (50-100
+ideal per gate law). Kill-switch trip = instant stop + post-mortem.
+`scripts/gate_report.py` is the single scoreboard. Expectation honesty:
+cost drag on $20 positions is ~8-11% round trip — PF will look worse than
+the $1k era BY DESIGN; that gap is the realism being measured.
+
+**DB hygiene law (earned 2026-12-31):** test suites that leak into the
+cloud DB poison the record (42 fake trades discovered + scrubbed; they
+inflated PF and the trade count). Every `get_conn(path)` with an explicit
+path is now hard-pinned local; `BOT_DB_LOCAL=1` pins a whole process;
+audit after any test run that predates a dispatch fix.
 
 ## Exit forensics (2026-12-30, n=60 exits — DexScreener "what happened after we exited")
 
@@ -127,7 +129,7 @@ both loss and recovery days ran at 2-min, so selection/variance dominated.
    cannot answer "why did we enter this loser?" from stored data; DexScreener
    post-hoc pricing is the stopgap.
 
-## Gate status (2026-12-30 afternoon — the numbers)
+## Gate status (2026-12-30 afternoon — the numbers — SUPERSEDED by TRIAL RUN 1: the $1k run was retired 12-31 instead of graduating)
 
 | Window | Closed | Win rate | Realized | Profit factor |
 |---|---|---|---|---|
@@ -143,7 +145,7 @@ the trailing window; one token's run ≠ sustained edge. Recommendation:
 let it keep printing at 1-min; if the gate still holds after AINN stops
 dominating the trailing window, start the <$100 trial per the plan above.
 
-## Trial build SHIPPED (2026-12-31) — brutal costs + $100 ledger + S3ntinel checks
+## Build record (2026-12-31) — brutal costs + S3ntinel checks (ledger machinery built then REVERTED same day)
 
 User directive: "give it 100 dollars and add more checks… add gas fees,
 slippage and all other money eating factors… let's see if it will blow the
@@ -169,33 +171,24 @@ money or be profitable." Built same day:
      is no longer heuristically passable — `safety.require_sell_route`:
      off | warn (control default) | **block** (trial sets via
      TRIAL_STRICT_CHECKS=1).
-4. **TRIAL LEDGER — ONE project, TWO cron jobs** (user: no second Vercel
-   project). The SAME deployment serves both ledgers: `/api/cron-run`
-   accepts `?ledger=trial` (or X-Ledger header) and flips THAT invocation
-   into the trial ledger — env flip + config rebuild + restore in a
-   try/finally, so the container stays clean for control invocations. All
-   isolation holds: risk_state keys auto-prefixed `trial:`, rows stamped
-   `mode='trial'`, separate cycle locks, stats/dashboard/trades filtered.
-   Trial NUMBERS live in the `trial:` section of config.yaml (user law:
-   tunables in git, env carries identity/secrets only). The control cron
-   URL is unchanged and byte-for-byte unaffected.
+4. **Dual-ledger machinery: built, then REVERTED same day (user law: ONE
+   engine).** BOT_TRIAL_MODE / ?ledger=trial / trial:-prefixed state /
+   mode-filtered reads were all removed; the ONE bot just gets a new
+   config (see TRIAL RUN 1). Only the correctness fixes from that work
+   survive: explicit-path + BOT_DB_LOCAL DB pinning, and the CI suite-list
+   indentation bug (3 suites had silently never run in CI — fixed).
 5. **`scripts/gate_report.py`** — S3ntinel gate.py law instrumented:
    epoch-aware (set `--set-epoch` once the cost stack is live; pre-epoch
    trades don't count), 14-day minimum, 50-100 closed trades, positive
    expectancy AFTER costs, PF ≥ 1.15. Instrumentation ONLY — it can never
    enable live trading; owner approval stays a separate act.
 
-**Deploying the trial (user, ~2 minutes):** NO Vercel changes at all —
-pushes auto-deploy the ledger-param code. In cron-job.org add ONE job:
-URL `https://mem3rade.vercel.app/api/cron-run?ledger=trial&secret=<SAME
-CRON_SECRET>`, every 1 minute. Done. Watch the trial at
-`https://mem3rade.vercel.app/?ledger=trial` (the whole dashboard — status,
-stats, trades, positions — serves that ledger; the default URL stays the
-$1k control). Both bots share the Telegram chat (messages show their
-ledger via mode); commands like /pause act on the instance whose cron ran
-last — for per-ledger control later, a BotFather second bot remains the
-option. Paper runs the trial until the wallet-funding step, which stays a
-manual owner act.
+**Deploying TRIAL RUN 1: nothing to deploy manually.** Same repo, same
+Vercel project, same cron-job.org job and URL — the push auto-deploys the
+new config and the next 1-min cycle IS the $100 bot. (If a
+`?ledger=trial` cron job was added during the brief two-cron design:
+DELETE it — the plain original URL is the only job.)
+
 
 ## Platform capacity (free tier, measured assumptions)
 

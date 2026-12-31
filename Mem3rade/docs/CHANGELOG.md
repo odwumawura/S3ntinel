@@ -2,6 +2,30 @@
 
 Format: keep-an-ansible-style, newest first. Dates are UTC.
 
+## Unreleased (2026-12-31, later) — TRIAL RUN 1: ONE bot restarts at $100
+
+### Changed
+- **Fresh start, ONE engine (user law — no second anything):** the same
+  bot, same Vercel project, same cron URL restarts with the disciplined
+  $100 profile: starting_bankroll_usd 100, risk 6%, position cap 20%
+  (~$20), max 3 open, Hands-Free, brutal cost stack + S3ntinel holder
+  gates + min-order $10. Run state zeroed; `risk_state.run_epoch_ts` set
+  (2026-12-31 11:11 UTC → 14-day run ends ~Jan 14); stats are epoch-
+  filtered so the new run reads clean while old rows stay for the
+  restraining-vs-discipline comparison.
+- **$1,000 control RETIRED** with its frozen record: 72 closed, 36% WR,
+  PF 1.03, +$15.18, peak $1,049.69 (record scrubbed of 42 accidental test
+  rows — DB hygiene law in IMPROVEMENTS.md).
+- **Dual-ledger machinery reverted same day** (BOT_TRIAL_MODE, ?ledger=
+  trial, trial:-prefixed state, mode-filtered reads) — "trial" is the
+  name of this run, not a mode. Kept: cost stack, S3ntinel checks,
+  gate_report (now run-epoch based), DB local-pinning fixes, and the CI
+  suite-list indentation fix (3 suites had silently never run in CI).
+- `require_sell_route: warn` documented in config.yaml — "block" would
+  reject every pump.fun bonding-curve candidate (Jupiter can't quote
+  pre-graduation mints); discipline comes from cost stack + holder gates
+  + held-guard instead.
+
 ## Unreleased (2026-12-31) — brutal cost stack, $100 trial ledger, S3ntinel checks
 
 ### Added

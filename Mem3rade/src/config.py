@@ -114,31 +114,6 @@ def normalize_entry_mode(raw: str) -> str:
 def load_config(yaml_path: str = None, env_path: str = None) -> Config:
     global _cfg
     _cfg = Config(yaml_path, env_path)
-    # TRIAL LEDGER profile (docs/IMPROVEMENTS.md live-trial plan): a second
-    # Vercel project runs the SAME repo with only BOT_TRIAL_MODE=1 + secrets
-    # — all trial NUMBERS live in the `trial:` section of config.yaml (the
-    # single source of truth; env vars would drift silently). BOT_TRIAL_MODE
-    # is the ONLY env switch: identity differs per deployment, tunables do
-    # not. The control instance never sets it and is unchanged.
-    import os as _os
-    if _os.environ.get("BOT_TRIAL_MODE", "").strip() == "1":
-        from .db import active_mode
-        t = _cfg.yaml.get("trial") or {}
-        trial_patch: Dict[str, Any] = {"risk": {}, "safety": {}}
-        r = trial_patch["risk"]
-        for key, dflt in (("starting_bankroll_usd", 100.0),
-                          ("risk_per_trade_pct", 6.0),
-                          ("max_position_pct", 20.0),
-                          ("max_open_positions", 3)):
-            r[key] = t.get(key, dflt)
-        if bool(t.get("strict_checks", True)):
-            # S3ntinel law: unverified means blocked at every gate
-            trial_patch["safety"]["require_sell_route"] = "block"
-        r["mode"] = "paper"        # trial is ALWAYS paper until the
-                                   # ALLOW_LIVE_TRADING flow
-        _cfg.override(trial_patch)
-        logger.info("TRIAL ledger profile active (mode=%s, bankroll=%s)",
-                    active_mode(), r["starting_bankroll_usd"])
     logger.debug("config loaded: chains=%s mode=%s",
                  _cfg.get("bot", "chains"), _cfg.get("risk", "mode"))
     return _cfg

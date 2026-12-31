@@ -26,8 +26,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.config import load_config, normalize_entry_mode  # noqa: E402
-from src.db import (get_risk, get_llm_state,  # noqa: E402
-                    active_mode, get_conn)
+from src.db import get_risk, get_llm_state, get_conn  # noqa: E402
 from src.log import logger  # noqa: E402
 from src.stats import compute as compute_stats  # noqa: E402
 
@@ -187,26 +186,20 @@ def q(conn: sqlite3.Connection, sql: str, args=()) -> list:
     return [dict(r) for r in rows]
 
 
-def status_payload(conn: sqlite3.Connection, ledger: str = None) -> dict:
+def status_payload(conn: sqlite3.Connection) -> dict:
     from src.db import get_open_positions
     import time as _t
     cfg = load_config()
-    if ledger == "trial":
-        starting = float(cfg.get("trial", "starting_bankroll_usd", default=100))
-    else:
-        starting = float(cfg.get("risk", "starting_bankroll_usd", default=1000))
-    realized = get_risk(conn, "realized_pnl", 0.0, ledger=ledger)
-    positions = get_open_positions(conn, mode=ledger or active_mode())
+    starting = float(cfg.get("risk", "starting_bankroll_usd", default=1000))
+    realized = get_risk(conn, "realized_pnl", 0.0)
+    positions = get_open_positions(conn)
     unrealized = sum(
         (p.get("size_usd") or 0) * (1 - (p.get("sold_fraction") or 0))
         * ((p.get("current_price") or p.get("entry_price") or 0)
            / max(p.get("entry_price") or 1, 1e-12) - 1)
         for p in positions)
     return {
-        "mode": ("trial" if (ledger or active_mode()) == "trial"
-                 else "live" if cfg.secrets.get("ALLOW_LIVE_TRADING")
-                 else "paper"),
-        "ledger": ledger or active_mode(),
+        "mode": "live" if cfg.secrets.get("ALLOW_LIVE_TRADING") else "paper",
         "entry_mode": normalize_entry_mode(
             cfg.secrets.get("BOT_ENTRY_MODE")
             or cfg.get("bot", "entry_mode", default="auto")),
@@ -215,29 +208,26 @@ def status_payload(conn: sqlite3.Connection, ledger: str = None) -> dict:
         "realized_pnl": realized,
         "unrealized_pnl": unrealized,
         "total_pnl": realized + unrealized,
-        "peak_bankroll": get_risk(conn, "peak_bankroll", starting, ledger=ledger),
-        "daily_pnl": get_risk(conn, "daily_pnl", 0.0, ledger=ledger),
-        "loss_streak": int(get_risk(conn, "loss_streak", 0, ledger=ledger)),
-        "drawdown_pct": max(0.0, ((max(get_risk(conn, "peak_bankroll", starting, ledger=ledger), starting + realized)
-                          - (starting + realized)) / max(get_risk(conn, "peak_bankroll", starting, ledger=ledger), 1e-9)) * 100),
-        "cooldown_until": get_risk(conn, "cooldown_until", 0.0, ledger=ledger),
-        "kill_switch_tripped": get_risk(conn, "kill_switch_tripped", 0.0, ledger=ledger) > 0.5,
-        "last_scan_ts": get_risk(conn, "last_scan_ts", 0.0, ledger=ledger),
+        "peak_bankroll": get_risk(conn, "peak_bankroll", starting),
+        "daily_pnl": get_risk(conn, "daily_pnl", 0.0),
+        "loss_streak": int(get_risk(conn, "loss_streak", 0)),
+        "drawdown_pct": max(0.0, ((max(get_risk(conn, "peak_bankroll", starting), starting + realized)
+                          - (starting + realized)) / max(get_risk(conn, "peak_bankroll", starting), 1e-9)) * 100),
+        "cooldown_until": get_risk(conn, "cooldown_until", 0.0),
+        "kill_switch_tripped": get_risk(conn, "kill_switch_tripped", 0.0) > 0.5,
+        "last_scan_ts": get_risk(conn, "last_scan_ts", 0.0),
         "n_open_positions": len(positions),
         "chains": cfg.get("bot", "chains", default=[]),
         "llm_enabled": bool(cfg.secrets.get("DEEPSEEK_API_KEY"))
                        and bool(cfg.get("llm", "enabled", default=True)),
-        "llm_status": _llm_status_payload(conn, cfg, get_llm_state, _t,
-                                          ledger=ledger),
+        "llm_status": _llm_status_payload(conn, cfg, get_llm_state, _t),
         "telegram_enabled": bool(cfg.secrets.get("TELEGRAM_BOT_TOKEN")),
     }
 
 
-def _llm_status_payload(conn, cfg, get_llm_state, _t,
-                        ledger: str = None) -> dict:
+def _llm_status_payload(conn, cfg, get_llm_state, _t) -> dict:
     row = get_llm_state(conn) or {}
-    calls = get_risk(conn, f"llm_calls_{_t.strftime('%Y%m%d', _t.gmtime())}",
-                     0.0, ledger=ledger)
+    calls = get_risk(conn, f"llm_calls_{_t.strftime('%Y%m%d', _t.gmtime())}", 0.0)
     return {
         "state": row.get("state") or "ok",
         "reason": row.get("reason") or "",
@@ -250,36 +240,25 @@ def _llm_status_payload(conn, cfg, get_llm_state, _t,
 # ---- shared payload builders (used by the local server AND the Vercel
 # serverless functions via api/_lib.py) ------------------------------------
 def json_payload(conn, path: str, qs: dict) -> dict:
-    # TRIAL LEDGER: a trial instance (BOT_TRIAL_MODE=1) shows only its own
-    # rows; the control instance shows only paper rows. ANY deployment can
-    # also serve the other ledger per-request via ?ledger=trial|paper —
-    # ONE project, both dashboards (docs/IMPROVEMENTS.md live-trial plan).
-    ledger = (qs.get("ledger") or [None])[0] or active_mode()
-    if ledger not in ("paper", "trial"):
-        ledger = active_mode()
     if path == "/api/status":
-        return status_payload(conn, ledger=ledger)
+        return status_payload(conn)
     if path == "/api/reports":
         limit = int((qs.get("limit") or ["60"])[0])
-        # reports are SHARED (both ledgers scan the same universe — no
-        # duplicated API load); trades/positions are ledger-filtered
         return {"reports": q(conn,
             "SELECT * FROM reports ORDER BY created_at DESC LIMIT ?", (limit,))}
     if path == "/api/positions":
         return {"positions": q(conn,
-            "SELECT * FROM positions WHERE closed=0 AND mode=? "
-            "ORDER BY opened_at DESC", (ledger,))}
+            "SELECT * FROM positions WHERE closed=0 ORDER BY opened_at DESC")}
     if path == "/api/trades":
         limit = int((qs.get("limit") or ["80"])[0])
         return {"trades": q(conn,
-            "SELECT * FROM trades WHERE mode=? ORDER BY opened_at DESC "
-            "LIMIT ?", (ledger, limit))}
+            "SELECT * FROM trades ORDER BY opened_at DESC LIMIT ?", (limit,))}
     if path == "/api/stats":
         starting = float(load_config().get(
             "risk", "starting_bankroll_usd", default=1000))
         days = (qs.get("days") or [None])[0]
         return {"stats": compute_stats(
-            conn, starting, days=int(days) if days else None, mode=ledger)}
+            conn, starting, days=int(days) if days else None)}
     if path == "/api/blacklist":
         return {"blacklist": q(conn,
             "SELECT * FROM blacklist WHERE until > ? ORDER BY until DESC",
@@ -500,7 +479,7 @@ PAGE = """<!doctype html>
 <div class="sub">paper-first disciplined meme-coin screener · solana + evm</div>
 <div class="grid" id="stats"></div>
 <div>
-  <button class="btn" onclick="fetch('/api/scan'+QS,{method:'POST'})
+  <button class="btn" onclick="fetch('/api/scan',{method:'POST'})
     .then(()=>load())">Scan now</button>
   <span class="sub" id="lastscan"></span>
 </div>
@@ -515,10 +494,9 @@ const usd=n=>(n==null?'-':Number(n).toLocaleString('en-US',{maximumFractionDigit
   minimumFractionDigits:2}));
 const cls=n=>n>0?'pos':(n<0?'neg':'');
 function pill(txt,on){return `<span class="pill ${on?'on':'off'}">${txt}</span>`}
-const QS=location.search;   // ?ledger=trial sticks to every data fetch
 async function load(){
   try{
-    const s=await (await fetch('/api/status'+QS)).json();
+    const s=await (await fetch('/api/status')).json();
     $('mode').textContent=s.mode.toUpperCase();
     $('mode').className='pill '+s.mode;
     const cool=s.cooldown_until*1000>Date.now();
@@ -548,7 +526,7 @@ async function load(){
     const age=s.last_scan_ts?Math.round((Date.now()/1000-s.last_scan_ts)):-1;
     $('lastscan').textContent=age>=0?`last scan ${age}s ago`:'no scan yet';
 
-    const p=await (await fetch('/api/positions'+QS)).json();
+    const p=await (await fetch('/api/positions')).json();
     $('positions').innerHTML=table(['token','chain','size $','entry','now','x',
       'stop','p&l $','strategy','age'],
       (p.positions||[]).map(o=>[o.symbol,o.chain,usd(o.size_usd),
@@ -558,7 +536,7 @@ async function load(){
         usd(o.realized_pnl||0),o.strategy||'-',
         Math.round((Date.now()/1000-o.opened_at)/60)+'m']));
 
-    const r=await (await fetch('/api/reports'+QS)).json();
+    const r=await (await fetch('/api/reports')).json();
     $('reports').innerHTML=table(['time','token','chain','decision','alpha',
       'safety','mcap $','liq $','strategy','address'],
       (r.reports||[]).map(o=>[
@@ -568,7 +546,7 @@ async function load(){
         usd(o.market_cap),usd(o.liquidity_usd),o.strategy||'-',
         `<span class="addr" title="${o.address}">${o.address}</span>`]));
 
-    const t=await (await fetch('/api/trades'+QS)).json();
+    const t=await (await fetch('/api/trades')).json();
     $('trades').innerHTML=table(['time','side','token','size $','price',
       'p&l $','exit','mode'],
       (t.trades||[]).map(o=>[
@@ -577,13 +555,13 @@ async function load(){
         o.exit_reason||'-',o.mode]));
     if(!(t.trades||[]).length)$('trades').innerHTML='<div class="sub">no trades yet</div>';
 
-    const b=await (await fetch('/api/blacklist'+QS)).json();
+    const b=await (await fetch('/api/blacklist')).json();
     $('blacklist').innerHTML=table(['token','chain','reason','until'],
       (b.blacklist||[]).map(o=>[o.symbol||o.address,o.chain,o.reason,
         new Date(o.until*1000).toLocaleString()]));
     if(!(b.blacklist||[]).length)$('blacklist').innerHTML='<div class="sub">empty</div>';
 
-    const st=(await (await fetch('/api/stats'+QS)).json()).stats;
+    const st=(await (await fetch('/api/stats')).json()).stats;
     const pct=x=>x==null?'-':(x*100).toFixed(0)+'%';
     const pf=st.profit_factor===Infinity?'∞':(st.profit_factor||0).toFixed(2);
     const perf=[['Closed trades',st.closed_trades],

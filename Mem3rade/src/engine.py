@@ -15,8 +15,7 @@ from typing import Dict, List, Optional, Tuple
 
 from .config import Config, load_config, normalize_entry_mode
 from .db import (get_conn, get_open_positions, add_blacklist, is_blacklisted,
-                 save_position, save_report, save_trade, set_risk, get_risk,
-                 active_mode)
+                 save_position, save_report, save_trade, set_risk, get_risk)
 from .execution.guard import LiveGuard
 from .execution.paper import PaperBroker, estimate_slippage_pct
 from .log import logger
@@ -50,9 +49,8 @@ class Engine:
         self._guard_last_check: Dict[str, float] = {}   # held-guard throttle
         self._guard_last_lp: Dict[str, float] = {}      # trade_id -> last LP locked %
         self.exit_cfg = config.get("exits", default={}) or {}
-        self.mode = ("live" if (self.guard.enabled and
-                                config.get("risk", "mode") == "live")
-                     else active_mode())   # paper, or "trial" ledger
+        self.mode = "live" if (self.guard.enabled and
+                               config.get("risk", "mode") == "live") else "paper"
         self.last_reports: List[Dict] = []
         self._seen: Dict[str, float] = {}   # token key -> last scan ts
         self._digest_day: Optional[str] = None   # UTC day of last auto-digest
@@ -83,9 +81,8 @@ class Engine:
         self.helius = HeliusClient(cfg.secrets.get("HELIUS_API_KEY", ""))
         self.notifier = Notifier(cfg)
         self.guard = LiveGuard(cfg, self._cli_live_flag)
-        self.mode = ("live" if (self.guard.enabled and
-                                cfg.get("risk", "mode") == "live")
-                     else active_mode())   # paper, or "trial" ledger
+        self.mode = "live" if (self.guard.enabled and
+                               cfg.get("risk", "mode") == "live") else "paper"
         logger.info("env changed → hot-reloaded config, LLM, notifier, guard "
                     "(mode=%s)", self.mode)
         self.notifier.summary(["keys updated — hot reload done",
@@ -100,7 +97,7 @@ class Engine:
         logger.info("scan: %d candidates after market gates (%.1fs)",
                     len(candidates), time.time() - t0)
         reports: List[TokenReport] = []
-        open_addrs = {p["address"].lower() for p in get_open_positions(self.conn, self.mode)}
+        open_addrs = {p["address"].lower() for p in get_open_positions(self.conn)}
         reentry_h = float(self.config.get("risk", "token_reentry_cooldown_hours", default=24))
 
         for c in candidates:
@@ -212,11 +209,11 @@ class Engine:
     def _enter(self, c: TokenCandidate, report: TokenReport) -> None:
         stop_pct = float(self.exit_cfg.get("stop_loss_pct", -30))
         starting = float(self.config.get("risk", "starting_bankroll_usd", default=1000))
-        open_n = len(get_open_positions(self.conn, self.mode))
+        open_n = len(get_open_positions(self.conn))
 
         # risk gate: never hold two CONCURRENT positions on the same token
         # (seen live in run-2: same token entered twice within seconds)
-        for p in get_open_positions(self.conn, self.mode):
+        for p in get_open_positions(self.conn):
             if p["chain"] == c.chain.value and p["address"] == c.address:
                 logger.info("risk gate blocked duplicate entry on %s "
                             "(position already open)", c.symbol)
@@ -390,7 +387,7 @@ class Engine:
     # EXIT MANAGEMENT
     # ------------------------------------------------------------------ #
     def manage_open_positions(self) -> None:
-        positions = get_open_positions(self.conn, self.mode)
+        positions = get_open_positions(self.conn)
         if not positions:
             return
         pairs = self.discovery.ds.get_pairs([p["address"] for p in positions])
@@ -611,7 +608,7 @@ class Engine:
             from .stats import compute
             starting = float(self.config.get(
                 "risk", "starting_bankroll_usd", default=1000))
-            s = compute(self.conn, starting, days=1, mode=self.mode)
+            s = compute(self.conn, starting, days=1)
             if s["closed_trades"]:
                 pf = "inf" if s["profit_factor"] == float("inf") \
                     else f"{s['profit_factor']:.2f}"
@@ -668,7 +665,7 @@ class Engine:
                 from .stats import compute
                 starting = float(self.config.get(
                     "risk", "starting_bankroll_usd", default=1000))
-                s = compute(self.conn, starting, days=1, mode=self.mode)
+                s = compute(self.conn, starting, days=1)
                 paused = get_risk(self.conn, "paused", 0.0) > 0.5
                 ks = get_risk(self.conn, "kill_switch_tripped", 0.0) > 0.5
                 last = get_risk(self.conn, "last_scan_ts", 0.0)
@@ -676,14 +673,14 @@ class Engine:
                     f"mode: {self.mode} · entries: {self._entry_mode()}",
                     f"paused: {'YES' if paused else 'no'} · "
                     f"kill switch: {'TRIPPED' if ks else 'clear'}",
-                    f"open positions: {len(get_open_positions(self.conn, self.mode))}",
+                    f"open positions: {len(get_open_positions(self.conn))}",
                     f"last scan: {int(time.time() - last)}s ago"
                     if last else "last scan: never",
                     f"24h: {s['closed_trades']} trades · "
                     f"${s['realized_pnl']:,.2f} realized",
                 ])
             elif cmd == "/positions":
-                pos = get_open_positions(self.conn, self.mode)
+                pos = get_open_positions(self.conn)
                 if not pos:
                     self.notifier.summary(["no open positions"])
                     return
@@ -739,7 +736,7 @@ class Engine:
         return {
             "evaluated": len(reports),
             "buys": sum(1 for r in reports if r.decision == "BUY"),
-            "open_positions": len(get_open_positions(self.conn, self.mode)),
+            "open_positions": len(get_open_positions(self.conn)),
             "mode": self.mode,
         }
 
