@@ -80,6 +80,22 @@ class TestSellSim(unittest.TestCase):
         self.assertEqual(r["status"], "unknown")
         self.assertIsNone(r["roundtrip_pct"])
 
+    def test_no_route_4xx_skips_fallback_host(self):
+        # Hardening: a 400 no-route from lite must not burn a second
+        # timed call on the v6 fallback (pair property, not host).
+        calls = []
+
+        def fake(req, timeout=None):
+            calls.append(1)
+            url = req.full_url if hasattr(req, "full_url") else str(req)
+            raise urllib.error.HTTPError(url, 400, "no route", None, None)
+
+        with mock.patch.object(probes.urllib.request, "urlopen",
+                               side_effect=fake):
+            r = probes.run_sell_sim("MintX111")
+        self.assertEqual(r["status"], "unknown")
+        self.assertEqual(len(calls), 1)  # lite only, no v6 attempt
+
     def test_impact_normalization(self):
         self.assertEqual(probes.quote_price_impact_pct({"priceImpactPct": "0.02"}), 2.0)
         self.assertEqual(probes.quote_price_impact_pct({"priceImpactPct": "2.5"}), 2.5)
@@ -126,6 +142,17 @@ class TestRugcheckProbeParsing(unittest.TestCase):
         self.assertEqual(out["creator_address"], "SmallCreator")
         self.assertIsNone(out["creator_holdings_pct"])
         self.assertEqual(out["top10_holder_pct"], 3.0)
+
+    def test_fraction_shaped_holders_scaled_to_percent(self):
+        # Hardening: some RugCheck surfaces return fractions
+        # (0.05 = 5%). All values <=1 summing <=1 scale x100;
+        # percent-shaped values (covered above) pass through.
+        holders = [{"owner": "CreatorW", "pct": 0.12}] + [
+            {"owner": f"H{i}", "pct": 0.05} for i in range(9)]
+        out = probes.parse_rugcheck_probes(
+            {"risks": [], "creator": "CreatorW", "topHolders": holders})
+        self.assertEqual(out["top10_holder_pct"], 57.0)
+        self.assertEqual(out["creator_holdings_pct"], 12.0)
 
     def test_no_holders_unverified(self):
         out = probes.parse_rugcheck_probes({"risks": [], "topHolders": []})
@@ -244,6 +271,64 @@ class TestCardProbeLines(unittest.TestCase):
         text, _ = build_meme_card(self._gem(), "paper")
         self.assertNotIn("Sell-sim:", text)
         self.assertNotIn("Holders:", text)
+
+
+class TestTrackingBlindGuard(unittest.TestCase):
+    """C1 hardening: a probe-blind re-audit (transient provider
+    outage inflating score/honeypot from missing data) must not
+    manufacture rug-death for a starred token or overwrite its
+    stored audit; sighted deaths still fire."""
+
+    def _record(self):
+        return SimpleNamespace(
+            address="MintX111", name="Probe Token", symbol="PRB", state="starred",
+            milestones=[], baseline_price=1.0, first_seen_price=1.0,
+            first_liquidity_usd=50_000.0, last_seen_at=None,
+            peak_price=1.0, last_price=1.0, last_liquidity_usd=50_000.0,
+            last_risk_score=10, first_risk_score=10,
+            first_seen_at=0.0,
+            archived_at=None, audit_details={"keep": "me"},
+            touch_from_report=mock.MagicMock())
+
+    def _run_pass(self, record, fresh):
+        from s3ntinel.modes.sniper import worker
+        upserts = []
+        registry = SimpleNamespace(
+            list_by_state=lambda s: [record] if s == "starred" else [],
+            upsert=lambda rec, sync=False: upserts.append(rec))
+        sent = []
+        dispatcher = SimpleNamespace(
+            send_telegram=lambda text, reply_markup=None: sent.append(text) or True)
+        with mock.patch.object(worker, "scan_onchain_token",
+                               return_value=fresh):
+            worker._run_tracking_pass(registry, dispatcher, "paper", 1000.0)
+        return upserts, sent
+
+    def _fresh(self, **over):
+        base = dict(price_usd=1.0, liquidity_usd=50_000.0, risk_score=90,
+                    is_honeypot=True, sell_sim_status="unknown",
+                    authorities_verified=False)
+        base.update(over)
+        return SimpleNamespace(**base)
+
+    def test_blind_reaudit_never_archives(self):
+        record = self._record()
+        upserts, sent = self._run_pass(record, self._fresh())
+        self.assertEqual(record.state, "starred")
+        self.assertEqual(record.milestones, [])
+        self.assertEqual(record.audit_details, {"keep": "me"})
+        record.touch_from_report.assert_not_called()
+        self.assertEqual(record.last_seen_at, 1000.0)  # throttle stamp only
+        self.assertEqual(sent, [])
+        self.assertTrue(upserts)
+
+    def test_sighted_death_still_archives(self):
+        record = self._record()
+        fresh = self._fresh(sell_sim_status="pass", authorities_verified=True)
+        self._run_pass(record, fresh)
+        self.assertEqual(record.state, "archived")
+        self.assertIn("death", record.milestones)
+        record.touch_from_report.assert_called_once()
 
 
 if __name__ == "__main__":
