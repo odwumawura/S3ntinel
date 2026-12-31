@@ -523,6 +523,26 @@ market speed from day one.
   serializes API vs worker state writes; scanner gains true
   `marketCap` (adapter prefers it over the fdv proxy); unpersisted
   seed timestamps are honest `None`. +10 tests; suite 448 OK.
+- **2026-12-31 (night):** **C4 emergency exits, advisory-first**
+  (Phase C; §13.4). Mechanism absorbed from Mem3rade's Helius
+  client (fresh S3ntinel implementation in
+  `modes/sniper/devwatch.py`; donor untouched): at entry the
+  executor assigns a **watch wallet** from data the scan already
+  carries — token creator while it still holds supply > flagged
+  insider > largest holder (Solana only; probes now surface
+  `top_holder_address`/`insider_address`) — and stamps
+  `watch_wallet`/`watch_reason` on the journal entry row. The
+  worker polls the Helius Enhanced API for that wallet (60s
+  throttle per token, signature-deduped, key-gated: no
+  `HELIUS_API_KEY` ⇒ inert, nothing fabricated; fetch errors are
+  "unknown", never a signal). A detected sell (outgoing
+  SWAP/TRANSFER of the held mint after entry; failed txs excluded,
+  incoming transfers never trigger) fires a **Telegram +
+  `DEV_SELL_ADVISORY` journal advisory only — no auto-exit**:
+  Moonbag Law still governs exits while the shadow observation
+  period accumulates evidence for the later enforcement decision
+  (§13.4), tallied by `devwatch.advisory_stats`. +26 tests;
+  suite 474 OK.
 
 This doc is the living Trading-AI plan until the owner declares it
 frozen and green-lights build slices (§8 order, §9 sequencing).

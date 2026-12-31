@@ -22,6 +22,7 @@ from s3ntinel.modes.sniper.tracking import (
     STATE_SKIPPED,
     STATE_STARRED,
     MemeTokenRecord,
+    build_dev_sell_card,
     build_meme_card,
     build_tracking_card,
     detect_milestones,
@@ -729,7 +730,71 @@ def _run_tracking_pass(registry, dispatcher, execution_mode: str, now: float) ->
             continue
 
 
-def _update_active_moonbag() -> None:
+_watch_last_check: dict[str, float] = {}
+
+
+def _dev_watch_advisory(pos, now_ts: float) -> list[dict]:
+    """C4 dev-sell poll for one open position (vision §13.4).
+    Returns newly detected sells (signature-deduped) and records
+    their keys on pos.dev_sell_seen. Inert without a watch wallet
+    or a Helius key; throttled 60s per token; fetch failures are
+    'unknown' — never an advisory. Advisory only: NEVER exits."""
+    wallet = getattr(pos, "watch_wallet", None)
+    if not wallet:
+        return []
+    try:
+        from s3ntinel.modes.sniper.devwatch import (
+            detect_dev_sells, fetch_wallet_transactions, helius_enabled,
+            sell_key)
+    except Exception:
+        return []
+    if not helius_enabled():
+        return []
+    address = str(getattr(pos, "token_address", "") or "")
+    if now_ts - _watch_last_check.get(address, 0.0) < 60.0:
+        return []
+    _watch_last_check[address] = now_ts
+    txs, err = fetch_wallet_transactions(wallet)
+    if err:
+        return []
+    sells = detect_dev_sells(txs, wallet, address,
+                             getattr(pos, "watch_since_ts", None))
+    seen = list(getattr(pos, "dev_sell_seen", None) or [])
+    fresh = [s for s in sells if sell_key(s) not in seen]
+    if fresh:
+        pos.dev_sell_seen = (seen + [sell_key(s) for s in fresh])[-20:]
+    return fresh
+
+
+def _fire_dev_sell_advisory(pos, sells, price, dispatcher) -> None:
+    """Journal + Telegram the C4 advisory. The caller has already
+    persisted the position (state-first); a notify failure never
+    rolls anything back. Advisory ONLY — no exit action here."""
+    try:
+        from s3ntinel.execution.journal import ExecutionJournal
+        ExecutionJournal().log("DEV_SELL_ADVISORY", {
+            "token": pos.symbol, "address": pos.token_address,
+            "watch_wallet": pos.watch_wallet,
+            "watch_reason": pos.watch_reason or None,
+            "sells": sells, "current_price_usd": price,
+            "entry_price_usd": pos.entry_price_usd, "status": pos.status,
+        })
+    except Exception as e:
+        print(f"[worker devwatch] advisory journal failed: {type(e).__name__}: {e}")
+    print(f"[worker devwatch] DEV SELL advisory {pos.symbol}: watch wallet "
+          f"sold after entry ({len(sells)} sell(s)) — advisory only, "
+          f"Moonbag Law still governs exits")
+    if dispatcher is not None:
+        try:
+            card = build_dev_sell_card(
+                pos.symbol, pos.name, pos.token_address, pos.watch_wallet,
+                pos.watch_reason, sells, current_price_usd=price)
+            dispatcher.send_telegram(card)
+        except Exception as e:
+            print(f"[worker devwatch] advisory card failed: {type(e).__name__}: {e}")
+
+
+def _update_active_moonbag(dispatcher=None) -> None:
     """Drive the stored paper moonbag through the Moonbag Exit Law (M5).
 
     Until this wiring existed, ``update_moonbag`` had no production
@@ -759,8 +824,13 @@ def _update_active_moonbag() -> None:
         fields = {k: raw[k] for k in MoonbagPosition.__dataclass_fields__ if k in raw}
         pos = MoonbagPosition(**fields)
         pos, event = MoonbagSniperExecutor().update_moonbag(pos, price)
+        # C4 advisory: polled against the UPDATED position (a Moonbag
+        # exit this cycle still leaves state saved before notify).
+        sells = _dev_watch_advisory(pos, time.time())
         st["active_moonbag"] = pos.to_dict()
         save_engine_state(st)
+        if sells:
+            _fire_dev_sell_advisory(pos, sells, price, dispatcher)
         if event:
             print(f"[worker moonbag] {event.get('action')} {pos.symbol}: {event.get('message')}")
     except Exception as e:
@@ -1139,7 +1209,7 @@ def run_continuous_meme_worker(
                     continue
 
             _run_tracking_pass(registry, dispatcher, execution_mode, now_epoch)
-            _update_active_moonbag()
+            _update_active_moonbag(dispatcher)
             _run_research_pass(gems, now_epoch)
 
             if cycle_count % 20 == 0:

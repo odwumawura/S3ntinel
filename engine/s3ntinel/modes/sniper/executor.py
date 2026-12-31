@@ -1,8 +1,9 @@
 from __future__ import annotations
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass, asdict, field
 from datetime import datetime, timezone
 import math
 import os
+import time
 from s3ntinel.config import settings
 from s3ntinel.execution.journal import ExecutionJournal
 from s3ntinel.modes.sniper.probes import estimate_slippage_pct, quote_buy_impact_pct
@@ -66,6 +67,16 @@ class MoonbagPosition:
     entry_slippage_pct: float = 2.5
     entry_fee_pct: float = 1.0
     slippage_source: str = "fallback"  # jupiter-quote | cpmm-model | fallback
+    # C4 emergency-exit watch (vision §13.4): wallet whose sell of
+    # this token fires an ADVISORY (never an auto-exit — enforcement
+    # is decided after a shadow observation period). Assigned at
+    # prepare from the scan (creator > insider > largest holder,
+    # Solana only); None = nothing to watch. dev_sell_seen holds
+    # alerted tx signatures (dedupe across worker cycles).
+    watch_wallet: str | None = None
+    watch_reason: str = ""
+    watch_since_ts: float | None = None
+    dev_sell_seen: list[str] = field(default_factory=list)
 
     def to_dict(self):
         return asdict(self)
@@ -210,6 +221,22 @@ class MoonbagSniperExecutor:
             liq_f = None
         liquidity_out = liq_f if (liq_f is not None and math.isfinite(liq_f)
                                   and liq_f >= 0) else None
+        # C4 watch-wallet assignment (donor priority, from data the
+        # scan already carries — no extra fetch): creator while it
+        # still holds supply > flagged insider > largest holder.
+        # Assignment is unconditional; POLLING is key-gated inert.
+        watch_wallet: str | None = None
+        watch_reason = ""
+        if str(getattr(report, "chain", "") or "").lower() == "solana":
+            creator_pct = getattr(report, "creator_holdings_pct", None)
+            if (getattr(report, "creator_address", None)
+                    and isinstance(creator_pct, (int, float))
+                    and math.isfinite(float(creator_pct)) and creator_pct > 0):
+                watch_wallet, watch_reason = str(report.creator_address), "creator"
+            elif getattr(report, "insider_address", None):
+                watch_wallet, watch_reason = str(report.insider_address), "insider"
+            elif getattr(report, "top_holder_address", None):
+                watch_wallet, watch_reason = str(report.top_holder_address), "largest holder"
 
         return {
             "approved": True,
@@ -224,6 +251,8 @@ class MoonbagSniperExecutor:
             "fee_pct": fee_pct,
             "slippage_source": slip_source,
             "slippage_model": SLIPPAGE_MODEL,
+            "watch_wallet": watch_wallet,
+            "watch_reason": watch_reason,
             "liquidity_usd": liquidity_out,
             "effective_entry_price_usd": effective_price,
             "report": report.to_dict(),
@@ -259,6 +288,10 @@ class MoonbagSniperExecutor:
             entry_slippage_pct=_clean_pct(p.get("slippage_pct"), self.default_slippage_pct),
             entry_fee_pct=_clean_pct(p.get("fee_pct"), self.default_fee_pct, hi=100.0),
             slippage_source=str(p.get("slippage_source") or "fallback"),
+            # C4: watch window opens at entry (donor semantics).
+            watch_wallet=(str(p["watch_wallet"]) if p.get("watch_wallet") else None),
+            watch_reason=str(p.get("watch_reason") or ""),
+            watch_since_ts=(time.time() if p.get("watch_wallet") else None),
         )
 
         journal.log("MEME_SNIPE_ENTERED", {
@@ -274,6 +307,8 @@ class MoonbagSniperExecutor:
             "paper_fee_pct": pos.entry_fee_pct,
             "slippage_source": pos.slippage_source,
             "slippage_model": SLIPPAGE_MODEL,
+            "watch_wallet": pos.watch_wallet,
+            "watch_reason": pos.watch_reason or None,
             "liquidity_usd": p.get("liquidity_usd"),
             "time": now_str,
         })
