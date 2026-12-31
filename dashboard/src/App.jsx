@@ -617,12 +617,12 @@ export default function App() {
                 {notifs.unread > 0 && <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-extrabold inline-flex items-center justify-center num">{notifs.unread > 99 ? '99+' : notifs.unread}</span>}
               </button>
               {notifOpen && (
-                /* Mobile: anchored to the header cluster's right edge
-                   (16px header padding), so calc(100vw-32px) spans the
-                   viewport edge-to-edge with matching gutters. From sm
-                   up the original 330px dropdown is restored unchanged —
-                   desktop layout is unaffected. */
-                <span className="absolute right-0 top-full mt-2 z-40 w-[calc(100vw-32px)] sm:w-[330px] sm:max-w-[86vw] rounded-3xl border border-slate-700 bg-panel shadow-2xl block overflow-hidden">
+                /* Below lg (phones, landscape, tablets): full width,
+                   anchored to the header cluster's right edge with
+                   gutters matching the header padding at each size
+                   (px-4 → 32px total, px-6 → 48px total). The 330px
+                   dropdown is desktop-only (lg+), unchanged there. */
+                <span className="absolute right-0 top-full mt-2 z-40 w-[calc(100vw-32px)] sm:w-[calc(100vw-48px)] lg:w-[330px] lg:max-w-[86vw] rounded-3xl border border-slate-700 bg-panel shadow-2xl block overflow-hidden">
                   <span className="flex items-center justify-between px-4 py-3 border-b border-slate-800">
                     <span className="text-sm font-extrabold text-white">Notifications</span>
                     <button onClick={markAllNotifsRead} className="text-[11px] font-bold text-cyan-300 min-h-[36px]">Mark all read</button>
