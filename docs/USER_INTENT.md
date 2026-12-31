@@ -65,7 +65,7 @@ From the owner's Dec 2026 vision statement:
 |---|---|---|
 | 9 | Agentic bot fusing charts + news + whales/on-chain + market data; **cross-confirmation before any prediction/trade** | Owner statement |
 | 10 | LLM brain bounded by deterministic rules: may learn/propose, **never self-updates without human/dev approval**; **never changes risk settings** | Owner statement |
-| 11 | Three modes are **real engine behaviour**: **Autonomous** (acts within rules; beginner-friendly; **memes need user approval**), **Co-Pilot** (proposes, human approves, user picks type), **Expert** (full control) | Owner statement |
+| 11 | Three modes are **real engine behaviour**: **Autonomous** (acts within rules; beginner-friendly; **memes need user approval** — owner revision 2026-12-31: in Autonomous only, a bounded auto-entry lane may enter memes paper-only within hard limits [$10/trade · 3/day · $30 day exposure · $20 realized-loss cap · risk ≤25 · liquidity ≥$10k · single open slot]; any breach falls back to user approval, and the HTTP execute endpoint still always requires an approval token), **Co-Pilot** (proposes, human approves, user picks type), **Expert** (full control) | Owner statement |
 | 12 | Trading types in scope: **spot, futures, memes**, etc. | Owner statement |
 | 13 | UI/UX enterprise grade; Binance Lite/Expert-style mode UX as inspiration (not copy); Uber-smooth | Owner statement |
 | 14 | Audience path: owner first → **~1,000 users** eventually | Owner statement |
@@ -117,7 +117,8 @@ Short answers are enough. Agents must not guess.
 1. **Autonomous limits detail:** existing risk % defaults are kept (§2.21).
    Confirm/adjust: max auto stake per trade and per day in Autonomous mode
    (spot/futures, paper), and auto-approved meme criteria if any (default:
-   memes always need approval, per §2.11).
+   memes always need approval, per §2.11 — owner set the bounded
+   Autonomous auto-lane criteria 2026-12-31; see §2.11 revision).
 2. **Futures specifics:** which venue for futures data/paper? Leverage caps
    (if any) for futures paper when that loop is built?
 3. **Meme approval screen:** what must the owner see/check before approving a

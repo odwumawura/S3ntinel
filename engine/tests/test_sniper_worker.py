@@ -298,6 +298,149 @@ class TestIntervalParsing(unittest.TestCase):
         self.assertEqual(worker.parse_discovery_alerts_per_hour("999999"), 10000)
         self.assertEqual(worker.parse_discovery_alerts_per_hour("3"), 3)
 
+    def test_autonomous_fast_seek_throttle(self):
+        # Owner 2026-12-31: in Autonomous mode memes seek human approval
+        # faster — tighter cooldown/retry, higher hourly cap. Human
+        # approval remains the gate; only alert speed changes.
+        eff = worker.effective_discovery_throttle
+        self.assertEqual(eff("autonomous", 300, 6), (60, 20))
+        self.assertEqual(eff("AUTONOMOUS", 300, 6), (60, 20))
+        # Env tighter than the fast-seek profile is respected (autonomous
+        # can tighten the base, never loosen past env).
+        self.assertEqual(eff("autonomous", 30, 100), (30, 100))
+        self.assertEqual(eff("autonomous", 0, 6), (0, 20))
+        # Every other / unknown mode: today's behaviour, unchanged.
+        self.assertEqual(eff("copilot", 300, 6), (300, 6))
+        self.assertEqual(eff("expert", 300, 6), (300, 6))
+        self.assertEqual(eff(None, 300, 6), (300, 6))
+        self.assertEqual(eff("garbage", 300, 6), (300, 6))
+        self.assertEqual(
+            worker.effective_pending_retry_seconds("autonomous"), 60)
+        self.assertEqual(
+            worker.effective_pending_retry_seconds("copilot"), 300)
+        self.assertEqual(
+            worker.effective_pending_retry_seconds(None), 300)
+
+
+class TestAutonomousAutoEntry(unittest.TestCase):
+    """Bounded Autonomous auto-entry wiring (owner, 2026-12-31):
+    within hard limits the worker enters directly (paper) and marks
+    the record delivered; any denial/unknown falls back to the
+    human-approval card flow untouched. Executor/state/journal are
+    mocked — no network, no tracked-state writes."""
+
+    def _setup(self, *, state=None, journal_entries=(), journal_raises=False):
+        gem = SimpleNamespace(
+            address="So11111111111111111111111111111111111111112",
+            name="Auto Gem", symbol="AGM", risk_score=10,
+            liquidity_usd=50_000.0, volume_24h_usd=1000.0,
+            price_usd=0.01, dex_id="pumpswap", green_flags=["audited"],
+        )
+        record = SimpleNamespace(
+            address=gem.address, symbol="AGM", alert_count=0,
+            last_alert_at=None, last_realert_attempt_at=None,
+        )
+        upserts = []
+        registry = SimpleNamespace(
+            upsert=lambda rec, sync=False: upserts.append(rec))
+        sent = []
+        dispatcher = SimpleNamespace(
+            send_telegram=lambda text, reply_markup=None: sent.append(text) or True)
+        fake_pos = SimpleNamespace(
+            entry_price_usd=0.01025, symbol="AGM",
+            to_dict=lambda: {"symbol": "AGM", "status": "ACTIVE"})
+        executor = mock.MagicMock()
+        executor.prepare_snipe.return_value = {"approved": True}
+        executor.execute_snipe.return_value = fake_pos
+        saved = {}
+
+        def fake_save(st):
+            saved.update(st)
+
+        patches = [
+            mock.patch("s3ntinel.modes.sniper.executor.MoonbagSniperExecutor",
+                       return_value=executor),
+            mock.patch("s3ntinel.modes.sniper.executor.journal"),
+            mock.patch("s3ntinel.api.get_engine_state",
+                       return_value=dict(state or {})),
+            mock.patch("s3ntinel.api.save_engine_state", side_effect=fake_save),
+            mock.patch("s3ntinel.modes.sniper.worker.get_enabled_types",
+                       return_value={"meme": True}),
+        ]
+        if journal_raises:
+            patches.append(mock.patch(
+                "s3ntinel.modes.sniper.gate.read_journal_entries",
+                side_effect=RuntimeError("journal down")))
+        else:
+            patches.append(mock.patch(
+                "s3ntinel.modes.sniper.gate.read_journal_entries",
+                return_value=(list(journal_entries), 0)))
+        for p in patches:
+            started = p.start()
+            self.addCleanup(p.stop)
+            if p is patches[1]:
+                self._journal_mock = started
+        return gem, record, registry, dispatcher, executor, upserts, sent, saved
+
+    def _attempt(self, parts, op_mode="autonomous"):
+        gem, record, registry, dispatcher = parts[:4]
+        return worker._attempt_autonomous_auto_entry(
+            record, gem, registry, dispatcher, None, "paper",
+            time.time(), op_mode)
+
+    def test_autonomous_within_limits_enters_paper(self):
+        parts = self._setup(state={"kill_switch": False})
+        gem, record, registry, dispatcher, executor, upserts, sent, saved = parts
+        self.assertTrue(self._attempt(parts))
+        executor.prepare_snipe.assert_called_once()
+        self.assertEqual(executor.prepare_snipe.call_args[0][1], 10.0)
+        executor.execute_snipe.assert_called_once()
+        self.assertEqual(record.alert_count, 1)
+        self.assertTrue(upserts)
+        self.assertEqual(saved.get("active_moonbag", {}).get("status"), "ACTIVE")
+        logged = [c.args[0] for c in self._journal_mock.log.call_args_list]
+        self.assertIn("MEME_AUTO_ENTRY", logged)
+        entry_call = [c for c in self._journal_mock.log.call_args_list
+                      if c.args[0] == "MEME_AUTO_ENTRY"][0]
+        self.assertEqual(entry_call.args[1]["approval_source"], "AUTO_LIMITED")
+        self.assertTrue(sent)
+        self.assertIn("AUTO PAPER ENTRY", sent[0])
+
+    def test_non_autonomous_never_auto_enters(self):
+        parts = self._setup()
+        self.assertFalse(self._attempt(parts, op_mode="copilot"))
+        self.assertFalse(self._attempt(parts, op_mode="expert"))
+        parts[4].execute_snipe.assert_not_called()
+
+    def test_slot_occupied_falls_back_to_human(self):
+        parts = self._setup(state={
+            "kill_switch": False,
+            "active_moonbag": {"status": "ACTIVE"}})
+        self.assertFalse(self._attempt(parts))
+        parts[4].execute_snipe.assert_not_called()
+
+    def test_unreadable_journal_fails_closed(self):
+        parts = self._setup(state={"kill_switch": False}, journal_raises=True)
+        self.assertFalse(self._attempt(parts))
+        parts[4].execute_snipe.assert_not_called()
+
+    def test_daily_loss_cap_from_journal_denies(self):
+        import datetime as _dt
+        today = _dt.datetime.now(_dt.timezone.utc).isoformat()
+        entries = [{"timestamp": today, "event": "MOONBAG_EXITED",
+                    "data": {"net_profit_usd": -25.0}}]
+        parts = self._setup(state={"kill_switch": False},
+                            journal_entries=entries)
+        self.assertFalse(self._attempt(parts))
+        parts[4].execute_snipe.assert_not_called()
+
+    def test_prepare_refusal_falls_back(self):
+        parts = self._setup(state={"kill_switch": False})
+        parts[4].prepare_snipe.return_value = {
+            "approved": False, "reason": "honeypot"}
+        self.assertFalse(self._attempt(parts))
+        parts[4].execute_snipe.assert_not_called()
+
 
 class _FakeThread:
     def __init__(self, alive):

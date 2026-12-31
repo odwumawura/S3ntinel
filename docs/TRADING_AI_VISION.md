@@ -115,12 +115,14 @@ other humans). Changes from your draft are flagged.
   automatically (already built that way); meme candidates are prepared
   continuously. Alerting: daily digest + risk events only (matches the
   Charter's notification discipline). Weekly reflection reports (§4).
-  **Decision point:** during the Season, do meme paper entries auto-fire
-  for evidence, or stay approval-only? Law §2.11 says memes need approval;
-  auto-fired season trades could be tagged `season-evidence` and *not*
-  count toward the meme gate (which requires human-approved trades).
-  Proposal: keep approvals; the Season supplies a prepared queue so
-  approving takes seconds.
+  **DECIDED (owner, 2026-12-31):** during the Season, meme paper
+  entries **auto-fire** for evidence — tagged `season-evidence` and
+  *not* counted toward the meme gate (which requires human-approved
+  trades). Season auto entries run inside the season sleeve's risk
+  rules (B2 slice defines them; defaulting to the Autonomous
+  hard-limit discipline until then). This does not affect §9's
+  Explorer decision (shadow-trade without approvals; gate evidence
+  remains approval-only there too).
 - **Day 30 — Verdict 1.** Per strategy: expectancy after costs, trade
   count, worst drawdown. Winners graduate to Signal Mode; losers are
   killed in writing. Majors gate formalized here (same pattern as
@@ -235,8 +237,8 @@ and this doc says so plainly rather than pretending otherwise.
    signals where a reliable free source verifies. Each gated by the
    probe + fail-closed tests before influencing signals.
 
-Open owner decisions: (a) Season meme entries — approval-only evidence
-(proposed) vs tagged auto-evidence; (b) confirm build order 1→6 or
+Open owner decisions: (a) Season meme entries — **DECIDED
+2026-12-31: auto (tagged season evidence)**; (b) confirm build order 1→6 or
 reprioritize; (c) Season start trigger (manual flip vs auto-start when
 shakedown criteria met).
 
@@ -403,6 +405,36 @@ market speed from day one.
   (instruct lives on its own endpoint reusing the same server-side
   gates). Memes stay on the human-approved sniper lane; SHORT/futures
   are later slices. 8 new tests; suite 308 OK.
+- **2026-12-31:** owner answers all five §12 open decisions (roster
+  approved as-is; shadow-eval-first routing; BYOK slots-now/open-M10;
+  veto only after S1 evidence; meme Reviewer advisory-only) —
+  recorded DECIDED in §12. Owner adds: memes seek human approval
+  faster in Autonomous mode → sniper worker discovery throttle now
+  tightens dynamically in Autonomous (60s cooldown · 20/hr · 60s
+  pending retry vs 300s/6/300s base), re-read per cycle so mode
+  flips apply live; env can still tighten further; human approval
+  remains the meme gate. Unit-tested via the pure throttle helpers.
+- **2026-12-31 (evening):** owner revises the meme law — memes may
+  trade autonomously in Autonomous mode **with hard limits**
+  (slippage risk cited). Implemented as a bounded paper-only lane:
+  `meme_auto_entry_decision` (operating_mode.py) gates every limit
+  independently — $10/trade, ≤3 entries/day, $30 day exposure, $20
+  realized-loss cap (journal-derived), risk ≤25, liquidity ≥$10k,
+  single open moonbag slot, paper execution only, kill-switch/type
+  gates intact. Worker enters via the existing executor (fresh
+  Anti-Rug pre-flight re-run; 2.5% slippage + 1% fee haircut),
+  journals `MEME_AUTO_ENTRY` (`AUTO_LIMITED`), marks the record
+  delivered, and sends an informational card. Any breach/unknown
+  falls back to the human card + approval-token flow; the HTTP
+  endpoint law is unchanged. USER_INTENT §2.11 annotated. Jupiter
+  sell-sim/impact gating stays Phase C1.
+- **2026-12-31 (evening, later):** owner resolves the Training
+  Season meme sub-decision: **in Training/Season mode memes are
+  auto** — season meme entries auto-fire as tagged
+  `season-evidence` (not counted toward the human-approved meme
+  gate), inside the season sleeve's risk rules (B2 defines them;
+  Autonomous hard-limit discipline by default). Recorded in §3,
+  §8(a), and §14-B2. Season mode itself remains slice B2, next up.
 
 This doc is the living Trading-AI plan until the owner declares it
 frozen and green-lights build slices (§8 order, §9 sequencing).
@@ -529,20 +561,32 @@ and the meme lane is human-gated regardless); prompt injection via
 untrusted news/text evidence (evidence is data, never instructions;
 structured extraction and sanitisation at the Scout boundary).
 
-### Open decisions
+### Decisions (owner, 2026-12-31 — all five answered)
 
-Owner answers recorded OPEN 2026-12-30 (agent recommendations in
-brackets):
-
-1. Roster as tabled, or trim Strategist/Reporter? (Approve as-is;
-   both are separable later if cost bites.)
-2. Routing: shadow-eval-first, then measured assignment
-   (recommended) vs day-one multi-model routing.
-3. BYOK: design slots now, open to users at M10 — confirm?
-4. Enforcement bar: Reviewer veto only after S1 shadow evidence
-   (recommended) vs trusted sooner?
-5. Meme lane: Reviewer advisory-only, human approval remains the
-   gate — confirm?
+1. **Roster approved as tabled** (Strategist/Reporter included;
+   both separable later if cost bites).
+2. **Shadow-eval-first routing** (agent recommendation adopted):
+   shadow evaluation first, then measured role→model assignment —
+   not day-one multi-model routing.
+3. **BYOK confirmed:** slots designed now, opened to users at M10.
+4. **Enforcement bar confirmed:** Reviewer veto only after S1
+   shadow evidence proves out.
+5. **Meme lane confirmed:** Reviewer advisory-only; human approval
+   remains the gate. Owner adds (2026-12-31): in Autonomous mode
+   memes should seek human approval *faster* — implemented same
+   day as a tightened discovery-alert throttle (60s cooldown, 20/hr
+   cap, 60s pending retry; env values remain the base and can only
+   be tightened further). Alert speed only — the human-approval
+   gate itself is unchanged. **Owner revision (same evening):**
+   memes in Autonomous may instead *trade autonomously within hard
+   limits* — paper-only bounded lane ($10/trade · ≤3/day · $30 day
+   exposure · $20 realized-loss cap · risk ≤25 · liquidity ≥$10k ·
+   one open slot; journal source `MEME_AUTO_ENTRY` /
+   `approval_source=AUTO_LIMITED`). Any breach falls back to the
+   human card + token flow; the HTTP execute endpoint still always
+   requires a token. Slippage is modelled by the executor's
+   conservative haircut (2.5% buy/sell + 1% fee); a Jupiter
+   sell-sim/impact gate remains Phase C1.
 
 ---
 
@@ -643,8 +687,8 @@ changes build order only, no safety law.
   run identical checks; verdicts shown before acting.
 - B2. Training Season mode (§8.4/§3/§11): engine-owned season
   state, $1,000 virtual sleeves, digest-only alerting, Day-30
-  verdicts. Open sub-decision: season meme evidence approval-only
-  (default) vs tagged auto-evidence.
+  verdicts. Season memes auto-fire as tagged `season-evidence`
+  (owner DECIDED 2026-12-31; not gate-counted).
 
 **Phase C — Learning engines + Mem3rade absorption**
 - C1. Safety probes (§13.1): Jupiter sell-sim, Token-2022 gate,

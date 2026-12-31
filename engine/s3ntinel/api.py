@@ -974,10 +974,15 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                 body = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
                 address = body.get("address", "").strip()
                 amount_usd = float(body.get("amount_usd", 10.0))
-                # M4 owner law (USER_INTENT §2.11): meme execution ALWAYS
-                # requires explicit user approval — a fresh single-use
-                # token from POST /api/sniper/approve — in every operating
-                # mode, Autonomous included. No token, no execution.
+                # M4 owner law (USER_INTENT §2.11): meme execution via
+                # this endpoint ALWAYS requires explicit user approval —
+                # a fresh single-use token from POST /api/sniper/approve
+                # — in every operating mode, Autonomous included. No
+                # token, no execution. (Owner revision 2026-12-31: the
+                # sniper worker additionally has a bounded, paper-only
+                # Autonomous auto-entry lane inside the engine — see
+                # meme_auto_entry_decision — which never uses this
+                # endpoint and falls back here whenever a limit bites.)
                 if not get_enabled_types().get("meme"):
                     self._set_headers(403)
                     self.wfile.write(json.dumps({
