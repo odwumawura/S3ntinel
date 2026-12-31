@@ -356,6 +356,10 @@ class TestAutonomousAutoEntry(unittest.TestCase):
             name="Auto Gem", symbol="AGM", risk_score=10,
             liquidity_usd=50_000.0, volume_24h_usd=1000.0,
             price_usd=0.01, dex_id="pumpswap", green_flags=["audited"],
+            # Phase 2 eligibility fields: a genuinely eligible gem
+            # (unknowns fail closed for the autonomous lane).
+            market_cap_usd=150_000.0, top10_holder_pct=12.0,
+            momentum_score=25.0,
         )
         record = SimpleNamespace(
             address=gem.address, symbol="AGM", alert_count=0,
@@ -432,6 +436,54 @@ class TestAutonomousAutoEntry(unittest.TestCase):
         self.assertFalse(self._attempt(parts, op_mode="copilot"))
         self.assertFalse(self._attempt(parts, op_mode="expert"))
         parts[4].execute_snipe.assert_not_called()
+
+    def test_eligibility_refusal_routes_to_human_card(self):
+        # Phase 2: MC over the $2M ceiling -> no auto entry, refusal
+        # journaled as evidence, caller falls through to human card.
+        parts = self._setup(state={"kill_switch": False})
+        parts[0].market_cap_usd = 5_000_000.0
+        self.assertFalse(self._attempt(parts))
+        parts[4].prepare_snipe.assert_not_called()
+        parts[4].execute_snipe.assert_not_called()
+        logged = [c.args[0] for c in self._journal_mock.log.call_args_list]
+        self.assertIn("MEME_AUTO_REFUSED_ELIGIBILITY", logged)
+        refusal = [c for c in self._journal_mock.log.call_args_list
+                   if c.args[0] == "MEME_AUTO_REFUSED_ELIGIBILITY"][0]
+        self.assertTrue(any("ceiling" in r for r in refusal.args[1]["reasons"]))
+
+    def test_dumping_momentum_refuses_auto_entry(self):
+        parts = self._setup(state={"kill_switch": False})
+        parts[0].momentum_score = -12.0
+        self.assertFalse(self._attempt(parts))
+        parts[4].execute_snipe.assert_not_called()
+
+    def test_fresh_scan_drift_refuses_auto_entry(self):
+        # Hardening: gem eligible at hunt scan, but prep's fresh scan
+        # says ineligible (MC pumped over ceiling meanwhile) — the
+        # auto lane must honour the fresh assessment, not enter.
+        parts = self._setup(state={"kill_switch": False})
+        parts[4].prepare_snipe.return_value = {
+            "approved": True,
+            "eligibility": {
+                "eligible": False,
+                "reasons": ["Market cap $9,000,000 over the $2M ceiling — a 10x needs $20M+"],
+                "checks": {"market_cap_usd": 9_000_000.0}}}
+        worker._ELIGIBILITY_REFUSAL_SEEN.clear()
+        self.assertFalse(self._attempt(parts))
+        parts[4].execute_snipe.assert_not_called()
+        logged = [c.args[0] for c in self._journal_mock.log.call_args_list]
+        self.assertIn("MEME_AUTO_REFUSED_ELIGIBILITY", logged)
+
+    def test_eligibility_refusal_journaled_once_per_gem(self):
+        # Hardening: pending-retry cycles re-attempt the same gem;
+        # the refusal evidence row must not duplicate per cycle.
+        parts = self._setup(state={"kill_switch": False})
+        parts[0].top10_holder_pct = 45.0
+        worker._ELIGIBILITY_REFUSAL_SEEN.clear()
+        self.assertFalse(self._attempt(parts))
+        self.assertFalse(self._attempt(parts))
+        logged = [c.args[0] for c in self._journal_mock.log.call_args_list]
+        self.assertEqual(logged.count("MEME_AUTO_REFUSED_ELIGIBILITY"), 1)
 
     def test_slot_occupied_falls_back_to_human(self):
         parts = self._setup(state={

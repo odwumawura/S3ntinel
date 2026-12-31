@@ -1384,3 +1384,36 @@ sizing, laddered exits, fast cuts), audit table, and Phases 1-5
 (1 exit ladder shipped in PR #54; 2 entry eligibility; 3 early
 detection; 4 smart-money shadow; 5 candidate time-stop) with
 evidence gates and open owner decisions.
+
+### Meme Phase 2 built + owner decisions recorded (2026-12-31 night)
+
+Owner decisions (chat): phase order 2→3→4→5; autonomous MC
+ceiling $2M; top-10 holder >30% refuses autonomous; governed
+lane warns (human decides); PR #39 approval split kept — auto
+lane stays no-wait inside caps, widening revisited with shadow
+evidence. Built: pure `assess_eligibility` (MC ceiling with FDV
+fallback, holder gate, momentum >=0 confirmation; unknowns fail
+closed for auto) wired into the worker auto-entry (refusal ->
+human card + MEME_AUTO_REFUSED_ELIGIBILITY journal evidence) and
+prepare_snipe (governed warnings -> dashboard approval card;
+never blocks). Bundle-proxy deferred to Phase 3 (needs
+holder-graph data not probed today). Research doc §4 records
+decisions; new §5 lists parked threads (D2 futures UI, C5
+Mem3rade, PR #50 device confirmation) per owner directive not
+to lose them. Suite 603 OK.
+
+### Phase 2 hardening pass (2026-12-31 night)
+
+Owner: "harden it." Deep-audit of the Phase 2 diff with
+reproduce-first scripts; five defects confirmed and fixed:
+(1) negative market cap passed the $2M ceiling (garbage <= limit);
+(2) zero market cap skipped the FDV fallback; (3) negative
+top-10 % passed the holder gate; (4) pending-retry cycles could
+duplicate MEME_AUTO_REFUSED_ELIGIBILITY journal rows (now deduped
+per (address, reasons) per process); (5) eligibility drift —
+the prep-time fresh scan could find a gem ineligible (MC pumped
+past ceiling between hunt and prep) yet the auto lane still
+entered; now honoured via prep eligibility. Also: assess wrapped
+fail-to-human-card in the worker, refusal events grouped under
+Journal Decisions. Fixes: MC must be >0 (else FDV fallback, else
+unknown), holder % valid range 0-100 else unknown. Suite 607 OK.

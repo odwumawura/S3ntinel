@@ -342,6 +342,34 @@ def _meme_auto_day_stats(now_epoch: float):
     return count, exposure, losses
 
 
+# Phase 2 hardening: eligibility refusals journal once per
+# (address, reasons) per process — pending-retry cycles (Telegram
+# down) must not duplicate the evidence row.
+_ELIGIBILITY_REFUSAL_SEEN: set = set()
+
+
+def _journal_eligibility_refusal(gem, eligibility, season_active, op_mode) -> None:
+    try:
+        address = str(getattr(gem, "address", "") or "")
+        reasons = eligibility.get("reasons") or []
+        key = (address, tuple(reasons))
+        if key in _ELIGIBILITY_REFUSAL_SEEN:
+            return
+        _ELIGIBILITY_REFUSAL_SEEN.add(key)
+        from s3ntinel.modes.sniper.executor import journal as _journal
+        _journal.log("MEME_AUTO_REFUSED_ELIGIBILITY", {
+            "address": address,
+            "symbol": getattr(gem, "symbol", None),
+            "reasons": reasons,
+            "checks": eligibility.get("checks"),
+            "approval_source": "SEASON_AUTO" if season_active else "AUTO_LIMITED",
+            "trade_type": "meme",
+            "operating_mode": op_mode,
+        })
+    except Exception as journal_err:
+        print(f"[worker auto-meme] eligibility refusal journal failed: {journal_err}")
+
+
 def _attempt_autonomous_auto_entry(record, gem, registry, dispatcher, neon,
                                    execution_mode, now, op_mode) -> bool:
     """Bounded Autonomous auto-entry (owner, 2026-12-31): enter a
@@ -381,6 +409,26 @@ def _attempt_autonomous_auto_entry(record, gem, registry, dispatcher, neon,
         liquidity = float(getattr(gem, "liquidity_usd"))
     except (TypeError, ValueError):
         liquidity = None
+    # Phase 2 eligibility (owner decisions 2026-12-31): MC ceiling
+    # $2M, top-10 holders <=30%, momentum confirmed (>=0). Failure
+    # falls through to the human card exactly like a caps refusal
+    # (warn-decide) — never a silent skip — and is journaled so the
+    # thresholds can be tuned on evidence, not vibes.
+    try:
+        from s3ntinel.modes.sniper.eligibility import assess_eligibility
+        eligibility = assess_eligibility(gem)
+    except Exception as elig_err:
+        # Assessment itself failed: fail toward the human card,
+        # never silently skip the gem or crash the cycle on it.
+        print(f"[worker auto-meme] {getattr(gem, 'symbol', '?')} eligibility "
+              f"check failed ({type(elig_err).__name__}: {elig_err}) — "
+              f"seeking human approval.")
+        return False
+    if not eligibility["eligible"]:
+        print(f"[worker auto-meme] {getattr(gem, 'symbol', '?')} held for human "
+              f"approval — eligibility: {'; '.join(eligibility['reasons'])}.")
+        _journal_eligibility_refusal(gem, eligibility, season_active, op_mode)
+        return False
     decision = meme_auto_entry_decision(
         operating_mode=op_mode,
         effective_mode=execution_mode,
@@ -412,6 +460,17 @@ def _attempt_autonomous_auto_entry(record, gem, registry, dispatcher, neon,
     if not prep.get("approved"):
         print(f"[worker auto-meme] {getattr(gem, 'symbol', '?')} pre-flight "
               f"refused auto entry ({prep.get('reason')}) — seeking human approval.")
+        return False
+    # Fresh-scan drift re-check: prep re-scans minutes after the hunt
+    # scan; a gem eligible then can be ineligible now (MC pumped over
+    # the ceiling, momentum flipped). The prep payload carries its
+    # own assessment — honour it before entering.
+    prep_eligibility = prep.get("eligibility")
+    if prep_eligibility and not prep_eligibility.get("eligible"):
+        reasons = prep_eligibility.get("reasons") or ["fresh-scan eligibility failed"]
+        print(f"[worker auto-meme] {getattr(gem, 'symbol', '?')} held for human "
+              f"approval — eligibility (fresh scan): {'; '.join(reasons)}.")
+        _journal_eligibility_refusal(gem, prep_eligibility, season_active, op_mode)
         return False
     # Slot re-check + entry + save run atomically under the API
     # mutation lock (worker shares the process with the HTTP server):

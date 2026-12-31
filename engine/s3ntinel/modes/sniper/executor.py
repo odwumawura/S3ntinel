@@ -8,6 +8,7 @@ from s3ntinel.config import settings
 from s3ntinel.execution.journal import ExecutionJournal
 from s3ntinel.modes.sniper.probes import estimate_slippage_pct, quote_buy_impact_pct
 from s3ntinel.modes.sniper.scanner import TokenAuditReport, scan_onchain_token
+from s3ntinel.modes.sniper.eligibility import assess_eligibility
 
 journal = ExecutionJournal()
 
@@ -263,6 +264,10 @@ class MoonbagSniperExecutor:
             "watch_reason": watch_reason,
             "liquidity_usd": liquidity_out,
             "effective_entry_price_usd": effective_price,
+            # Phase 2 eligibility (owner decisions 2026-12-31):
+            # governed lane warns with these reasons, never blocks;
+            # the autonomous lane blocks on the same assessment.
+            "eligibility": assess_eligibility(report),
             "report": report.to_dict(),
         }
 
@@ -319,6 +324,7 @@ class MoonbagSniperExecutor:
             "watch_wallet": pos.watch_wallet,
             "watch_reason": pos.watch_reason or None,
             "liquidity_usd": p.get("liquidity_usd"),
+            "eligibility_eligible": (p.get("eligibility") or {}).get("eligible"),
             "time": now_str,
         })
         return pos
