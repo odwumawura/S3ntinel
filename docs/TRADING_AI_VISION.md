@@ -1727,3 +1727,18 @@ automatically (§2.10). Review thresholds for sections without an
 owning constant use a labelled 20-sample judgement. Also folds in
 the F1 API-token generation/rotation guidance into
 `docs/RENDER_RUNTIME.md`'s owner checklist. +14 tests. Suite 738 OK.
+
+### Evidence-review hardening (2026-12-31)
+
+Reproduce-first audit of the evidence-review diff (all clear
+after): (1) a corrupt gate-report shape (counters/expectancy as
+list/str) crashed the whole report with `AttributeError` — now
+dict-or-empty coercion, verdict stays honest-insufficient;
+(2) an owner-killed sleeve with graduate-grade stats was presented
+as `DECISION_READY` — killed status now takes precedence as
+`KILL_CANDIDATE`; (3) tuple entry sequences were silently treated
+as an empty journal — lists/tuples both accepted; (4) duplicate
+time-stop shadow rows (legacy journal-retry shape) double-paired
+against a single eventual exit, inflating samples — exact
+duplicate shadows (token+timestamp+prices) now dedupe first, with
+`duplicate_shadow_rows_skipped` in metrics. +4 tests. Suite 742 OK.

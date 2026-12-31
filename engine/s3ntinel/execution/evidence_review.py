@@ -82,6 +82,10 @@ def _data(row: dict) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def _dict_or_empty(value: Any) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
 def _verdict(samples: int, required: int, expectancy: float | None) -> str:
     if samples < required:
         return VERDICT_INSUFFICIENT
@@ -110,9 +114,9 @@ def meme_gate_section(gate_report: Any) -> dict:
     if not isinstance(gate_report, dict):
         return _section("meme_gate", VERDICT_INSUFFICIENT, 0, 50, {},
                         "Gate report unavailable — no verdict claimed.")
-    counters = gate_report.get("counters") or {}
-    expectancy = gate_report.get("expectancy") or {}
-    criteria = gate_report.get("criteria") or {}
+    counters = _dict_or_empty(gate_report.get("counters"))
+    expectancy = _dict_or_empty(gate_report.get("expectancy"))
+    criteria = _dict_or_empty(gate_report.get("criteria"))
     samples = int(_num(counters.get("closes_with_pnl")) or 0)
     exp = _num(expectancy.get("expectancy_usd"))
     if criteria.get("all_met"):
@@ -163,8 +167,15 @@ def sleeves_section(entries: Any, research_state: Any) -> list[dict]:
         stats = sleeve_stats(entries, detector, prior=prior)
         samples = int(stats.get("closed_trades") or 0)
         exp = _num(stats.get("expectancy_usd"))
+        status = str(sleeve.get("status") or "unknown")
         kill_reason = evaluate_sleeve_health(stats)
-        if kill_reason:
+        if status == "killed":
+            # Owner-killed sleeves stay kill candidates whatever
+            # their stats say -- never present one as DECISION_READY.
+            verdict = VERDICT_KILL
+            kill_reason = kill_reason or str(
+                sleeve.get("killed_reason") or "killed")
+        elif kill_reason:
             verdict = VERDICT_KILL
         elif is_graduate_candidate(stats):
             verdict = VERDICT_READY
@@ -172,7 +183,6 @@ def sleeves_section(entries: Any, research_state: Any) -> list[dict]:
             verdict = VERDICT_INSUFFICIENT
         else:
             verdict = VERDICT_HOLD
-        status = str(sleeve.get("status") or "unknown")
         out.append(_section(
             f"research_sleeve:{detector}", verdict, samples, 50,
             {
@@ -198,7 +208,22 @@ def sleeves_section(entries: Any, research_state: Any) -> list[dict]:
 # ------------------------------------------------------------------ #
 
 def time_stop_section(entries: Any) -> dict:
-    shadows = _rows(entries, "MOONBAG_TIME_STOP_SHADOW")
+    # Dedupe exact shadow rows (legacy journal-before-save retries
+    # could double-write a row): same token + timestamp + prices is
+    # one firing, and must not pair twice against one eventual exit.
+    shadows = []
+    seen_keys: set = set()
+    duplicates_skipped = 0
+    for row in _rows(entries, "MOONBAG_TIME_STOP_SHADOW"):
+        data = _data(row)
+        key = (str(data.get("address") or ""), str(row.get("timestamp") or ""),
+               _num(data.get("hypothetical_net_profit_usd")),
+               _num(data.get("entry_price_usd")), _num(data.get("exit_price_usd")))
+        if key in seen_keys:
+            duplicates_skipped += 1
+            continue
+        seen_keys.add(key)
+        shadows.append(row)
     exits = _rows(entries, "MOONBAG_EXITED")
     nets: list[float] = []
     tokens: set[str] = set()
@@ -245,6 +270,7 @@ def time_stop_section(entries: Any) -> dict:
         "time_stop_shadow", verdict, paired, REVIEW_MIN_SAMPLES,
         {
             "shadow_fired": len(shadows),
+            "duplicate_shadow_rows_skipped": duplicates_skipped,
             "tokens_affected": len(tokens),
             "hypothetical_net_sum_usd": round(sum(nets), 2) if nets else 0.0,
             "hypothetical_net_avg_usd": round(sum(nets) / len(nets), 4) if nets else None,
@@ -372,7 +398,7 @@ def build_evidence_review(entries: Any,
                           research_state: Any = None,
                           gate_report: Any = None,
                           generated_at: str | None = None) -> dict:
-    entries = entries if isinstance(entries, list) else []
+    entries = list(entries) if isinstance(entries, (list, tuple)) else []
     sections: dict[str, Any] = {"meme_gate": meme_gate_section(gate_report)}
     for sec in sleeves_section(entries, research_state):
         sections[sec["system"]] = sec

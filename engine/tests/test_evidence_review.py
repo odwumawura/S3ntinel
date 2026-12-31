@@ -169,6 +169,44 @@ class TestMemeGateSection(unittest.TestCase):
         self.assertEqual(sec["verdict"], "INSUFFICIENT_EVIDENCE")
 
 
+class TestHardening(unittest.TestCase):
+    """Reproduce-first audit of the evidence-review diff."""
+
+    def test_corrupt_gate_report_shapes_do_not_crash(self):
+        for gate in ({"counters": [1, 2], "criteria": {}, "expectancy": {}},
+                     {"counters": {}, "criteria": "x", "expectancy": "x"},
+                     {"counters": None, "criteria": None, "expectancy": None}):
+            review = _review([], gate_report=gate)
+            sec = review["sections"]["meme_gate"]
+            self.assertEqual(sec["verdict"], "INSUFFICIENT_EVIDENCE")
+            self.assertEqual(sec["samples"], 0)
+
+    def test_owner_killed_sleeve_never_decision_ready(self):
+        entries = _shadow_exits("copy_trade", 50, 1.0)
+        state = {"sleeves": {"copy_trade": {"status": "killed",
+                                            "stats_prior": None}}}
+        sec = _review(entries, research_state=state)["sections"]["research_sleeve:copy_trade"]
+        self.assertEqual(sec["verdict"], "KILL_CANDIDATE")
+
+    def test_tuple_entries_accepted(self):
+        entries = tuple(_shadow_exits("copy_trade", 3, 1.0))
+        review = _review(entries)
+        self.assertEqual(review["journal_rows_scanned"], 3)
+        self.assertEqual(
+            review["sections"]["research_sleeve:copy_trade"]["samples"], 3)
+
+    def test_duplicate_shadow_rows_counted_once(self):
+        shadow = _row("MOONBAG_TIME_STOP_SHADOW",
+                      {"address": "A", "hypothetical_net_profit_usd": 10.0})
+        entries = [shadow, dict(shadow),
+                   _row("MOONBAG_EXITED", {"address": "A", "net_profit_usd": -5.0},
+                        ts="2026-12-31T01:00:00+00:00")]
+        sec = _review(entries)["sections"]["time_stop_shadow"]
+        self.assertEqual(sec["metrics"]["shadow_fired"], 1)
+        self.assertEqual(sec["metrics"]["duplicate_shadow_rows_skipped"], 1)
+        self.assertEqual(sec["samples"], 1)
+
+
 class TestEndpoint(unittest.TestCase):
     def test_endpoint_failsoft_envelope(self):
         server = ThreadingHTTPServer(("127.0.0.1", 0), api.S3ntinelAPIHandler)
