@@ -15,6 +15,8 @@ function rowDetail(j) {
   const d = j.data || {};
   const parts = [];
   if (d.symbol) parts.push(d.symbol);
+  if (d.venue) parts.push(String(d.venue).toLowerCase());
+  if (d.title) parts.push(String(d.title).length > 60 ? `${String(d.title).slice(0, 60)}…` : String(d.title));
   if (d.side) parts.push(d.side);
   if (d.amount_usd != null) parts.push(money(d.amount_usd, 2));
   if (d.pnl_usd != null) parts.push(`PnL ${signedMoney(d.pnl_usd)}`);
@@ -204,7 +206,7 @@ export default function JournalPage({ U, lastSync, now, onRefresh, refreshAll, n
               <div key={i} className="flex gap-3 rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-3">
                 <span className="text-xs text-slate-500 num w-10 shrink-0 pt-0.5">{timeOfDay(j.timestamp)}</span>
                 <span className={`text-[10px] font-extrabold uppercase tracking-wider w-16 shrink-0 pt-0.5 ${TAG_CLS[grp]}`}>{grp}</span>
-                <span className="text-sm text-slate-200 leading-relaxed">
+                <span className="flex-1 min-w-0 text-sm text-slate-200 leading-relaxed">
                   {eventLabel(j.event)}
                   {detail && <span className="text-slate-400 num"> · {detail}</span>}
                 </span>

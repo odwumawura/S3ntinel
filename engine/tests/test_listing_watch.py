@@ -137,6 +137,15 @@ class TestConfigParsers(unittest.TestCase):
         self.assertEqual(parse_venues("kucoin"), [])          # unknown-only ⇒ none (fail closed)
         self.assertEqual(parse_venues(None), ["binance", "bitget", "okx"])
 
+    def test_venues_intent_tokens_and_blank(self):
+        all_known = ["binance", "bitget", "okx"]
+        self.assertEqual(parse_venues(""), all_known)         # blank ⇒ auto-pull defaults
+        self.assertEqual(parse_venues("   "), all_known)      # whitespace-only ⇒ defaults
+        self.assertEqual(parse_venues("all"), all_known)      # explicit intent token
+        self.assertEqual(parse_venues("default"), all_known)
+        self.assertEqual(parse_venues("*"), all_known)
+        self.assertEqual(parse_venues("bitget, ALL"), all_known)
+
 
 class TestShadowCycle(unittest.TestCase):
     def setUp(self):
