@@ -64,6 +64,14 @@ def _moonbag_recovered(d: dict):
             "memes")
 
 
+def _moonbag_tranche(d: dict):
+    rung = d.get("rung_multiple") or "?"
+    sym = d.get("symbol") or d.get("token") or "Token"
+    return (f"Took profits at {rung}x — {sym}",
+            "Another slice banked; the rest keeps riding its trailing stop.",
+            "memes")
+
+
 def _moonbag_exited(d: dict):
     # C2: costs are per-position (liquidity-aware model); older
     # journal rows predate the stamps and keep the legacy wording.
@@ -168,6 +176,7 @@ BUILDERS = {
     "POSITION_CLOSED": _position_closed,
     "MOONBAG_SNIPE_OPENED": _snipe_opened,
     "MOONBAG_CAPITAL_RECOVERED": _moonbag_recovered,
+    "MOONBAG_TRANCHE_SOLD": _moonbag_tranche,
     "MOONBAG_EXITED": _moonbag_exited,
     "MEME_APPROVAL_GRANTED": _approval_granted,
     "LISTING_CANDIDATE_DETECTED": _listing_detected,

@@ -58,6 +58,11 @@ class MoonbagPosition:
     entry_time: str
     status: str  # ACTIVE | FREE_MOONBAG | CLOSED
     recovered_usd: float = 0.0  # actual haircut proceeds banked at the 2x sale (M3)
+    # Ladder v2 (research slice): price multiples whose tranche has
+    # fired (2.0 / 5.0 / 10.0). recovered_usd is CUMULATIVE banked
+    # cash across rungs. Empty on legacy persisted positions —
+    # update_moonbag self-migrates a partial sale to [2.0].
+    rungs_fired: list[float] = field(default_factory=list)
     # C2 slippage realism: the fill costs this position was actually
     # opened under (percent, one-way). Exits reuse them (donor
     # symmetry approximation — the worker also constructs fresh
@@ -85,10 +90,12 @@ class MoonbagPosition:
 class MoonbagSniperExecutor:
     """
     Quarantined on-chain DEX sniper executor.
-    Enforces S3ntinel's Moonbag Exit Law:
-    1. At +100% gain (2x): Sells 50% to extract 100% of initial capital.
-    2. Remaining 50% trails with a 20% trailing stop.
-    3. Emergency rug-dump stop at -25%.
+    Enforces the Moonbag Exit Law (ladder v2, research-backed):
+    1. At 2x: sells 50% to extract initial capital (banked-proceeds
+       aware); the trailing stop arms here.
+    2. At 5x / 10x: scales out 10% of original tokens each.
+    3. Final 30% trails a 20% band; -25% hard rug-dump stop until
+       the trail arms.
     """
 
     def __init__(self, max_micro_risk_usd: float = 10.0, default_slippage_pct: float | None = None, default_fee_pct: float | None = None, overhead_pct: float | None = None, impact_multiplier: float | None = None, real_quotes: bool | None = None, quote_fn=None):
@@ -301,7 +308,8 @@ class MoonbagSniperExecutor:
             "size_usd": pos.initial_amount_usd,
             "entry_price": pos.entry_price_usd,
             "hard_stop": pos.trailing_stop_usd,
-            "law": "Sell 50% at 2x (+100%), trail remaining with 20% band",
+            "law": "Ladder v2: sell 50% at 2x (recover stake), 10% at 5x, 10% at 10x, trail final 30% (20% band)",
+            "exit_law": "moonbag-ladder-v2",
             # Effective per-fill costs actually charged (C2) — the
             # model tag marks the evidence epoch boundary (§13.2).
             "paper_slippage_pct": pos.entry_slippage_pct,
@@ -317,9 +325,9 @@ class MoonbagSniperExecutor:
 
     def update_moonbag(self, pos: MoonbagPosition, current_price_usd: float) -> tuple[MoonbagPosition, dict | None]:
         """
-        Evaluates current price against S3ntinel Moonbag Exit Law:
-        - If 2x reached and capital not yet recovered: Sell 50% -> capital safe!
-        - If trailing stop breached: Sell remaining tokens and close.
+        Evaluates current price against the Moonbag Exit Law (ladder v2):
+        - Rungs at 2x/5x/10x sell their tranche (50%/10%/10% of original).
+        - Trailing stop arms once the 2x rung fired; breach closes all.
         """
         pos.current_price_usd = current_price_usd
         pos.highest_price_usd = max(pos.highest_price_usd, current_price_usd)
@@ -330,40 +338,78 @@ class MoonbagSniperExecutor:
         slip_pct, fee_pct = self._exit_costs(pos)
         haircut = (1.0 - slip_pct / 100.0) * (1.0 - fee_pct / 100.0)
 
-        # Level 1: The 2x Capital Extraction Law (once only).
-        # Proceeds are haircut by paper slippage+fees: at exactly 2x the
-        # banked cash is slightly UNDER the initial amount, and the position
-        # is only labelled capital-recovered when proceeds actually cover it.
-        if (
-            not pos.capital_recovered
-            and pos.tokens_remaining >= pos.tokens_total * 0.999
-            and current_price_usd >= pos.entry_price_usd * 2.0
-        ):
-            sold_tokens = pos.tokens_total * 0.5
+        # Ladder v2 rungs (fractions of ORIGINAL tokens): 2x sells
+        # 50% (principal extraction, unchanged doctrine), 5x/10x
+        # scale out 10% each; the final 30% trails. Rung membership
+        # replaces the old tokens>=99.9% once-only guard; legacy
+        # positions (no rungs_fired, partial sale) self-migrate by
+        # seeding the 2x rung. Proceeds are haircut by the costs
+        # this position entered under; recovered_usd is CUMULATIVE
+        # banked cash, and capital_recovered flips the first rung
+        # cycle where cumulative banked >= initial stake.
+        if not pos.rungs_fired and pos.tokens_remaining < pos.tokens_total * 0.999:
+            pos.rungs_fired = [2.0]
+        for multiple, frac in ((2.0, 0.50), (5.0, 0.10), (10.0, 0.10)):
+            if multiple in pos.rungs_fired:
+                continue
+            if current_price_usd < pos.entry_price_usd * multiple:
+                break
+            sold_tokens = min(pos.tokens_total * frac, pos.tokens_remaining)
+            if sold_tokens <= 0:
+                pos.rungs_fired.append(multiple)
+                continue
             pos.tokens_remaining -= sold_tokens
             proceeds = sold_tokens * current_price_usd * haircut
-            pos.recovered_usd = proceeds
-            pos.capital_recovered = proceeds >= pos.initial_amount_usd
-            if pos.capital_recovered:
+            pos.recovered_usd += proceeds
+            pos.rungs_fired.append(multiple)
+            if pos.recovered_usd >= pos.initial_amount_usd and not pos.capital_recovered:
+                pos.capital_recovered = True
                 pos.status = "FREE_MOONBAG"
-                # Set trailing stop at entry price so remaining bag cannot lose money
-                pos.trailing_stop_usd = pos.entry_price_usd
+            if multiple == 2.0:
+                event = {
+                    "action": "CAPITAL_RECOVERED_AT_2X",
+                    "message": f"2x Hit! Sold 50% of {pos.symbol}. Recovered ${proceeds:.2f} after {slip_pct:.2f}% slippage + {fee_pct:.2f}% fees (initial ${pos.initial_amount_usd:.2f}). Remaining {pos.tokens_remaining:,.0f} tokens now trail the Moonbag stop.",
+                    "recovered_usd": round(proceeds, 2),
+                    "banked_total_usd": round(pos.recovered_usd, 2),
+                    "rung_multiple": multiple,
+                    "capital_fully_recovered": pos.capital_recovered,
+                    "paper_slippage_pct": slip_pct,
+                    "paper_fee_pct": fee_pct,
+                    "slippage_source": getattr(pos, "slippage_source", "fallback"),
+                    "slippage_model": SLIPPAGE_MODEL,
+                }
+                journal.log("MOONBAG_CAPITAL_RECOVERED", event)
+            else:
+                event = {
+                    "action": f"TRANCHE_SOLD_AT_{int(multiple)}X",
+                    "symbol": pos.symbol, "token": pos.symbol,
+                    "address": pos.token_address,
+                    "rung_multiple": multiple,
+                    "entry_price_usd": pos.entry_price_usd,
+                    "exit_price_usd": current_price_usd,
+                    "sold_tokens": round(sold_tokens, 8),
+                    "proceeds_usd": round(proceeds, 2),
+                    "banked_total_usd": round(pos.recovered_usd, 2),
+                    "tokens_remaining": pos.tokens_remaining,
+                    "message": f"{multiple:.0f}x hit! Sold another slice of {pos.symbol} for ${proceeds:.2f} (after {slip_pct:.2f}% slippage + {fee_pct:.2f}% fees). Banked ${pos.recovered_usd:.2f} total; {pos.tokens_remaining:,.0f} tokens keep riding the trailing stop.",
+                    "paper_slippage_pct": slip_pct,
+                    "paper_fee_pct": fee_pct,
+                    "slippage_source": getattr(pos, "slippage_source", "fallback"),
+                    "slippage_model": SLIPPAGE_MODEL,
+                }
+                journal.log("MOONBAG_TRANCHE_SOLD", event)
 
-            event = {
-                "action": "CAPITAL_RECOVERED_AT_2X",
-                "message": f"2x Hit! Sold 50% of {pos.symbol}. Recovered ${proceeds:.2f} after {slip_pct:.2f}% slippage + {fee_pct:.2f}% fees (initial ${pos.initial_amount_usd:.2f}). Remaining {pos.tokens_remaining:,.0f} tokens now trail the Moonbag stop.",
-                "recovered_usd": round(proceeds, 2),
-                "capital_fully_recovered": pos.capital_recovered,
-                "paper_slippage_pct": slip_pct,
-                "paper_fee_pct": fee_pct,
-                "slippage_source": getattr(pos, "slippage_source", "fallback"),
-                "slippage_model": SLIPPAGE_MODEL,
-            }
-            journal.log("MOONBAG_CAPITAL_RECOVERED", event)
-
-        # Level 2: Trailing Stop Ratchet for Moonbag (20% below highest price reached)
-        if pos.capital_recovered:
+        # Trailing ratchet (20% below highest reached). Armed once
+        # the 2x rung has fired — NOT only once haircut proceeds
+        # cover the stake: at exactly 2x the banked cash can land
+        # cents under initial, and gating on that left a doubled
+        # winner unprotected back to the hard stop. Once armed,
+        # highest >= 2x entry so the floor already locks profit;
+        # fully-recovered positions also floor at entry.
+        if pos.capital_recovered or pos.rungs_fired:
             trailing_level = pos.highest_price_usd * 0.80
+            if pos.capital_recovered:
+                trailing_level = max(trailing_level, pos.entry_price_usd)
             pos.trailing_stop_usd = max(pos.trailing_stop_usd, trailing_level)
 
         # Level 3: Stop Breach Check

@@ -1343,3 +1343,44 @@ excluded in both views via new `hunt_trending_tokens` +
 SAFE filter on that endpoint). Trending loads lazily on first tab
 open (fresh audits), has no backup source, and its copy says the
 order is DexScreener's, not ours. Suite 587 OK.
+
+### Meme upgrade Phase 1: moonbag exit ladder v2 (2026-12-31 night)
+
+Owner: "make the meme fully functional and complete... research
+ways people make profit from meme... it's not luck alone right?"
+Research (CoinGecko/Dune wallet data, Bitquery bundle accounting,
+Turkawka's honest-cost sniper backtests, profitable-wallet
+studies) says: most meme wallets lose (85-90% negative; viral
+sniper recipes lose 8.6%/trade once costs count), but a persistent
+minority profits via selectivity (entering ~5-10% of evaluated
+tokens), early structural position, tiny sizing, and above all
+laddered exits — recover principal at 2x, scale at 5x/10x, trail
+the rest ("the exit is where the edge lives"). Devs+bundles took
+$579M vs snipers' $31.5M: refusing to be insider exit-liquidity
+is itself an edge. Audit: our detection/audit/sizing already
+match the playbook; the exit was binary (50% at 2x, all-or-nothing
+20% trail) with an arming flaw — at exactly 2x, haircut proceeds
+land cents under stake and the trail never armed, leaving a
+doubled winner riding to the -25% hard stop. Phase 1 (this PR):
+ladder v2 — 2x/50% principal rung unchanged, 5x/10x scale-outs of
+10% of original each, final 30% trails; trail arms when the 2x
+rung fires; recovered_usd cumulative; per-rung journal
+(MOONBAG_TRANCHE_SOLD + notification); legacy positions
+self-migrate. Paper-only; entry/exit law stamped moonbag-ladder-v2
+on entry rows. Roadmap: Phase 2 entry eligibility (MC band +
+holder/bundle hard gates), Phase 3 early detection widening,
+Phase 4 smart-money shadow evidence. Suite 594 OK.
+
+### Meme edge research documented (2026-12-31 night)
+
+Owner asked us to research how people profit from memes ("not
+luck alone right?") and make the lane fully functional. Full
+findings, lane audit vs the documented playbook, and the phased
+plan now live in `docs/MEME_EDGE_RESEARCH_AND_PLAN.md`: base
+rates (85-90% of wallets lose; viral sniper recipes lose under
+honest costs), where money concentrates (devs+bundles $579M vs
+snipers $31.5M), the profitable mechanics (selectivity, tiny
+sizing, laddered exits, fast cuts), audit table, and Phases 1-5
+(1 exit ladder shipped in PR #54; 2 entry eligibility; 3 early
+detection; 4 smart-money shadow; 5 candidate time-stop) with
+evidence gates and open owner decisions.
