@@ -88,6 +88,7 @@ export const api = {
   notificationsRead: (payload) => post('/api/notifications/read', payload),
   chat: (message, detail) => post('/api/chat', { message, detail }),
 
+  instruct: (payload) => post('/api/copilot/instruct', payload),
   manualEntry: (payload) => post('/api/expert/manual-entry', payload),
   fundingCarry: (payload) => post('/api/funding-carry/simulate', payload),
   whales: () => get('/api/whales'),

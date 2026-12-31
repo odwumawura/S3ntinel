@@ -1033,6 +1033,189 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                 self._set_headers(500)
                 self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
 
+        elif self.path == "/api/copilot/instruct":
+            # Phase B1 two-way Copilot (TRADING_AI_VISION §1): human-
+            # initiated paper spot LONG on majors. Two-step by design:
+            # "assess" runs the identical checks the daemon runs
+            # (evidence -> contradictions -> brain review -> risk law)
+            # and places nothing; "execute" re-runs every check fresh
+            # server-side and places only on a real-provider APPROVE
+            # with the risk law satisfied. Memes never enter here
+            # (sniper approval lane); futures arrives in M7.
+            # Fail-closed: missing evidence, mock brain, veto, or a
+            # risk refusal all block execution with reasons shown.
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+                body = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
+                if not isinstance(body, dict):
+                    raise ValueError("body must be a JSON object")
+            except Exception:
+                self._set_headers(400)
+                self.wfile.write(json.dumps({"status": "error", "error": "invalid_request", "message": "Request body must be a JSON object like {symbol, side, action}."}).encode("utf-8"))
+                return
+            action = str(body.get("action") or "assess").strip().lower()
+            symbol = str(body.get("symbol") or "").strip().upper()
+            side_req = str(body.get("side") or "LONG").strip().upper()
+            if action not in ("assess", "execute") or side_req != "LONG":
+                self._set_headers(400)
+                self.wfile.write(json.dumps({"status": "error", "error": "invalid_request", "message": "Instruct v1 supports LONG spot majors only; action must be assess or execute.", **_mode_echo()}).encode("utf-8"))
+                return
+            if symbol not in ("BTCUSDT", "ETHUSDT", "SOLUSDT"):
+                self._set_headers(400)
+                self.wfile.write(json.dumps({"status": "error", "error": "invalid_symbol", "message": f"Symbol {symbol!r} is not an instructable majors pair (BTCUSDT, ETHUSDT, SOLUSDT).", **_mode_echo()}).encode("utf-8"))
+                return
+            if get_operating_mode() not in ("copilot", "autonomous", "expert"):
+                self._set_headers(403)
+                self.wfile.write(json.dumps({"status": "error", "error": "mode_not_supported", "message": "Instruct is available in Autonomous, Co-Pilot, and Expert modes.", **_mode_echo()}).encode("utf-8"))
+                return
+            if get_effective_mode() == "live" and not live_adapter_available():
+                self._set_headers(403)
+                self.wfile.write(json.dumps({"status": "error", "error": "live_mode_unavailable", "message": "no exchange adapter configured", **_mode_echo()}).encode("utf-8"))
+                return
+            if st.get("kill_switch"):
+                self._set_headers(403)
+                self.wfile.write(json.dumps({"status": "error", "error": "kill_switch_active", "message": "Kill switch is active; re-arm the engine before instructing.", **_mode_echo()}).encode("utf-8"))
+                return
+            if not get_enabled_types().get("spot"):
+                self._set_headers(403)
+                self.wfile.write(json.dumps({"status": "error", "error": "type_disabled", "message": "Spot trading is disabled in engine settings.", **_mode_echo()}).encode("utf-8"))
+                return
+            try:
+                from s3ntinel.core.market_data import MarketDataUnavailable, get_market_candles
+                from s3ntinel.risk.manager import RiskManager
+                df = get_market_candles(symbol=symbol, timeframe=settings.timeframe, limit=50)
+            except MarketDataUnavailable as e:
+                self._set_headers(503)
+                self.wfile.write(json.dumps({"error": str(e), "code": "market_data_unavailable"}).encode("utf-8"))
+                return
+            except Exception as e:
+                self._set_headers(500)
+                self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+                return
+            cur = df.iloc[-1]
+            price = float(cur["close"])
+            atr = float(cur.get("atr", price * 0.015))
+            contradictions: list = []
+            evidence_ok = True
+            regime_name = "unknown"
+            try:
+                from s3ntinel.core.collectors import collect_all_evidence
+                from s3ntinel.core.radar import classify_regime, compute_signals, find_contradictions
+                _evidence = collect_all_evidence()
+                _sig = compute_signals(_evidence)
+                regime_name = str((classify_regime(_sig) or {}).get("name") or "unknown")
+                contradictions = find_contradictions(_evidence, _sig)
+            except Exception:
+                evidence_ok = False
+                contradictions = []
+            brain_dec = None
+            review_available = False
+            if evidence_ok:
+                from s3ntinel.brain.analyst import AnalystAgent
+                from s3ntinel.brain.provider import get_llm_provider
+                provider = get_llm_provider(settings)
+                review_available = getattr(provider, "name", "") != "mock"
+                brain_dec = AnalystAgent(provider).review(
+                    strategy="user_instruction",
+                    signal=1,
+                    regime=regime_name,
+                    candle_stats={
+                        "close": price,
+                        "rsi": float(cur.get("rsi", 50.0)),
+                        "zscore": float(cur.get("zscore", 0.0)),
+                        "vol_spike": float(cur.get("vol_spike", 1.0)),
+                    },
+                    contradictions=contradictions,
+                )
+            positions = [q for q in (st.get("active_positions") or []) if isinstance(q, dict)]
+            exposure = sum(float(q.get("size_usd", 0.0) or 0.0) for q in positions)
+            wallet = float(st.get("wallet_balance", settings.initial_equity))
+            dec = RiskManager(settings).check_entry(
+                equity=wallet,
+                open_positions=len(positions),
+                price=price,
+                atr=atr,
+                signal=1,
+                calendar_day=datetime.now(timezone.utc).date(),
+                current_exposure_usd=exposure,
+            )
+            blocked: list[str] = []
+            if not evidence_ok:
+                blocked.append("Evidence unavailable — cross-checks could not run (fail-closed).")
+            if evidence_ok and not review_available:
+                blocked.append("Brain review unavailable (no LLM provider configured) — instruct execution needs a real review.")
+            if brain_dec is not None and brain_dec.decision != "APPROVE":
+                blocked.append(f"Brain verdict {brain_dec.decision} — entry not approved.")
+            if not dec.approved:
+                blocked.append(f"Risk law refused: {dec.reason}")
+            executable = not blocked
+            assessment = {
+                "symbol": symbol,
+                "side": "LONG",
+                "trade_type": "spot",
+                "price": price,
+                "regime": regime_name,
+                "brain": {
+                    "decision": brain_dec.decision if brain_dec else "VETO",
+                    "confidence": brain_dec.confidence if brain_dec else 0.0,
+                    "rationale": brain_dec.rationale if brain_dec else "Evidence unavailable — cross-checks could not run.",
+                    "review_available": bool(review_available and evidence_ok),
+                },
+                "contradiction_status": ("UNKNOWN" if not evidence_ok else ("ALL CLEAR" if not contradictions else f"{len(contradictions)} Divergences")),
+                "contradictions_count": len(contradictions) if evidence_ok else None,
+                "risk": {
+                    "approved": bool(dec.approved),
+                    "reason": dec.reason,
+                    "size_usd": getattr(dec, "qty_usd", None) if dec.approved else None,
+                    "stop_price": getattr(dec, "stop_price", None) if dec.approved else None,
+                    "risk_usd": round(wallet * (settings.risk_per_trade_pct / 100.0), 2),
+                },
+                "executable": executable,
+                "blocked_reasons": blocked,
+                "checked_at": datetime.now(timezone.utc).isoformat(),
+            }
+            if action == "assess":
+                self._set_headers(200)
+                self.wfile.write(json.dumps({"status": "assessed", "assessment": assessment, **_mode_echo()}).encode("utf-8"))
+                return
+            if not executable:
+                self._set_headers(400)
+                self.wfile.write(json.dumps({"status": "error", "error": "instruct_blocked", "message": "; ".join(blocked), "assessment": assessment, **_mode_echo()}).encode("utf-8"))
+                return
+            journal.log("BRAIN_REVIEW", {"symbol": symbol, **brain_dec.to_dict()})
+            pos = {
+                "symbol": symbol,
+                "strategy": "UserInstructedEntry",
+                "entry_price": price,
+                "current_stop": dec.stop_price,
+                "size_usd": dec.qty_usd,
+                "risk_usd": round(wallet * (settings.risk_per_trade_pct / 100.0), 2),
+                "side": "LONG",
+                "breakeven_active": False,
+                "execution_mode": get_effective_mode(),
+                "trade_type": "spot",
+                "operating_mode": get_operating_mode(),
+                "approval_source": "COPILOT_INSTRUCT",
+            }
+            positions.append(pos)
+            st["active_positions"] = positions
+            st["active_position"] = positions[0]
+            save_engine_state(st)
+            journal.log("POSITION_OPENED", {
+                "symbol": symbol,
+                "strategy": "UserInstructedEntry",
+                "side": "LONG",
+                "entry_price": price,
+                "stop_price": dec.stop_price,
+                "size_usd": dec.qty_usd,
+                "risk_usd": pos["risk_usd"],
+                "source": "COPILOT_INSTRUCT",
+                "trade_type": "spot",
+                "operating_mode": get_operating_mode(),
+            })
+            self._set_headers(200)
+            self.wfile.write(json.dumps({"status": "success", "position": pos, "state": st, "assessment": assessment, **_mode_echo()}).encode("utf-8"))
+
         elif self.path == "/api/expert/manual-entry":
             # Expert full control (M4): user-initiated paper spot entry.
             # Server-side gates, all fail-closed: Expert mode only, spot

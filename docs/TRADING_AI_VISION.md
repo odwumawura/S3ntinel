@@ -390,6 +390,19 @@ market speed from day one.
   mapping refreshed for shipped A2 postmortems; five owner
   decisions recorded OPEN. Planning only — no build started,
   §14 order unchanged.
+- **2026-12-31:** owner says "go" for Phase B. **B1 Two-way Copilot
+  instruct path shipped** (§1, §8.3, §14): `POST /api/copilot/instruct`
+  on the Copilot page — two-step assess → execute for paper spot LONG
+  on majors (BTC/ETH/SOL). Assess runs the daemon's identical chain
+  (evidence → contradictions → Brain review → risk law) and places
+  nothing; execute re-runs every check fresh server-side and opens
+  `UserInstructedEntry` only on a real-provider APPROVE with the risk
+  law satisfied. Fail-closed throughout: mock brain (no provider),
+  VETO, unavailable evidence, kill switch, and non-majors symbols all
+  block with reasons shown; the Expert manual-entry gate is untouched
+  (instruct lives on its own endpoint reusing the same server-side
+  gates). Memes stay on the human-approved sniper lane; SHORT/futures
+  are later slices. 8 new tests; suite 308 OK.
 
 This doc is the living Trading-AI plan until the owner declares it
 frozen and green-lights build slices (§8 order, §9 sequencing).
