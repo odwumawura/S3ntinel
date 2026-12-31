@@ -21,10 +21,24 @@ summaries (majors expectancy, meme gate, Reflection) exclude
 season-stamped rows — season evidence never pollutes trading-wallet
 or gate accounting. Fail-closed throughout: an unreadable state
 file reads as "no season", never as an invented one.
+
+Attribution semantics (deliberate): the stamp is temporal and a
+trade belongs to the season iff its CLOSE row is stamped — the
+sleeve and every exclusion surface use the same close-time rule,
+so each trade is counted exactly once across season + wallet
+stats. Two consequences to know: (1) a position opened before the
+season and closed during it counts as season evidence (strategy
+resolved from its open row); (2) ANY trade executed while a season
+runs — including a human-approved one — is stamped and lands in
+the season bucket, excluded from wallet stats. Seasons are for
+evidence gathering; keep the trading wallet quiet during one, or
+accept the season-bucket attribution.
 """
 from __future__ import annotations
 
 import json
+import os
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -69,7 +83,9 @@ def _read_state(state_path: str | Path | None = None) -> dict[str, Any]:
 def _write_state(payload: dict[str, Any], state_path: str | Path | None = None) -> None:
     path = _state_path(state_path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
+    # Unique tmp per write: concurrent handler threads must never
+    # share one temp path (interleaved write/replace would 500).
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     tmp.replace(path)
 
@@ -163,22 +179,31 @@ def end_season(state_path: str | Path | None = None,
 
 
 def _season_pairs(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Season-tagged closed trades from journal rows, FIFO-paired
+    """Season closed trades from journal rows, FIFO-paired
     opens->closes for majors (strategy lives on the open row);
-    meme exits are one bucket. Unpaired closes land in "unknown".
-    Each pair: {strategy, kind, symbol, pnl_usd|None}."""
+    meme exits are one bucket. Attribution is by the CLOSE row's
+    season stamp (see module docstring); ALL opens are queued —
+    season or not — so a position opened before the season and
+    closed during it still resolves its strategy instead of
+    landing in "unknown". Each pair: {strategy, kind, symbol,
+    pnl_usd|None}."""
     pairs: list[dict[str, Any]] = []
     open_queues: dict[str, list[dict[str, Any]]] = {}
     for e in entries or []:
-        if not isinstance(e, dict) or not e.get("season"):
+        if not isinstance(e, dict):
             continue
         data = e.get("data") if isinstance(e.get("data"), dict) else {}
         ev = e.get("event")
         if ev == "POSITION_OPENED":
             open_queues.setdefault(str(data.get("symbol") or ""), []).append(data)
-        elif ev == "POSITION_CLOSED":
+            continue
+        if ev == "POSITION_CLOSED":
+            # Every close pops its FIFO open (keeps the queue honest
+            # across the season boundary); counted only if stamped.
             queue = open_queues.get(str(data.get("symbol") or ""))
             opened = queue.pop(0) if queue else {}
+            if not e.get("season"):
+                continue
             pnl = data.get("pnl_usd")
             pairs.append({
                 "strategy": str(opened.get("strategy") or "unknown"),
@@ -186,7 +211,9 @@ def _season_pairs(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "symbol": data.get("symbol"),
                 "pnl_usd": float(pnl) if isinstance(pnl, (int, float)) else None,
             })
-        elif ev == "MOONBAG_EXITED":
+        if not e.get("season"):
+            continue  # attribution by close stamp (module docstring)
+        if ev == "MOONBAG_EXITED":
             pnl = data.get("net_profit_usd")
             pairs.append({
                 "strategy": MEME_STRATEGY_LABEL,

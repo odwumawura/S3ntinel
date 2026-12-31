@@ -1063,6 +1063,9 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
         elif self.path == "/api/season/start":
             # Begin a Training Season (B2). Owner action; engine-owned
             # state. Refuses while a season is already active.
+            _drain_body = int(self.headers.get("Content-Length", 0) or 0)
+            if _drain_body > 0:
+                self.rfile.read(_drain_body)
             try:
                 from s3ntinel.execution.season import start_season
                 _season = start_season()
@@ -1082,6 +1085,9 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
         elif self.path == "/api/season/end":
             # End the season and freeze Day-30 verdicts from the
             # journal (season-tagged pairs only). Refuses when idle.
+            _drain_body = int(self.headers.get("Content-Length", 0) or 0)
+            if _drain_body > 0:
+                self.rfile.read(_drain_body)
             try:
                 from s3ntinel.execution.season import (build_season_verdicts,
                                                        end_season)

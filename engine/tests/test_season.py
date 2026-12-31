@@ -133,6 +133,52 @@ class TestSeasonMath(unittest.TestCase):
         self.assertEqual(v["strategies"]["MoonbagSniper"]["trades"], 2)
         self.assertEqual(v["sleeve"]["season_pnl_usd"], 18.0)
 
+    def test_boundary_open_before_season_strategy_resolved(self):
+        # Hardening: position opened BEFORE the season, closed DURING
+        # it — close-time attribution counts it in the sleeve, and the
+        # strategy resolves from the open row (not "unknown").
+        rows = [
+            {"event": "POSITION_OPENED", "timestamp": "2026-12-29T12:00:00+00:00",
+             "season": False, "season_day": None,
+             "data": {"symbol": "ETHUSDT", "strategy": "BoundaryStrat"}},
+            {"event": "POSITION_CLOSED", "timestamp": "2026-12-30T13:00:00+00:00",
+             "season": True, "season_day": 1,
+             "data": {"symbol": "ETHUSDT", "pnl_usd": 12.0}},
+        ]
+        s = season.season_sleeve_summary(rows)
+        self.assertEqual(s["by_strategy"], {"BoundaryStrat": 1})
+        self.assertEqual(s["season_pnl_usd"], 12.0)
+
+    def test_fifo_queue_stays_honest_across_boundary(self):
+        # Non-season pair consumes its open; the season close pairs
+        # with the season open, not the pre-season leftover.
+        rows = (_majors_pair("OldStrat", 1.0, season_flag=False)
+                + _majors_pair("NewStrat", 2.0, season_flag=True))
+        s = season.season_sleeve_summary(rows)
+        self.assertEqual(s["by_strategy"], {"NewStrat": 1})
+        # Season open closed AFTER season ends: close not stamped →
+        # not a season pair (wallet-side by close attribution).
+        rows2 = [
+            {"event": "POSITION_OPENED", "timestamp": "2026-12-30T12:00:00+00:00",
+             "season": True, "season_day": 3,
+             "data": {"symbol": "ETHUSDT", "strategy": "LateStrat"}},
+            {"event": "POSITION_CLOSED", "timestamp": "2027-01-31T13:00:00+00:00",
+             "season": False, "season_day": None,
+             "data": {"symbol": "ETHUSDT", "pnl_usd": 9.0}},
+        ]
+        self.assertEqual(season.season_sleeve_summary(rows2)["closed_trades"], 0)
+
+    def test_write_state_hygiene(self):
+        with TemporaryDirectory() as td:
+            path = Path(td) / "season_state.json"
+            season.start_season(path, now=T0)
+            season.end_season(path, now=T0 + timedelta(days=1))
+            season.start_season(path, now=T0 + timedelta(days=2))
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+            self.assertTrue(loaded["active"])
+            leftovers = [n for n in os.listdir(td) if n.endswith(".tmp")]
+            self.assertEqual(leftovers, [])
+
     def test_flat_verdict_on_zero_expectancy(self):
         rows = _majors_pair("Flat", 5.0) + _majors_pair("Flat", -5.0)
         v = season.build_season_verdicts(rows, min_trades=2)
