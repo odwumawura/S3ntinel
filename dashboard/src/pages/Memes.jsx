@@ -41,6 +41,9 @@ export default function MemesPage({ U, items, toggleStar, notify, online, refres
     try { localStorage.setItem('s3ntinel.huntStars', JSON.stringify([...huntStars])); } catch { /* private mode */ }
   }, [huntStars]);
 
+  /* Owner: only proper (SAFE) coins in the hunt — cautious ones are
+     filtered out even when the backup source returns them. */
+  const safeHuntTokens = hunt.tokens.filter(t => String(t.risk_level || '').toUpperCase() === 'SAFE');
   const trackedDerived = items.filter(i => i.kind === 'token');
   const trackedReal = U.tracked || [];
 
@@ -242,13 +245,16 @@ export default function MemesPage({ U, items, toggleStar, notify, online, refres
             {hunt.phase === 'loading' ? <><RefreshCw className="w-4 h-4 animate-spin" /> Hunting…</> : <><Flame className="w-4 h-4 text-rose-300" /> Hunt trending tokens</>}
           </button>
         </div>
-        {hunt.phase === 'idle' && <p className="mt-2 text-xs text-slate-500">Only tokens that pass our safety checks are shown. Nothing here is pre-approved — always check a token yourself before acting.</p>}
+        {hunt.phase === 'idle' && <p className="mt-2 text-xs text-slate-500">Only tokens rated SAFE are shown. Nothing here is pre-approved — always check a token yourself before acting.</p>}
         {hunt.phase === 'error' && <div className="mt-3"><ErrorNote titleText="Hunt failed." body={hunt.error} onRetry={runHunt} /></div>}
         {hunt.phase === 'done' && hunt.tokens.length === 0 && (
           <p className="mt-2 text-xs text-slate-500">No tokens passed our safety checks this round. Try again later.</p>
         )}
+        {hunt.phase === 'done' && hunt.tokens.length > 0 && safeHuntTokens.length === 0 && (
+          <p className="mt-2 text-xs text-slate-500">No SAFE tokens this round — only cautious ones came up, so none are shown. Tap Hunt to try a fresh round.</p>
+        )}
         <div className="mt-3 space-y-2">
-          {hunt.tokens.slice(0, 5).map((t, i) => {
+          {safeHuntTokens.slice(0, 5).map((t, i) => {
             const id = t.address || t.symbol || `hunt-${i}`;
             return (
               <div key={id} className="flex flex-wrap items-center gap-2.5 rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-2.5">
@@ -275,7 +281,7 @@ export default function MemesPage({ U, items, toggleStar, notify, online, refres
             );
           })}
         </div>
-        {hunt.tokens.length > 0 && <p className="mt-2 text-[11px] text-slate-600">{hunt.tokens.length > 5 ? 'Showing the top 5. ' : ''}☆ saves a token to your list.</p>}
+        {safeHuntTokens.length > 0 && <p className="mt-2 text-[11px] text-slate-600">{safeHuntTokens.length > 5 ? 'Showing the top 5 SAFE tokens. ' : ''}☆ saves a token to your list.</p>}
       </section>
 
       <div className="grid gap-5 lg:grid-cols-2">

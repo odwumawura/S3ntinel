@@ -65,6 +65,7 @@ export const api = {
   trackedTokens: () => get('/api/tokens/tracked'),
   listingReport: () => get('/api/listing-watch/report'),
   journal: () => get('/api/journal'),
+  tradeHistory: () => get('/api/trade-history'),
   memeGate: () => get('/api/meme/gate'),
   learner: () => get('/api/brain/learning'),
   reflection: () => get('/api/reflection/report'),

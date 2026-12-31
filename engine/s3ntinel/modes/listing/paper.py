@@ -276,6 +276,9 @@ class PaperTracker:
             self._save()
             self._journal("LISTING_EXITED", {
                 "candidate_id": pos.candidate_id, "venue": pos.venue,
+                # Identity fields (deep-audit): exit rows previously
+                # omitted symbol/stake, so history showed only a hash.
+                "symbol": pos.symbol, "stake_usd": pos.stake_usd,
                 "mint": pos.mint, "exit_reason": reason,
                 "exit_price_raw": pos.exit_price_raw,
                 "proceeds_usd": proceeds, "pnl_usd": pos.pnl_usd,

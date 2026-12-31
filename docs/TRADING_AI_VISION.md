@@ -1269,3 +1269,40 @@ wording on the new open-trade card. Replacement copy is plain
 user language; safety honesty kept ("nothing is pre-approved",
 approval-first). Verified in built chunk: revealing strings
 absent, top-5 slice present. No engine changes.
+
+### Hunt shows SAFE coins only (2026-12-31 night)
+
+Owner: the auto-loaded trending hunt mixed CAUTION tokens in with
+SAFE ones ("show only proper coins"). `/api/sniper/hunt` now
+filters to risk_level SAFE before responding (case-insensitive;
+missing level excluded), so the dashboard top-5 is never diluted;
+the dashboard re-filters display-side (covering the backup hunt
+source) and says so honestly when a round yields only cautious
+tokens ("none are shown — tap Hunt to try a fresh round") rather
+than claiming nothing passed. Telegram radar uses the hunter
+module directly and is unaffected. Regression tests pin the
+endpoint filter incl. lowercase/missing levels. Suite 568 OK.
+
+### Funds always visible + unified all-modes trade history (2026-12-31 night)
+
+Owner: "Where can I see the funds left? Also where can I see
+history of all trades taken by the bot in all modes... don't you
+think that's good UX?" Audit said no: the balance lived only in
+the desktop sidebar card (invisible on phones), and the Journal's
+"Total PnL (all)" silently counted majors + meme only — listing,
+shadow and futures closes were excluded from totals and ungrouped
+in the stream. Fixed: (1) a funds chip now sits in the app header
+at every size — icon + amount, tap opens the Journal; desktop
+keeps its sidebar card. (2) New `/api/trade-history` normalizes
+every close lane (majors POSITION_CLOSED, meme MOONBAG_EXITED,
+listing LISTING_EXITED, futures FUTURES_CLOSED, shadow
+SHADOW_EXITED) into one labelled history with per-kind
+aggregates; bad/missing PnL rows are skipped, never zeroed.
+Journal gains a "Trade history — all modes" section (per-mode
+tiles + filter chips + rows; shadow rows marked research-only),
+honest "(majors + meme)" labels on the old cards/curve, and the
+raw stream below is now titled "Activity log". Meme/listing exit
+emitters now stamp symbol/stake so future rows are identifiable
+(legacy meme exits show a labelled fallback). Also fixed a latent
+crash: Journal's ReflectionCard used ErrorNote without importing
+it. Suite 573 OK.

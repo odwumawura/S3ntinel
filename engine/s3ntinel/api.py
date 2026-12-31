@@ -532,6 +532,12 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
             try:
                 from s3ntinel.modes.sniper.hunter import hunt_safe_memecoins
                 safe = hunt_safe_memecoins()
+                # Owner: show only proper (SAFE) coins in the hunt —
+                # CAUTION/RISKY/CRITICAL_RUG filtered out here so the
+                # dashboard top 5 is never diluted. (Telegram radar
+                # uses the hunter module directly, unaffected.)
+                safe = [t for t in safe
+                        if str(getattr(t, "risk_level", "")).upper() == "SAFE"]
                 self._set_headers(200)
                 self.wfile.write(json.dumps({"hunted_tokens": [t.to_dict() for t in safe]}).encode("utf-8"))
             except Exception as e:
@@ -695,7 +701,33 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                 summary = {}
             self._set_headers(200)
             self.wfile.write(json.dumps(
-                {"logs": logs[-30:], "summary": summary}).encode("utf-8"))
+                {"logs": logs[-200:], "summary": summary}).encode("utf-8"))
+
+        elif self.path == "/api/trade-history":
+            # Unified closed-trade history across all lanes (owner UX:
+            # "history of all trades taken by the bot in all modes").
+            # Full-journal window (futures-evidence precedent) — the
+            # stream above is only the recent tail. Fail-soft like
+            # /api/futures/status: available:false, never invented rows.
+            try:
+                from s3ntinel.execution.journal import build_trade_history
+                from s3ntinel.modes.sniper.gate import read_journal_entries
+                entries, _corrupt = read_journal_entries(max_lines=100000)
+                hist = build_trade_history(entries)
+                self._set_headers(200)
+                self.wfile.write(json.dumps({
+                    "available": True,
+                    "trades": list(reversed(hist["trades"]))[:500],
+                    "aggregates": hist["aggregates"],
+                    "total_trades": hist["total_trades"],
+                    "total_net_pnl_usd": hist["total_net_pnl_usd"],
+                }).encode("utf-8"))
+            except Exception as e:
+                self._set_headers(200)
+                self.wfile.write(json.dumps(
+                    {"available": False, "trades": [], "aggregates": {},
+                     "total_trades": 0, "total_net_pnl_usd": 0.0,
+                     "error_type": type(e).__name__}).encode("utf-8"))
 
         elif self.path == "/api/listing-watch/report":
             try:
