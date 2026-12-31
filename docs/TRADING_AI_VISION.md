@@ -1199,3 +1199,28 @@ still labelled in the home views and ⌘K palette. Header measure
 switched to useLayoutEffect (no wrong-height first paint). SW
 cache v3 + registration.update() so stale shells purge. Suite
 unchanged 548 OK (no engine changes).
+
+### Open-position visibility: meme/listing/futures were invisible (2026-12-31 night)
+
+Owner: opened a meme coin paper trade, Autonomous chat answered
+"You have no open positions right now." Reproduced before fixing:
+engine state held `active_moonbag` ACTIVE while `_chat_context()`
+(the only facts the chat LLM may use) carried majors
+`active_positions` only — the model answered truthfully from an
+incomplete snapshot. The same blind spot existed on every
+dashboard surface (all read majors positions only), and the
+Memes page showed no live moonbag position at all. Fix:
+`/api/status` now carries fail-soft `meme_position` (allowlisted
+slice of active_moonbag, open statuses ACTIVE/FREE_MOONBAG only),
+`listing_paper_positions` and `futures_paper_positions`;
+`_chat_context()` carries the same three plus a system rule that
+any of them present means positions ARE open. Dashboard maps them
+into state with a client-side open-status gate and renders them
+in the chat briefing/card/intro, the At-a-glance panel, Copilot's
+"Your money", Expert's Open positions (whose empty state falsely
+claimed "nothing is being hidden"), the sidebar paper card, and a
+new "Your open meme paper trade" card on the Memes page. Majors
+exposure maths stays majors-only by design (separate sleeves,
+labelled now). Regression tests: context + HTTP payloads incl.
+CLOSED/corrupt shapes and per-source fail-soft (8 tests). Repro
+script flips from BUG REPRODUCED to position-visible. Suite 556 OK.

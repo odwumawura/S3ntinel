@@ -310,6 +310,27 @@ export default function MemesPage({ U, items, toggleStar, notify, online, refres
           <p className="mt-2 text-[11px] text-slate-500 leading-relaxed">One registry, two windows — Telegram ⭐/⏭ and this list read the same engine store. Telegram remains the source of truth for stars.</p>
         </section>
 
+        {U.memePosition && (
+          <section className={`${card} !p-0 overflow-hidden border-amber-700/70`}>
+            <div className="px-4 sm:px-5 py-3 border-b border-amber-900/70 bg-amber-950/40 flex flex-wrap items-center gap-2">
+              <h2 className="text-sm font-extrabold text-amber-200">Your open meme paper trade</h2>
+              <span className={`${chip} bg-amber-500/15 text-amber-300 border-amber-700`}>{U.memePosition.status || 'OPEN'}</span>
+            </div>
+            <div className="px-4 sm:px-5 py-4 text-sm space-y-1.5">
+              <p className="flex flex-wrap justify-between gap-x-3">
+                <span className="font-extrabold text-white num">{U.memePosition.symbol || 'Token'} <span className="text-slate-400 font-bold">{U.memePosition.name || ''}</span></span>
+                <span className="text-slate-400 num text-xs">{U.memePosition.token_address ? shortAddr(U.memePosition.token_address) : ''}</span>
+              </p>
+              <p className="flex justify-between text-xs"><span className="text-slate-400">In</span><b className="text-white num">{money(U.memePosition.initial_amount_usd)}</b></p>
+              <p className="flex justify-between text-xs"><span className="text-slate-400">Entry → now</span><span className="text-slate-200 num">{money(U.memePosition.entry_price_usd)} → {money(U.memePosition.current_price_usd)}</span></p>
+              <p className="flex justify-between text-xs"><span className="text-slate-400">Trailing stop</span><span className="text-slate-200 num">{money(U.memePosition.trailing_stop_usd)}</span></p>
+              <p className="flex justify-between text-xs"><span className="text-slate-400">Tokens remaining</span><span className="text-slate-200 num">{num(U.memePosition.tokens_remaining, 2)}</span></p>
+              {U.memePosition.capital_recovered && <p className="text-xs text-emerald-300 font-bold">Stake recovered at 2× — the rest rides free under the trailing stop.</p>}
+              {U.memePosition.entry_time && <p className="text-[11px] text-slate-500">Opened {ago(U.memePosition.entry_time, Date.now())}. The worker manages exits (2× moonbag rule, trailing stop, emergency stop) and journals them.</p>}
+            </div>
+          </section>
+        )}
+
         <section className="rounded-3xl border-2 border-dashed border-amber-700/70 bg-amber-950/10 p-5 sm:p-6">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-sm font-extrabold text-amber-200 inline-flex items-center">2× moonbag practice simulator <GlossaryTerm term="moonbag" /></h2>

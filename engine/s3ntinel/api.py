@@ -233,8 +233,79 @@ _CHAT_SYSTEM = (
     "not available right now. (3) You can never place, approve, or cancel trades, and you "
     "must say so if asked. (4) Trading here is paper rehearsal only; live trading is locked "
     "in this build. (5) Meme trades always require the user's approval in the Memes page. "
+    "(6) open_positions are majors paper trades; open_meme_position, "
+    "open_listing_paper_positions and open_futures_paper_positions are also "
+    "open positions — if any of them is present, never say no positions are "
+    "open; name each open position by its kind. "
     "Answer concisely in plain words. Reply with JSON only: {\"reply\": \"...\"}."
 )
+
+
+_MOONBAG_OPEN_STATUSES = ("ACTIVE", "FREE_MOONBAG")
+
+
+def _open_meme_position(state=None):
+    """Sliced OPEN moonbag (meme paper) position, or None.
+
+    The execute/worker lanes store the single open meme position as
+    `active_moonbag` in engine state; status/chat previously never
+    surfaced it, so an ACTIVE meme trade read as "no open positions"
+    in chat and on every dashboard surface that only reads the
+    majors `active_positions` (owner report 2026-12-31, reproduced
+    against _chat_context before the fix). Fail-soft: any corrupt
+    shape reads as None."""
+    try:
+        st = state if isinstance(state, dict) else get_engine_state()
+        mb = st.get("active_moonbag") if isinstance(st, dict) else None
+        if not isinstance(mb, dict):
+            return None
+        if str(mb.get("status") or "").upper() not in _MOONBAG_OPEN_STATUSES:
+            return None
+        return {k: mb.get(k) for k in (
+            "symbol", "name", "token_address", "status",
+            "entry_price_usd", "current_price_usd", "initial_amount_usd",
+            "tokens_remaining", "capital_recovered", "trailing_stop_usd",
+            "entry_time", "recovered_usd")}
+    except Exception:
+        return None
+
+
+def _open_listing_paper_positions() -> list:
+    """Sliced open listing-watch paper positions. Fail-soft []."""
+    try:
+        from s3ntinel.modes.listing.paper import PaperTracker
+        out = []
+        for p in PaperTracker().open_positions() or []:
+            d = p.to_dict() if hasattr(p, "to_dict") else (
+                p if isinstance(p, dict) else {})
+            out.append({k: d.get(k) for k in (
+                "candidate_id", "venue", "symbol", "mint",
+                "effective_entry_price", "stake_usd", "entry_ts")})
+            if len(out) >= 10:
+                break
+        return out
+    except Exception:
+        return []
+
+
+def _open_futures_paper_positions() -> list:
+    """Sliced OPEN futures paper positions (raw state; no venue calls
+    on the status/chat path). Fail-soft []."""
+    try:
+        from s3ntinel.execution.futures import get_futures_state
+        state = get_futures_state()
+        rows = state.get("positions") if isinstance(state, dict) else []
+        out = []
+        for p in rows or []:
+            if isinstance(p, dict) and p.get("status") == "OPEN":
+                out.append({k: p.get(k) for k in (
+                    "instrument", "side", "leverage", "margin_usd",
+                    "entry_price", "status")})
+                if len(out) >= 5:
+                    break
+        return out
+    except Exception:
+        return []
 
 
 def _chat_context() -> dict:
@@ -263,6 +334,12 @@ def _chat_context() -> dict:
                if pend.get("deepseek_rationale") else {})
         ) if pend else None,
     }
+    # Non-majors open paper positions (owner bug 2026-12-31): the chat
+    # snapshot previously carried majors positions only, so an ACTIVE
+    # meme moonbag answered as "no open positions".
+    ctx["open_meme_position"] = _open_meme_position(st)
+    ctx["open_listing_paper_positions"] = _open_listing_paper_positions()
+    ctx["open_futures_paper_positions"] = _open_futures_paper_positions()
     try:
         prof = settings.get_risk_profile()
         ctx["risk_profile"] = {k: prof.get(k) for k in (
@@ -365,6 +442,13 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                 payload["listing_watch"] = get_watch_status()
             except Exception:
                 payload["listing_watch"] = {"available": False}
+            # Open paper positions beyond the majors wallet (owner bug
+            # 2026-12-31: an ACTIVE meme moonbag was invisible to chat
+            # and every dashboard surface reading active_positions).
+            # Helpers fail soft individually (None / []).
+            payload["meme_position"] = _open_meme_position(state)
+            payload["listing_paper_positions"] = _open_listing_paper_positions()
+            payload["futures_paper_positions"] = _open_futures_paper_positions()
             self._set_headers(200)
             self.wfile.write(json.dumps(payload).encode("utf-8"))
 

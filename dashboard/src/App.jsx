@@ -134,6 +134,7 @@ export default function App() {
     majors_metrics: null,
     kill_switch: false,
     alerts: [],
+    memePosition: null, listingPaper: [], futuresPaper: [],
   });
   const [online, setOnline] = useState(false);
   const [firstLoadDone, setFirstLoadDone] = useState(false);
@@ -190,6 +191,13 @@ export default function App() {
 
   const applyStatus = useCallback((st) => {
     if (!st) return;
+    /* Open meme moonbag: engine sends gated `meme_position`; fall back
+       to raw active_moonbag for safety and gate on open statuses here
+       too, so a CLOSED moonbag can never render as open. */
+    const memeRaw = st.meme_position ?? st.active_moonbag ?? null;
+    const memeOpen = (memeRaw && typeof memeRaw === 'object'
+      && ['ACTIVE', 'FREE_MOONBAG'].includes(String(memeRaw.status || '').toUpperCase()))
+      ? memeRaw : null;
     setData(prev => ({
       ...prev,
       loaded: true,
@@ -203,6 +211,9 @@ export default function App() {
       kill_switch: !!st.kill_switch,
       listing: st.listing_watch || prev.listing,
       majors_metrics: st.majors_tick || prev.majors_metrics,
+      memePosition: memeOpen,
+      listingPaper: Array.isArray(st.listing_paper_positions) ? st.listing_paper_positions : prev.listingPaper,
+      futuresPaper: Array.isArray(st.futures_paper_positions) ? st.futures_paper_positions : prev.futuresPaper,
     }));
   }, []);
 
@@ -692,7 +703,7 @@ export default function App() {
           <div className="mt-auto rounded-2xl border border-slate-800 bg-slate-900/70 p-3.5">
             <p className="text-xs text-slate-400 flex items-center gap-1.5"><Wallet className="w-3.5 h-3.5" /> Paper account</p>
             <p className="text-lg font-extrabold text-white num mt-0.5">{money(data.wallet)}</p>
-            <p className="text-[11px] text-slate-500">{data.positions?.length || 0} open · ⌘K quick actions</p>
+            <p className="text-[11px] text-slate-500">{data.positions?.length || 0} open{data.memePosition ? ' + 1 meme' : ''}{data.listingPaper?.length ? ` + ${data.listingPaper.length} listing` : ''}{data.futuresPaper?.length ? ` + ${data.futuresPaper.length} futures` : ''} · ⌘K quick actions</p>
           </div>
         </aside>
 

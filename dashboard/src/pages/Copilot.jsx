@@ -21,6 +21,9 @@ export default function CopilotHome({ U, notify, go, isStarred, toggleStar, item
 
   const pending = U.pending;
   const positions = U.positions || [];
+  const memePosition = U.memePosition || null;
+  const listingPaper = U.listingPaper || [];
+  const futuresPaper = U.futuresPaper || [];
   const snap = (U.watchlistSnap || []).find(s => s.symbol === pair);
   const pendingHere = pending && pending.symbol === pair ? pending : null;
   const side = signalSide(pending);
@@ -268,8 +271,11 @@ export default function CopilotHome({ U, notify, go, isStarred, toggleStar, item
             <h2 className={title}>Your money</h2>
             <p className="mt-2 text-2xl font-extrabold text-white num">{money(wallet)}</p>
             <p className="text-xs text-slate-400">
-              Paper balance · {positions.length} open trade{positions.length === 1 ? '' : 's'}
-              {positions.length === 0 ? ' — all in USDT' : ''}
+              Paper balance · {positions.length} open majors trade{positions.length === 1 ? '' : 's'}
+              {memePosition ? ` · 1 meme (${memePosition.symbol || 'token'})` : ''}
+              {listingPaper.length ? ` · ${listingPaper.length} listing` : ''}
+              {futuresPaper.length ? ` · ${futuresPaper.length} futures` : ''}
+              {positions.length === 0 && !memePosition && !listingPaper.length && !futuresPaper.length ? ' — all in USDT' : ''}
             </p>
             <div className="mt-3 space-y-1">
               <div className="flex justify-between text-[11px] text-slate-400">
@@ -282,6 +288,24 @@ export default function CopilotHome({ U, notify, go, isStarred, toggleStar, item
               <p key={i} className="mt-2 flex flex-wrap justify-between gap-x-3 gap-y-0.5 text-xs rounded-lg bg-slate-950/70 border border-slate-800 px-3 py-2">
                 <span className="text-slate-300 num font-bold">{p.symbol} {p.side || ''}</span>
                 <span className="text-slate-400 num">{money(p.size_usd, 2)} · stop {money(p.current_stop, 2)}</span>
+              </p>
+            ))}
+            {memePosition && (
+              <p className="mt-2 flex flex-wrap justify-between gap-x-3 gap-y-0.5 text-xs rounded-lg bg-amber-950/40 border border-amber-800 px-3 py-2">
+                <span className="text-amber-200 num font-bold">Meme paper · {memePosition.symbol || memePosition.name || 'token'} {memePosition.status || ''}</span>
+                <span className="text-amber-100/80 num">{money(memePosition.initial_amount_usd)} in · entry {money(memePosition.entry_price_usd)} · now {money(memePosition.current_price_usd)}</span>
+              </p>
+            )}
+            {listingPaper.map((p, i) => (
+              <p key={`l${i}`} className="mt-2 flex flex-wrap justify-between gap-x-3 gap-y-0.5 text-xs rounded-lg bg-cyan-950/40 border border-cyan-900 px-3 py-2">
+                <span className="text-cyan-200 num font-bold">Listing paper · {p.symbol || p.candidate_id} {p.venue || ''}</span>
+                <span className="text-cyan-100/80 num">{money(p.stake_usd)} @ {money(p.effective_entry_price)}</span>
+              </p>
+            ))}
+            {futuresPaper.map((p, i) => (
+              <p key={`f${i}`} className="mt-2 flex flex-wrap justify-between gap-x-3 gap-y-0.5 text-xs rounded-lg bg-violet-950/40 border border-violet-900 px-3 py-2">
+                <span className="text-violet-200 num font-bold">Futures paper · {p.instrument} {p.side || ''} {p.leverage ? `${p.leverage}×` : ''}</span>
+                <span className="text-violet-100/80 num">{money(p.margin_usd)} margin @ {money(p.entry_price, 2)}</span>
               </p>
             ))}
             {U.riskProfile?.max_daily_loss_pct != null && (
