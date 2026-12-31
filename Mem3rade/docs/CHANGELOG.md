@@ -15,9 +15,10 @@ Format: keep-an-ansible-style, newest first. Dates are UTC.
 - **Min-order law**: `risk.min_order_usd` (10) — fee-eaten sizes refused.
 - **Trial ledger** (`BOT_TRIAL_MODE=1`): fully isolated $100 sub-ledger in
   the same Turso DB (risk_state keys auto-prefixed `trial:`, rows stamped
-  `mode='trial'`, reads filtered); `TRIAL_*` env profile (bankroll 100,
-  risk 6%, position cap 20%, max 3 open, strict checks). Second Vercel
-  project = the trial bot; control untouched.
+  `mode='trial'`, reads filtered). All trial numbers live in the `trial:`
+  section of config.yaml (user law: tunables in git, env carries only the
+  switch + secrets) — a temp-yaml test proves the profile follows the file.
+  Second Vercel project = the trial bot; control untouched.
 - **S3ntinel-derived checks**: RugCheck topHolders concentration
   (top10 ≥75 FAIL / ≥55 or top1 ≥20 WARN / unavailable WARN) and the
   "unverified blocks" law (`safety.require_sell_route`: unknown exit route

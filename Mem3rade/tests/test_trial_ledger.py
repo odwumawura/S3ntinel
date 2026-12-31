@@ -73,14 +73,15 @@ os.environ.pop("BOT_TRIAL_MODE")
 assert get_risk(conn, "realized_pnl", 0.0) == control_realized
 print("   ✔ trial PnL bookkeeping lives only under trial:realized_pnl")
 
-print("4. load_config trial profile: $100 bankroll + micro sizing + strict checks")
+print("4. load_config trial profile: driven by the `trial:` YAML section "
+      "(NOT env — tunables live in git)")
 os.environ["BOT_TRIAL_MODE"] = "1"
-os.environ["TRIAL_STARTING_BANKROLL"] = "100"
-os.environ["TRIAL_RISK_PER_TRADE_PCT"] = "6"
-os.environ["TRIAL_MAX_POSITION_PCT"] = "20"
-os.environ["TRIAL_MAX_OPEN_POSITIONS"] = "3"
-os.environ["TRIAL_STRICT_CHECKS"] = "1"
+for k in ("TRIAL_STARTING_BANKROLL", "TRIAL_RISK_PER_TRADE_PCT",
+          "TRIAL_MAX_POSITION_PCT", "TRIAL_MAX_OPEN_POSITIONS",
+          "TRIAL_STRICT_CHECKS"):
+    os.environ.pop(k, None)                # must be ignored now
 import src.config as cfgmod
+import yaml as _yaml
 cfgmod._cfg = None                       # force a fresh load
 tcfg = cfgmod.load_config()
 assert tcfg.get("risk", "starting_bankroll_usd", default=1000) == 100.0
@@ -89,14 +90,24 @@ assert tcfg.get("risk", "max_position_pct") == 20.0
 assert tcfg.get("risk", "max_open_positions") == 3
 assert tcfg.get("safety", "require_sell_route", default="warn") == "block"
 assert tcfg.get("risk", "mode") == "paper"     # trial is paper until guard flow
-print("   ✔ TRIAL_* env → trial profile applied (bankroll 100, 3×~$20, block)")
+# PROVE yaml is the source: a temp yaml with different trial numbers must
+# flow straight into the effective risk profile
+import tempfile, pathlib
+y = _yaml.safe_load(open("config.yaml"))
+y["trial"].update({"starting_bankroll_usd": 55.0, "risk_per_trade_pct": 8.0,
+                   "max_open_positions": 2, "strict_checks": False})
+tmp = pathlib.Path(tempfile.mkdtemp()) / "trial.yaml"
+tmp.write_text(_yaml.safe_dump(y))
+cfgmod._cfg = None
+tcfg2 = cfgmod.load_config(yaml_path=str(tmp))
+assert tcfg2.get("risk", "starting_bankroll_usd") == 55.0
+assert tcfg2.get("risk", "risk_per_trade_pct") == 8.0
+assert tcfg2.get("risk", "max_open_positions") == 2
+assert tcfg2.get("safety", "require_sell_route", default="warn") == "warn"
+cfgmod._cfg = None                       # restore the real config
+print("   ✔ yaml `trial:` section → profile (55/8%/2/no-strict honored)")
 
 print("5. engine.mode + stats under trial env")
-os.environ["TRIAL_STARTING_BANKROLL"] = "100"
-os.environ["TRIAL_RISK_PER_TRADE_PCT"] = "6"
-os.environ["TRIAL_MAX_POSITION_PCT"] = "20"
-os.environ["TRIAL_MAX_OPEN_POSITIONS"] = "3"
-os.environ["TRIAL_STRICT_CHECKS"] = "1"
 from src.engine import Engine
 from src.stats import compute
 eng = Engine.__new__(Engine)
@@ -109,9 +120,6 @@ assert s_paper["closed_trades"] == 0
 print("   ✔ engine.mode='trial'; stats compute separates ledgers")
 
 # cleanup: restore control env
-for k in ("BOT_TRIAL_MODE", "TRIAL_STARTING_BANKROLL",
-          "TRIAL_RISK_PER_TRADE_PCT", "TRIAL_MAX_POSITION_PCT",
-          "TRIAL_MAX_OPEN_POSITIONS", "TRIAL_STRICT_CHECKS"):
-    os.environ.pop(k, None)
+os.environ.pop("BOT_TRIAL_MODE", None)
 cfgmod._cfg = None
 print("\nALL TRIAL-LEDGER TESTS PASSED ✔")

@@ -173,10 +173,10 @@ money or be profitable." Built same day:
    `BOT_TRIAL_MODE=1` runs a fully separate $100 ledger inside the same
    Turso DB: every risk_state key auto-prefixed `trial:` (bankroll, kill
    switch, streaks, cooldowns — zero shared state), trades/positions
-   stamped `mode='trial'`, stats/dashboard/trades API filtered. Profile
-   via env: TRIAL_STARTING_BANKROLL=100, TRIAL_RISK_PER_TRADE_PCT=6,
-   TRIAL_MAX_POSITION_PCT=20 (→ ~$20 positions), TRIAL_MAX_OPEN_POSITIONS=3,
-   TRIAL_STRICT_CHECKS=1. The control instance never sets these and is
+   stamped `mode='trial'`, stats/dashboard/trades API filtered. All trial
+   NUMBERS live in the `trial:` section of config.yaml (user law: tunables
+   belong in git, not env — env would drift silently); BOT_TRIAL_MODE is
+   the ONLY env switch. The control instance never sets it and is
    byte-for-byte unchanged in behavior.
 5. **`scripts/gate_report.py`** — S3ntinel gate.py law instrumented:
    epoch-aware (set `--set-epoch` once the cost stack is live; pre-epoch
@@ -185,10 +185,11 @@ money or be profitable." Built same day:
    enable live trading; owner approval stays a separate act.
 
 **Deploying the trial instance (user, Vercel dashboard):** import the same
-repo as a second project → env: BOT_TRIAL_MODE=1 + the five TRIAL_* vars +
-the same DEEPSEEK/TELEGRAM/HELIUS/RUGCHECK/TURSO/CRON_SECRET values → add
-its /api/cron-run URL to cron-job.org (1/min). Paper runs the trial until
-the wallet-funding step, which stays a manual owner act.
+repo as a second project → env: BOT_TRIAL_MODE=1 + the same
+DEEPSEEK/TELEGRAM/HELIUS/RUGCHECK/TURSO values + its own CRON_SECRET → add
+its /api/cron-run URL to cron-job.org (1/min). Trial sizing needs NO env —
+it is the `trial:` block in config.yaml (committed). Paper runs the trial
+until the wallet-funding step, which stays a manual owner act.
 
 ## Platform capacity (free tier, measured assumptions)
 

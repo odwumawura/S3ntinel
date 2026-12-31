@@ -25,6 +25,21 @@ bot:
   report_retention_days: 14
 
 # ------------------------------------------------------------------ #
+# TRIAL LEDGER profile (docs/IMPROVEMENTS.md live-trial plan). Applied
+# ONLY when BOT_TRIAL_MODE=1 (the second Vercel project) — that env var
+# is the sole deployment switch; every trial NUMBER lives here in git.
+# The trial runs paper on a separate $100 ledger inside the same Turso DB.
+# ------------------------------------------------------------------ #
+trial:
+  starting_bankroll_usd: 100     # the "<$100 real money" proof budget
+  risk_per_trade_pct: 6          # micro-bankroll: 1.5% would make ~$4
+                                 # positions (fee-eaten — refused by the
+                                 # min_order_usd gate anyway)
+  max_position_pct: 20           # ~$20 positions
+  max_open_positions: 3          # concentrated: 3 × ~$20
+  strict_checks: true            # S3ntinel law: unknown exit route BLOCKS
+
+# ------------------------------------------------------------------ #
 # BRUTAL COST STACK (docs/IMPROVEMENTS.md, user directive: model EVERY
 # money-eating factor). Swap-route slippage/fees were already modeled;
 # these are the costs the route NEVER includes. All flow into PnL.
