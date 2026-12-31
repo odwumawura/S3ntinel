@@ -78,6 +78,11 @@ export const api = {
   smartMoneyStatus: () => get('/api/smartmoney/status'),
   smartMoneyWallets: (action, address, label) => post('/api/smartmoney/wallets', { action, address, label }),
 
+  futuresStatus: () => get('/api/futures/status'),
+  futuresOpen: (payload) => post('/api/futures/paper/open', payload),
+  futuresClose: (position_id) => post('/api/futures/paper/close', { position_id }),
+  futuresMark: () => post('/api/futures/paper/mark', {}),
+
   sniperScan: (address) => post('/api/sniper/scan', { address }),
   sniperApprove: (address, amount_usd) => post('/api/sniper/approve', { address, amount_usd }),
   sniperExecute: (payload) => post('/api/sniper/execute', payload),

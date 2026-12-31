@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
-  ArrowUpRight, Bot, Check, Database, Flame, Gauge, Lock, RefreshCw,
+  ArrowUpRight, Bot, Check, Database, Flame, Gauge, RefreshCw,
   Sparkles, TrendingUp, UserCheck, X,
 } from 'lucide-react';
 import { api, errText } from '../api';
@@ -37,7 +37,7 @@ function loadJson(key, fallback) {
   try { const v = JSON.parse(localStorage.getItem(key) || 'null'); return v ?? fallback; } catch { return fallback; }
 }
 
-export default function SettingsPage({ U, mode, setModeRequest, toggleTypesRequest, goHome, notify, onReplayTour, online, refreshAll }) {
+export default function SettingsPage({ U, mode, setModeRequest, toggleTypesRequest, goHome, go, notify, onReplayTour, online, refreshAll }) {
   const clampStake = (v) => Math.min(10, Math.max(0, Number(v) || 0));
   const [stake, setStake] = useState(() => { try { return clampStake(Number(localStorage.getItem('s3ntinel.memeStake')) || 10); } catch { return 10; } });
   const [notifyPrefs, setNotifyPrefs] = useState(() => loadJson('s3ntinel.notifyPrefs', { telegram: true, briefing: true }));
@@ -265,10 +265,13 @@ export default function SettingsPage({ U, mode, setModeRequest, toggleTypesReque
               <div><p className="text-sm font-bold text-white">Meme scanner</p><p className="text-xs text-slate-500">Always asks before any buy</p></div>
               <span className="ml-auto"><Toggle on={memeOn} disabled={!online} label="Meme scanner" onClick={() => toggleTypesRequest({ spot: spotOn, meme: !memeOn })} /></span>
             </div>
-            <div className="flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-950/40 px-3 py-3 opacity-80">
-              <Lock className="w-4 h-4 text-slate-500 shrink-0" />
-              <div><p className="text-sm font-bold text-white">Futures</p><p className="text-xs text-slate-500">Not built yet — arrives with the M7 paper loop. Shown locked, never faked.</p></div>
-              <span className="ml-auto"><Toggle on={false} disabled label="Futures (not available yet)" /></span>
+            <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-3">
+              <TrendingUp className="w-4 h-4 text-violet-300 shrink-0" />
+              <div className="min-w-0"><p className="text-sm font-bold text-white">Futures paper</p><p className="text-xs text-slate-500">Panels + simulator are live (venues, funding, liquidations, evidence). Governed futures execution stays locked — paper only.</p></div>
+              <span className="ml-auto flex items-center gap-2">
+                <button type="button" className={btnGhost} onClick={() => go?.('futures')}>Open panels</button>
+                <Toggle on={false} disabled label="Futures governed execution (locked)" />
+              </span>
             </div>
           </div>
 
