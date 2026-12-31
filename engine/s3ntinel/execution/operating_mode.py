@@ -339,6 +339,7 @@ def meme_auto_entry_decision(
     auto_entries_today: int,
     auto_exposure_today_usd: float,
     realized_meme_losses_today_usd: float,
+    season_active: bool = False,
 ) -> dict[str, Any]:
     """Pure gate for the bounded Autonomous meme auto-entry lane.
 
@@ -349,7 +350,10 @@ def meme_auto_entry_decision(
     back to seeking human approval.
     """
     reasons: list[str] = []
-    if str(operating_mode or "").strip().lower() != AUTONOMOUS:
+    # Autonomous auto lane, or Training Season lane (B2: season memes
+    # auto-fire as tagged evidence under the same hard limits).
+    if str(operating_mode or "").strip().lower() != AUTONOMOUS \
+            and not season_active:
         reasons.append(REASON_AUTO_MODE)
     if str(effective_mode or "").strip().lower() != PAPER:
         reasons.append(REASON_AUTO_LIVE)

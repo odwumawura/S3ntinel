@@ -352,7 +352,12 @@ def _attempt_autonomous_auto_entry(record, gem, registry, dispatcher, neon,
     card send (durable suppression first), and the Telegram card
     becomes an informational notice — entry already stands even if
     the send fails."""
-    if str(op_mode or "").strip().lower() != "autonomous":
+    try:
+        from s3ntinel.execution.season import get_season_state
+        season_active = bool(get_season_state()["active"])
+    except Exception:
+        season_active = False
+    if str(op_mode or "").strip().lower() != "autonomous" and not season_active:
         return False
     stats = _meme_auto_day_stats(now)
     if stats is None:
@@ -386,6 +391,7 @@ def _attempt_autonomous_auto_entry(record, gem, registry, dispatcher, neon,
         auto_entries_today=entries_today,
         auto_exposure_today_usd=exposure_today,
         realized_meme_losses_today_usd=losses_today,
+        season_active=season_active,
     )
     if not decision["allowed"]:
         print(f"[worker auto-meme] {getattr(gem, 'symbol', '?')} held for human "
@@ -414,9 +420,9 @@ def _attempt_autonomous_auto_entry(record, gem, registry, dispatcher, neon,
         "entry_price": pos.entry_price_usd,
         "risk_score": risk_score,
         "liquidity_usd": liquidity,
-        "approval_source": "AUTO_LIMITED",
+        "approval_source": "SEASON_AUTO" if season_active else "AUTO_LIMITED",
         "trade_type": "meme",
-        "operating_mode": "autonomous",
+        "operating_mode": op_mode,
         "limits": "size<=10/day<=3/exposure<=30/loss<=20/risk<=25/liq>=10k",
     })
     record.alert_count = 1
@@ -427,6 +433,12 @@ def _attempt_autonomous_auto_entry(record, gem, registry, dispatcher, neon,
         _persist_audit(neon, gem, execution_mode)
     except Exception:
         pass
+    if season_active:
+        # Digest-only alerting (B2): season trades never card per-trade;
+        # they surface in the season digest (/api/season/status).
+        print(f"[worker season] {getattr(gem, 'symbol', '?')} auto-entered as "
+              "season evidence (no per-trade card).")
+        return True
     # Informational card (entry already stands; send failure only logs).
     from s3ntinel.modes.sniper.tracking import build_meme_card
     _text, keyboard = build_meme_card(gem, execution_mode)

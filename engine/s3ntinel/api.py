@@ -386,6 +386,28 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                     {"available": False, "error_type": type(e).__name__,
                      "error": str(e)}).encode("utf-8"))
 
+        elif self.path == "/api/season/status":
+            # Training Season (B2): engine-owned season state + sleeve
+            # digest computed on read. Fail-soft like /api/reflection:
+            # available=False + error_type, never invented numbers.
+            try:
+                from s3ntinel.execution.season import (get_season_state,
+                                                       season_digest)
+                from s3ntinel.modes.sniper.gate import read_journal_entries
+                _season = get_season_state()
+                _entries, _corrupt = read_journal_entries()
+                self._set_headers(200)
+                self.wfile.write(json.dumps({
+                    "available": True,
+                    "season": _season,
+                    "digest": season_digest(_entries, _season),
+                    **_mode_echo(),
+                }).encode("utf-8"))
+            except Exception as e:
+                self._set_headers(200)
+                self.wfile.write(json.dumps(
+                    {"available": False, "error_type": type(e).__name__}).encode("utf-8"))
+
         elif self.path == "/api/risk/config":
             try:
                 self._set_headers(200)
@@ -1037,6 +1059,48 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
             except Exception as e:
                 self._set_headers(500)
                 self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+
+        elif self.path == "/api/season/start":
+            # Begin a Training Season (B2). Owner action; engine-owned
+            # state. Refuses while a season is already active.
+            try:
+                from s3ntinel.execution.season import start_season
+                _season = start_season()
+            except ValueError as ve:
+                self._set_headers(409)
+                self.wfile.write(json.dumps({"status": "error", "error": str(ve), **_mode_echo()}).encode("utf-8"))
+                return
+            except Exception as e:
+                self._set_headers(500)
+                self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+                return
+            journal.log("SEASON_STARTED", {"sleeve_usd": _season["sleeve_usd"],
+                                           "season_length_days": _season["season_length_days"]})
+            self._set_headers(200)
+            self.wfile.write(json.dumps({"status": "success", "season": _season, **_mode_echo()}).encode("utf-8"))
+
+        elif self.path == "/api/season/end":
+            # End the season and freeze Day-30 verdicts from the
+            # journal (season-tagged pairs only). Refuses when idle.
+            try:
+                from s3ntinel.execution.season import (build_season_verdicts,
+                                                       end_season)
+                from s3ntinel.modes.sniper.gate import read_journal_entries
+                _entries, _corrupt = read_journal_entries()
+                _verdicts = build_season_verdicts(_entries)
+                _season = end_season(verdicts=_verdicts)
+            except ValueError as ve:
+                self._set_headers(409)
+                self.wfile.write(json.dumps({"status": "error", "error": str(ve), **_mode_echo()}).encode("utf-8"))
+                return
+            except Exception as e:
+                self._set_headers(500)
+                self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+                return
+            journal.log("SEASON_VERDICT", {"verdicts": _verdicts["strategies"],
+                                           "sleeve": _verdicts["sleeve"]})
+            self._set_headers(200)
+            self.wfile.write(json.dumps({"status": "success", "season": _season, "verdicts": _verdicts, **_mode_echo()}).encode("utf-8"))
 
         elif self.path == "/api/copilot/instruct":
             # Phase B1 two-way Copilot (TRADING_AI_VISION §1): human-

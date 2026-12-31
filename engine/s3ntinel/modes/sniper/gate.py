@@ -148,7 +148,10 @@ def build_meme_gate_report(entries: list[dict[str, Any]], *, now: float | None =
         ]
         return base
 
-    window = [(ts, e) for ts, e in stamped if ts >= epoch_ts]
+    # Season evidence (B2, tagged season=true) never counts toward
+    # the human-approved meme gate — approvals/opens/exits alike.
+    window = [(ts, e) for ts, e in stamped
+              if ts >= epoch_ts and not e.get("season")]
     approvals = sum(1 for _, e in window if e.get("event") == "MEME_APPROVAL_GRANTED")
     opens = sum(1 for _, e in window if e.get("event") == "MOONBAG_SNIPE_OPENED")
     half_sales = sum(1 for _, e in window if e.get("event") == "MOONBAG_CAPITAL_RECOVERED")

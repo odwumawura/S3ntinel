@@ -637,6 +637,23 @@ class TestMemeAutoEntryDecision(unittest.TestCase):
         self.assertFalse(self._base(
             auto_exposure_today_usd=20.01)["allowed"])
 
+    def test_season_lane_allows_non_autonomous_modes(self):
+        # B2: an active Training Season unlocks the auto lane in any
+        # operating mode (season memes auto-fire as tagged evidence);
+        # without an active season, Co-Pilot/Expert still deny.
+        self.assertTrue(self._base(operating_mode="copilot",
+                                   season_active=True)["allowed"])
+        self.assertTrue(self._base(operating_mode="expert",
+                                   season_active=True)["allowed"])
+        d = self._base(operating_mode="copilot", season_active=False)
+        self.assertFalse(d["allowed"])
+        self.assertIn(op.REASON_AUTO_MODE, d["reasons"])
+        # Season does not waive the other hard limits.
+        d = self._base(operating_mode="copilot", season_active=True,
+                       effective_mode="live")
+        self.assertFalse(d["allowed"])
+        self.assertIn(op.REASON_AUTO_LIVE, d["reasons"])
+
     def test_multiple_breaches_all_reported(self):
         d = self._base(operating_mode="copilot", kill_switch=True,
                        risk_score=90)
