@@ -310,48 +310,252 @@ def collect_macro() -> list[Evidence]:
 
 
 # ---------------------------------------------------------------- News & Catalyst Feeds
+# Phase E1 (vision §14): comprehension over title+description with a
+# freshness window, cross-feed dedupe/corroboration, and per-source
+# trust priors. Honest labelling: the trust prior per feed is an
+# EDITORIAL prior (source type/reputation), not a measured accuracy
+# score; corroboration (same story on independent feeds) is measured
+# live. Fail-closed: if no feed parses, news is unavailable (value
+# None, confidence low) -- never "quiet flow" invented from zero feeds.
+import html as _html
+import re as _re
+from email.utils import parsedate_to_datetime as _parsedate
+
+# (name, url, trust_prior 0..1 -- editorial prior, see above)
 FEEDS = [
-    ("CoinDesk", "https://www.coindesk.com/arc/outboundfeeds/rss/"),
-    ("Cointelegraph", "https://cointelegraph.com/rss"),
-    ("The Block", "https://www.theblock.co/rss.xml"),
-    ("Decrypt", "https://decrypt.co/feed"),
-    ("Bitcoin Magazine", "https://bitcoinmagazine.com/feed"),
+    ("CoinDesk", "https://www.coindesk.com/arc/outboundfeeds/rss/", 0.80),
+    ("Cointelegraph", "https://cointelegraph.com/rss", 0.65),
+    ("The Block", "https://www.theblock.co/rss.xml", 0.85),
+    ("Decrypt", "https://decrypt.co/feed", 0.70),
+    ("Bitcoin Magazine", "https://bitcoinmagazine.com/feed", 0.70),
 ]
-TOPICS = {
-    "hack/exploit": ["hack", "exploit", "drained", "stolen", "breach", "rug"],
-    "regulation": ["sec", "cftc", "regulat", "bill", "senate", "congress", "lawsuit", "ban"],
-    "etf_flows": ["etf", "inflow", "outflow", "blackrock", "fidelity", "grayscale"],
-    "macro_rates": ["fed", "rate", "inflation", "cpi", "yield", "treasury"],
-    "exchange": ["binance", "coinbase", "okx", "bitget", "bybit", "listing", "delist"],
+# Topic patterns are boundary-aware regexes over title+description.
+# (The pre-E1 substring match flagged "second"/"sectors" as SEC
+# regulation and ignored descriptions entirely.)
+TOPIC_PATTERNS = {
+    "hack/exploit": [r"\bhack\w*", r"\bexploit\w*", r"\bdrained\b", r"\bstolen\b",
+                     r"\bbreach\w*", r"\brug\b", r"\brugged\b"],
+    "regulation": [r"\bsec\b", r"\bcftc\b", r"\bregulat\w*", r"\bbill\b",
+                   r"\bsenate\b", r"\bcongress\w*", r"\blawsuit\w*", r"\bban(s|ned)?\b"],
+    "etf_flows": [r"\betf\b", r"\binflows?\b", r"\boutflows?\b", r"\bblackrock\b",
+                  r"\bfidelity\b", r"\bgrayscale\b"],
+    "macro_rates": [r"\bfed\b", r"\bfederal reserve\b", r"\binflation\b", r"\bcpi\b",
+                    r"\brate (cut|hike|decision)\b", r"\byield\w*", r"\btreasury\b",
+                    r"\bpowell\b"],
+    "exchange": [r"\bbinance\b", r"\bcoinbase\b", r"\bokx\b", r"\bbitget\b",
+                 r"\bbybit\b", r"\blisting\b", r"\bdelist\w*"],
 }
+_TOPIC_RES = {k: [_re.compile(p) for p in ps] for k, ps in TOPIC_PATTERNS.items()}
+ASSET_PATTERNS = {
+    "BTC": r"\b(bitcoin|btc)\b",
+    "ETH": r"\b(ethereum|ether|eth)\b",
+    "SOL": r"\b(solana|sol)\b",
+}
+_ASSET_RES = {k: _re.compile(p) for k, p in ASSET_PATTERNS.items()}
+TOPICS = {k: [p.strip(r"\b") for p in ps] for k, ps in TOPIC_PATTERNS.items()}
+
+NEWS_FRESH_WINDOW_SECONDS = 72 * 3600
+NEWS_MAX_FUTURE_SKEW_SECONDS = 3600
+NEWS_PER_FEED_LIMIT = 25
+NEWS_HEADLINE_LIMIT = 8
+NEWS_MAX_FEED_BYTES = 2_000_000
 
 
-def collect_news() -> list[Evidence]:
-    out: list[Evidence] = []
-    category_counts: dict[str, int] = {k: 0 for k in TOPICS}
-    total_headlines = 0
+def _news_text(raw):
+    if not isinstance(raw, str):
+        return ""
+    txt = _re.sub(r"<[^>]+>", " ", raw)
+    return _re.sub(r"\s+", " ", _html.unescape(txt)).strip()
 
-    for name, url in FEEDS:
+
+def _news_pubdate(raw):
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    txt = raw.strip()
+    try:
+        dt = _parsedate(txt)
+    except (TypeError, ValueError):
+        dt = None
+    if dt is None:
         try:
-            raw = _get(url, raw=True, ttl_key="news")
-            root = ET.fromstring(raw)
-            for item in root.findall(".//item")[:15]:
-                title = (item.findtext("title") or "").lower()
-                total_headlines += 1
-                for cat, keywords in TOPICS.items():
-                    if any(kw in title for kw in keywords):
-                        category_counts[cat] += 1
-        except Exception:
+            dt = datetime.fromisoformat(txt.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _title_key(title):
+    return _re.sub(r"[^a-z0-9]+", " ", title.lower()).strip()
+
+
+def classify_headline(title, description=""):
+    """Topic/asset tags for one headline (title + description)."""
+    text = f"{title} {description}".lower()
+    topics = [cat for cat, res in _TOPIC_RES.items()
+              if any(r.search(text) for r in res)]
+    assets = [a for a, r in _ASSET_RES.items() if r.search(text)]
+    return {"topics": topics, "assets": assets}
+
+
+def parse_feed_items(raw, source, trust_prior):
+    """Parse one RSS payload into raw items. Raises on malformed XML
+    or oversized payloads (caller counts the feed as failed)."""
+    if isinstance(raw, str):
+        raw = raw.encode("utf-8", "ignore")
+    if not isinstance(raw, (bytes, bytearray)):
+        raise ValueError("rss_not_bytes")
+    if len(raw) > NEWS_MAX_FEED_BYTES:
+        raise ValueError("rss_oversized")
+    root = ET.fromstring(bytes(raw))
+    items = []
+
+    def _elem_text(elem, tag):
+        child = elem.find(tag)
+        return "".join(child.itertext()) if child is not None else ""
+
+    for item in root.findall(".//item")[:NEWS_PER_FEED_LIMIT]:
+        title = _news_text(_elem_text(item, "title"))
+        if not title:
             continue
+        link = _elem_text(item, "link").strip()
+        desc = _news_text(_elem_text(item, "description"))[:300]
+        items.append({
+            "title": title[:200],
+            "link": link[:500],
+            "description": desc,
+            "source": source,
+            "trust_prior": trust_prior,
+            "published_at": _news_pubdate(item.findtext("pubDate")),
+        })
+    return items
+
+
+def _news_score(item, corroboration, now_ts):
+    score = float(item["trust_prior"])
+    score += min(0.30, 0.15 * max(0, corroboration - 1))
+    pub = item.get("published_at")
+    if pub is None:
+        score += 0.05  # undated: usable, freshness unknown
+    else:
+        age_h = max(0.0, (now_ts - pub.timestamp()) / 3600.0)
+        score += 0.5 * (0.5 ** (age_h / 12.0))  # 12h half-life recency
+    return round(score, 3)
+
+
+def collect_news(now_ts=None):
+    now = time.time() if now_ts is None else now_ts
+    raw_items = []
+    feed_stats = {}
+    feeds_ok = 0
+    for name, url, trust in FEEDS:
+        try:
+            items = parse_feed_items(_get(url, raw=True, ttl_key="news"), name, trust)
+        except Exception as e:
+            feed_stats[name] = {"ok": False, "trust_prior": trust, "items": 0,
+                                "error": type(e).__name__}
+            continue
+        feeds_ok += 1
+        feed_stats[name] = {"ok": True, "trust_prior": trust, "items": len(items)}
+        raw_items.extend(items)
+
+    if feeds_ok == 0:
+        return [
+            _ev("news.summary", "News flow categories", None, "unavailable",
+                "RSS multi-feed", "news",
+                note=f"0/{len(FEEDS)} feeds parsed -- news unknown, not quiet",
+                confidence="low"),
+            _ev("news.headlines", "Top headlines", None, "unavailable",
+                "RSS multi-feed", "news",
+                note="0 feeds parsed -- no headlines claimed", confidence="low"),
+        ]
+
+    # Freshness gate + dedupe (same link or same normalized title merges;
+    # distinct sources on one story count as corroboration).
+    fresh = []
+    stale = future_skew = undated = 0
+    by_key = {}
+    for it in raw_items:
+        pub = it["published_at"]
+        if pub is None:
+            undated += 1
+        else:
+            age_s = now - pub.timestamp()
+            if age_s > NEWS_FRESH_WINDOW_SECONDS:
+                stale += 1
+                continue
+            if age_s < -NEWS_MAX_FUTURE_SKEW_SECONDS:
+                future_skew += 1
+                continue
+        link_key = ("link:" + it["link"].rstrip("/")) if it["link"] else ""
+        title_key = "title:" + _title_key(it["title"])
+        hit = by_key.get(link_key) if link_key else None
+        if hit is None:
+            hit = by_key.get(title_key)
+        if hit is not None:
+            hit["_sources"].add(it["source"])
+            hit["_dup"] = hit.get("_dup", 0) + 1
+            continue
+        rec = dict(it)
+        rec["_sources"] = {it["source"]}
+        rec["_dup"] = 0
+        by_key[link_key or title_key] = rec
+        if link_key:
+            by_key.setdefault(title_key, rec)
+        fresh.append(rec)
+
+    duplicates = sum(r.get("_dup", 0) for r in fresh)
+    category_counts = {k: 0 for k in TOPICS}
+    enriched = []
+    for rec in fresh:
+        tags = classify_headline(rec["title"], rec["description"])
+        for topic in tags["topics"]:
+            category_counts[topic] += 1
+        pub = rec["published_at"]
+        enriched.append({
+            "title": rec["title"][:160],
+            "link": rec["link"],
+            "source": rec["source"],
+            "trust_prior": rec["trust_prior"],
+            "published_at": pub.replace(microsecond=0).isoformat() if pub else None,
+            "age_hours": round((now - pub.timestamp()) / 3600.0, 1) if pub else None,
+            "topics": tags["topics"],
+            "assets": tags["assets"],
+            "corroboration": len(rec["_sources"]),
+            "score": _news_score(rec, len(rec["_sources"]), now),
+        })
+    enriched.sort(key=lambda r: (-r["score"], r["title"]))
+    top = enriched[:NEWS_HEADLINE_LIMIT]
+    newest = max((r["published_at"] for r in enriched if r["published_at"]),
+                 default=None)
+
+    if feeds_ok >= 4 and len(fresh) >= 10:
+        confidence = "high"
+    elif feeds_ok >= 2:
+        confidence = "medium"
+    else:
+        confidence = "low"
 
     summary_str = " · ".join(f"{k}: {v}" for k, v in category_counts.items() if v > 0)
-    out.append(_ev(
-        "news.summary", "News flow categories", category_counts,
-        summary_str or "Quiet flow", "RSS multi-feed", "news",
-        note=f"{total_headlines} headlines scanned across 5 feeds",
-        confidence="high" if total_headlines > 10 else "medium"
-    ))
-    return out
+    note = (f"{feeds_ok}/{len(FEEDS)} feeds OK · {len(fresh)} fresh items "
+            f"({stale} stale, {future_skew} future-dated excluded; "
+            f"{duplicates} duplicates merged; {undated} undated) · "
+            "trust priors are editorial, corroboration measured live")
+    return [
+        _ev("news.summary", "News flow categories", category_counts,
+            summary_str or "Quiet flow", "RSS multi-feed", "news",
+            note=note, confidence=confidence, as_of=newest),
+        _ev("news.headlines", "Top headlines",
+            {"items": top, "feeds": feed_stats,
+             "fresh_items": len(fresh), "stale_excluded": stale},
+            (top[0]["title"][:80] if top else "Quiet flow"),
+            "RSS multi-feed", "news",
+            note=f"Top {len(top)} of {len(fresh)} fresh items by trust x "
+                 "recency x corroboration",
+            confidence=confidence, as_of=newest),
+    ]
+
 
 
 # ---------------------------------------------------------------- Concurrent Master Ingestion
