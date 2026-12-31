@@ -101,6 +101,19 @@ previously deferred item (owner word pending).
 
 1. Render env: verify `DATABASE_URL`, `TELEGRAM_BOT_TOKEN`,
    `TELEGRAM_CHAT_ID`, `LLM_API_KEY` set (blueprint secrets).
+   **F1 API token (required since PR #63):** generate a long random
+   secret locally — `openssl rand -hex 32` (or
+   `python3 -c "import secrets; print(secrets.token_hex(32))"`) —
+   and set the *same* value as `S3NTINEL_API_TOKEN` here and
+   `VITE_S3NTINEL_API_TOKEN` on Vercel, then redeploy both (Render
+   restart picks up env; Vercel bakes `VITE_*` at build time). Unset
+   ⇒ the engine refuses non-loopback `/api/*` calls (401, fail
+   closed); loopback/local dev needs neither. Never paste the value
+   into chat/git/issues. Rotate on suspected leak: generate a new
+   value, update both platforms, redeploy both. Note the `VITE_*`
+   copy ships in the dashboard bundle — this is an owner shared
+   secret, not per-user auth (accounts are the F2 design track,
+   `docs/ACCOUNTS_AND_SHARING_DESIGN.md`).
 2. Optional: `MAJORS_TICK_INTERVAL_SECONDS` (default 1800 is the old
    cadence; shorter values tick more often — 1h candles make <15min
    mostly redundant), `KEEPALIVE_INTERVAL_MINUTES` (default 10).
