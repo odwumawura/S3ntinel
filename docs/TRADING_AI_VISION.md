@@ -1084,3 +1084,28 @@ the season is a periodic arena:
   Removing the engines would make a season a mere re-run of old
   strategies. The system wants both: engines to discover, seasons to
   prove.
+
+### Listing page data-wiring fix + mobile notifications panel (2026-12-31 night)
+
+Two defects from owner screenshots after PR #45: the Listing page
+still showed "No venues configured / none recorded yet" and the
+notifications sheet flew off-screen left on mobile. The live probe
+of `/api/listing-watch/status` proved the Render watcher healthy
+(enabled, 3 venues, WATCHING, 31 cycles, 171 detections, zero poll
+errors) — the page read its data from `/api/status`, whose handler
+only attaches persisted `get_engine_state()` (which nothing reliably
+keeps listing_watch in) plus the majors tick. Fix: `/api/status`
+now attaches the live `get_watch_status()` block exactly like
+`majors_tick` does fail-soft (enabled/venues/phase/poll interval/
+recent candidates/counts/venue runtime/paper positions); the
+Copilot `/api/system/health` slice gains `recent_candidates` +
+`venue_runtime` so briefings can name what's being watched.
+`CandidateLog.records()` now reads with `errors="ignore"` (journal
+reader precedent) so a torn multibyte byte degrades one line
+instead of raising UnicodeDecodeError into every status read.
+Notifications panel: removed the bell-button `relative` anchor,
+added `relative` to the header chip cluster (screen-edge ancestor)
+so `right-0` anchors inside the viewport on narrow screens.
+Regression tests: HTTP-level `/api/status` + `/api/system/health`
+payloads carry the live listing block incl. recent candidates;
+invalid-UTF-8 log tolerance. Suite 535 OK.

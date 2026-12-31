@@ -520,7 +520,7 @@ export default function App() {
             <ModeIcon className="w-3.5 h-3.5" /> <span className="sm:inline">{modeLabel}</span>
             <ChevronRight className="w-3.5 h-3.5 text-slate-500" />
           </button>
-          <span className="ml-auto flex flex-wrap items-center justify-end gap-1.5 sm:gap-2.5">
+          <span className="relative ml-auto flex flex-wrap items-center justify-end gap-1.5 sm:gap-2.5">
             <button onClick={() => setPaletteOpen(true)} aria-label="Quick actions (Command K)"
               className="min-h-[44px] px-2.5 sm:px-3 rounded-xl bg-slate-900 border border-slate-700 text-slate-300 text-xs font-bold hidden md:inline-flex items-center gap-1.5 hover:border-cyan-500">
               <Command className="w-4 h-4" /> Quick actions <kbd className="text-[10px] text-slate-500 border border-slate-700 rounded px-1">⌘K</kbd>
@@ -534,7 +534,7 @@ export default function App() {
               <Star className={`w-[18px] h-[18px] lg:w-5 lg:h-5 ${starCount ? 'fill-amber-300' : ''}`} />
               {starCount > 0 && <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-amber-400 text-slate-950 text-[10px] font-extrabold inline-flex items-center justify-center num">{starCount > 99 ? '99+' : starCount}</span>}
             </button>
-            <span className="relative inline-flex">
+            <span className="inline-flex">
               <button onClick={() => setNotifOpen(o => !o)} aria-label={`Notifications, ${notifs.unread} unread`} aria-expanded={notifOpen}
                 className="relative min-h-[44px] min-w-[44px] lg:min-h-[48px] lg:min-w-[48px] rounded-xl bg-slate-900 border border-slate-700 text-slate-300 inline-flex items-center justify-center hover:border-cyan-500">
                 <Bell className="w-[18px] h-[18px] lg:w-5 lg:h-5" />

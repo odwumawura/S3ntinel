@@ -295,5 +295,105 @@ class TestBitgetParser(unittest.TestCase):
         self.assertEqual(endpoint, _ann_mod.VENUE_ENDPOINTS["bitget"][1]["url"])
         self.assertEqual(mock_http.call_count, 2)
 
+class TestCandidateLogHardening(unittest.TestCase):
+    def test_records_tolerate_invalid_utf8(self):
+        # A torn multibyte char (concurrent append) must degrade that
+        # line, not raise UnicodeDecodeError (not an OSError) and
+        # wedge every status read.
+        import json as _json
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "c.jsonl"
+            good = _json.dumps({"event": "DETECTED",
+                                "candidate_id": "binance:x"})
+            p.write_bytes(b"\xff\xfe torn\n" + good.encode() + b"\n")
+            recs = CandidateLog(p).records()
+        self.assertEqual(len(recs), 1)
+        self.assertEqual(recs[0]["candidate_id"], "binance:x")
+
+
+class TestStatusPayloadListingWatch(unittest.TestCase):
+    """Regression (owner screenshots, 2026-12-31): the dashboard reads
+    listing_watch from /api/status, but that payload never carried a
+    live block — the Listing page showed 'No venues configured' /
+    'none recorded yet' forever while /api/listing-watch/status
+    (probed live) was perfectly healthy."""
+
+    def setUp(self):
+        import json
+        import os
+        import threading
+        import urllib.request
+        from http.server import HTTPServer
+        from unittest import mock
+
+        from s3ntinel import api as _api
+        from s3ntinel.config import settings as _settings
+        from s3ntinel.modes.listing import watcher as _watcher
+
+        self._json = json
+        self._urllib_request = urllib.request
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        self.log_path = root / "candidates.jsonl"
+        CandidateLog(self.log_path).append({
+            "event": "DETECTED", "candidate_id": "binance:abc123",
+            "venue": "binance", "kind": "list",
+            "title": "Binance Will List X (X)", "url": "https://x.example/a",
+            "published_at": None, "symbol": "X", "contract": None,
+        })
+        env = dict(os.environ)
+        env.pop("EXECUTION_MODE", None)
+        env["LISTING_VENUES"] = "binance,bitget,okx"
+        env["LISTING_WATCH_ENABLED"] = "true"
+        self._patches = [
+            mock.patch.dict(os.environ, env, clear=True),
+            mock.patch.object(_settings, "output_dir", root),
+            mock.patch.object(_watcher, "DEFAULT_LOG_PATH", self.log_path),
+            mock.patch("s3ntinel.execution.operating_mode._state_path",
+                       return_value=root / "op.json"),
+            mock.patch.object(_api, "get_engine_state",
+                              return_value={"kill_switch": False}),
+        ]
+        for p in self._patches:
+            p.start()
+        self.addCleanup(self._stop_patches)
+        self.server = HTTPServer(("127.0.0.1", 0), _api.S3ntinelAPIHandler)
+        self.port = self.server.server_address[1]
+        self.thread = threading.Thread(target=self.server.serve_forever,
+                                       daemon=True)
+        self.thread.start()
+        self.addCleanup(self._stop_server)
+
+    def _stop_patches(self):
+        for p in self._patches:
+            p.stop()
+
+    def _stop_server(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def _get(self, path):
+        with self._urllib_request.urlopen(
+                f"http://127.0.0.1:{self.port}{path}") as resp:
+            return self._json.loads(resp.read().decode("utf-8"))
+
+    def test_status_carries_live_listing_watch(self):
+        body = self._get("/api/status")
+        lw = body.get("listing_watch") or {}
+        self.assertEqual(lw.get("venues"), ["binance", "bitget", "okx"])
+        self.assertTrue(lw.get("enabled"))
+        recent = lw.get("recent_candidates") or []
+        self.assertEqual(len(recent), 1)
+        self.assertEqual(recent[0]["candidate_id"], "binance:abc123")
+        self.assertIn("paper_positions", lw)
+
+    def test_health_carries_recent_candidates(self):
+        body = self._get("/api/system/health")
+        lw = body.get("listing_watch") or {}
+        self.assertEqual(lw.get("venues"), ["binance", "bitget", "okx"])
+        self.assertEqual(len(lw.get("recent_candidates") or []), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

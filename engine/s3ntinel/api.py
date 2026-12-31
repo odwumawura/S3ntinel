@@ -353,6 +353,17 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                 payload["majors_tick"] = get_tick_status()
             except Exception:
                 payload["majors_tick"] = {"available": False}
+            try:
+                # Live listing-watch block (the dashboard's Listing
+                # page + Copilot briefing read it from THIS payload).
+                # Previously nothing reliably wrote a listing_watch
+                # key into the persisted state file, so the UI read
+                # an empty block forever while the dedicated
+                # /api/listing-watch/status endpoint worked fine.
+                from s3ntinel.modes.listing.watcher import get_watch_status
+                payload["listing_watch"] = get_watch_status()
+            except Exception:
+                payload["listing_watch"] = {"available": False}
             self._set_headers(200)
             self.wfile.write(json.dumps(payload).encode("utf-8"))
 
@@ -635,7 +646,8 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                 listing = get_watch_status()
                 listing = {k: listing.get(k) for k in
                            ("enabled", "venues", "phase", "poll_interval_seconds",
-                            "paper_positions", "candidate_counts")}
+                            "paper_positions", "candidate_counts",
+                            "recent_candidates", "venue_runtime")}
             except Exception:
                 listing = {"available": False}
             payload = {"majors_tick": tick, "listing_watch": listing,

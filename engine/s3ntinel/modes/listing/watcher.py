@@ -142,7 +142,12 @@ class CandidateLog:
 
     def records(self) -> list[dict[str, Any]]:
         try:
-            lines = self.path.read_text(encoding="utf-8").splitlines()
+            # errors="ignore": a torn multibyte char from a concurrent
+            # append must degrade that line, not raise UnicodeDecodeError
+            # (not an OSError) and wedge every status read (journal
+            # reader precedent in gate.read_journal_entries).
+            lines = self.path.read_text(
+                encoding="utf-8", errors="ignore").splitlines()
         except OSError:
             return []
         out = []
