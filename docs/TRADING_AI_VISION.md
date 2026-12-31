@@ -1704,3 +1704,26 @@ source serves unconfirmed; both bad ⇒ `MarketDataUnavailable`),
 and the cross-venue deviation block is exception-guarded fail-closed.
 Wash-ratio overflow and string-input unknowns were already safe.
 +7 tests. Suite 724 OK.
+
+### Evidence review built: shadow accumulations vs promotion gates (2026-12-31)
+
+Post-roadmap slice (owner-selected from the audit of what remained
+buildable after Phase F): `execution/evidence_review.py` +
+`GET /api/evidence-review` (fail-soft, read-only) + a card on the
+Research page. One deterministic roll-up over journal rows per
+system — meme gate (reusing `build_meme_gate_report`: 50 trades +
+14 days + positive expectancy), research shadow sleeves (reusing
+`sleeve_stats` + the existing kill/graduate rules incl.
+checkpointed priors when the journal window scrolled), Phase-5
+time-stop shadow (paired first-eventual-exit per token: mean
+hypothetical-minus-eventual lifetime net), dev-sell advisory
+(observation count + correlational paired governed exits),
+futures paper (funding-costed `futures_evidence`), and wash
+sanity (honestly `journaled: false` — scan flags aren't durable
+rows yet, so no incidence is claimed). Verdicts are owner
+recommendations only (`INSUFFICIENT_EVIDENCE` / `HOLD` /
+`KILL_CANDIDATE` / `DECISION_READY`); nothing promotes or enforces
+automatically (§2.10). Review thresholds for sections without an
+owning constant use a labelled 20-sample judgement. Also folds in
+the F1 API-token generation/rotation guidance into
+`docs/RENDER_RUNTIME.md`'s owner checklist. +14 tests. Suite 738 OK.
