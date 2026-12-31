@@ -54,10 +54,15 @@ def fetch_wallet_transactions(wallet: str, *, api_key: str | None = None,
     key = helius_api_key() if api_key is None else (api_key or "").strip()
     if not key:
         return [], "helius_not_configured"
-    if not wallet:
+    if not isinstance(wallet, str) or not wallet.strip():
         return [], "no_wallet"
-    url = HELIUS_TX_URL.format(wallet=wallet) + "?" + urllib.parse.urlencode(
-        {"api-key": key, "limit": int(limit)})
+    try:
+        lim = int(limit)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        lim = 25
+    lim = max(1, min(100, lim))
+    url = HELIUS_TX_URL.format(wallet=urllib.parse.quote(wallet.strip(), safe="")) \
+        + "?" + urllib.parse.urlencode({"api-key": key, "limit": lim})
     try:
         req = urllib.request.Request(
             url, headers={"Accept": "application/json",
@@ -90,6 +95,8 @@ def detect_dev_sells(transactions: Any, wallet: str, mint: str,
     transfers (buys/receipts) never trigger. Returns every match
     as {signature, timestamp, type, amount} — the caller dedupes
     by sell_key. Unparseable rows are skipped (fail-closed)."""
+    wallet = str(wallet or "").strip()
+    mint = str(mint or "").strip()
     out: list[dict[str, Any]] = []
     if not wallet or not mint:
         return out
@@ -122,10 +129,13 @@ def detect_dev_sells(transactions: Any, wallet: str, mint: str,
             if tt.get("fromUserAccount") != wallet:
                 continue
             amt = tt.get("tokenAmount")
-            try:
-                amt_f = float(amt) if amt is not None else None
-            except (TypeError, ValueError):
+            if isinstance(amt, bool):
                 amt_f = None
+            else:
+                try:
+                    amt_f = float(amt) if amt is not None else None
+                except (TypeError, ValueError):
+                    amt_f = None
             if amt_f is not None and not math.isfinite(amt_f):
                 amt_f = None
             out.append({
@@ -148,7 +158,8 @@ def advisory_stats(entries: list[dict[str, Any]] | None) -> dict[str, Any]:
         if not isinstance(e, dict) or e.get("event") != ADVISORY_EVENT:
             continue
         advisories += 1
-        addr = str((e.get("data") or {}).get("address") or "")
+        data = e.get("data")
+        addr = str(data.get("address") or "") if isinstance(data, dict) else ""
         if addr:
             tokens.add(addr)
         ts = e.get("timestamp")

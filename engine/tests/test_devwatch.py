@@ -281,5 +281,171 @@ class TestAdvisoryStats(unittest.TestCase):
         self.assertEqual(st["last_at"], "2026-12-31T03:00:00Z")
 
 
+class TestFetchHardening(unittest.TestCase):
+    def _capture_url(self, wallet, **kw):
+        captured = {}
+
+        class FakeResp:
+            def read(self):
+                return b"[]"
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        def fake_urlopen(req, timeout=None):
+            captured["url"] = req.full_url
+            return FakeResp()
+
+        with patch("s3ntinel.modes.sniper.devwatch.urllib.request.urlopen",
+                   side_effect=fake_urlopen):
+            txs, err = devwatch.fetch_wallet_transactions(wallet, api_key="K", **kw)
+        self.assertEqual(err, "")
+        return captured["url"]
+
+    def test_wallet_quoted_in_path(self):
+        url = self._capture_url("A/B?x=1#frag")
+        self.assertIn("A%2FB%3Fx%3D1%23frag", url)
+        self.assertEqual(url.count("/"), 6)  # https:// + /v0/addresses/{w}/transactions
+
+    def test_garbage_limit_defaults_not_raises(self):
+        url = self._capture_url(WALLET, limit="garbage")
+        self.assertIn("limit=25", url)
+
+    def test_limit_clamped(self):
+        self.assertIn("limit=100", self._capture_url(WALLET, limit=500))
+        self.assertIn("limit=1", self._capture_url(WALLET, limit=0))
+
+    def test_non_string_wallet_rejected(self):
+        txs, err = devwatch.fetch_wallet_transactions(12345, api_key="K")
+        self.assertEqual((txs, err), ([], "no_wallet"))
+
+    def test_bool_amount_is_unknown(self):
+        sells = detect_dev_sells([_tx(amount=True)], WALLET, MINT, SINCE)
+        self.assertEqual(len(sells), 1)
+        self.assertIsNone(sells[0]["amount"])
+
+    def test_stats_garbage_data_row(self):
+        entries = [{"event": "DEV_SELL_ADVISORY", "timestamp": "t1",
+                    "data": "corrupt-string"}]
+        st = advisory_stats(entries)
+        self.assertEqual(st["advisories"], 1)
+        self.assertEqual(st["tokens_affected"], 0)
+
+
+class TestProbeBoolHardening(unittest.TestCase):
+    def test_bool_pct_holder_skipped(self):
+        from s3ntinel.modes.sniper.probes import parse_rugcheck_probes
+        data = {"topHolders": [
+            {"owner": "BOOLW", "pct": True},
+            {"owner": "REALW", "pct": 8.0},
+        ]}
+        out = parse_rugcheck_probes(data)
+        self.assertEqual(out["top_holder_address"], "REALW")
+
+    def test_creator_bool_pct_tier_skipped(self):
+        report = TestWatchAssignment._report(
+            TestWatchAssignment(), creator_address="CREATORW",
+            creator_holdings_pct=True, insider_address="INSIDERW",
+            top_holder_address="BIGW")
+        p = TestWatchAssignment._prep(TestWatchAssignment(), report)
+        self.assertEqual(p["watch_wallet"], "INSIDERW")
+
+
+class TestWorkerHardening(unittest.TestCase):
+    def _pos(self):
+        return TestWorkerAdvisory._pos(TestWorkerAdvisory())
+
+    def test_whitespace_wallet_inert(self):
+        from s3ntinel.modes.sniper import worker
+        pos = self._pos()
+        pos.watch_wallet = "   "
+        self.assertEqual(worker._dev_watch_advisory(pos, 9_000_000.0), [])
+
+    def test_missing_since_opens_window_no_history_match(self):
+        from s3ntinel.modes.sniper import worker
+        pos = self._pos()
+        pos.watch_since_ts = None
+        worker._watch_last_check.clear()
+        with patch("s3ntinel.modes.sniper.devwatch.helius_enabled",
+                   return_value=True), \
+             patch("s3ntinel.modes.sniper.devwatch.fetch_wallet_transactions",
+                   return_value=([_tx()], "")) as fetch:
+            self.assertEqual(worker._dev_watch_advisory(pos, 9_000_000.0), [])
+            self.assertEqual(pos.watch_since_ts, 9_000_000.0)
+            fetch.assert_not_called()
+
+    def test_corrupt_seen_shape_resets_and_dedupes(self):
+        from s3ntinel.modes.sniper import worker
+        pos = self._pos()
+        pos.dev_sell_seen = "SIG1"  # corrupt: string instead of list
+        worker._watch_last_check.clear()
+        with patch("s3ntinel.modes.sniper.devwatch.helius_enabled",
+                   return_value=True), \
+             patch("s3ntinel.modes.sniper.devwatch.fetch_wallet_transactions",
+                   return_value=([_tx()], "")):
+            fresh = worker._dev_watch_advisory(pos, 9_000_000.0)
+            self.assertEqual(len(fresh), 1)
+            self.assertEqual(pos.dev_sell_seen, ["SIG1"])
+            again = worker._dev_watch_advisory(pos, 9_000_061.0)
+            self.assertEqual(again, [])
+
+    def test_advisory_failure_never_blocks_moonbag_save(self):
+        from s3ntinel.modes.sniper import worker
+        raw = {
+            "token_address": MINT, "symbol": "TKN", "name": "Tok",
+            "entry_price_usd": 0.1, "current_price_usd": 0.1,
+            "initial_amount_usd": 10.0, "tokens_total": 100.0,
+            "tokens_remaining": 100.0, "capital_recovered": False,
+            "highest_price_usd": 0.1, "trailing_stop_usd": 0.07,
+            "entry_time": "2026-12-31T00:00:00Z", "status": "ACTIVE",
+        }
+        saved = []
+        report = SimpleNamespace(price_usd=0.1)
+        with patch("s3ntinel.api.get_engine_state",
+                   return_value={"active_moonbag": dict(raw)}), \
+             patch("s3ntinel.api.save_engine_state",
+                   side_effect=lambda st: saved.append(st)), \
+             patch.object(worker, "scan_onchain_token", return_value=report), \
+             patch.object(worker, "_dev_watch_advisory",
+                          side_effect=RuntimeError("boom")):
+            worker._update_active_moonbag()  # must not raise
+        self.assertEqual(len(saved), 1)
+        self.assertEqual(saved[0]["active_moonbag"]["token_address"], MINT)
+
+
+class TestAdvisoryRowsInertEverywhere(unittest.TestCase):
+    def test_summaries_and_reflection_ignore_advisory(self):
+        from s3ntinel.execution.journal import (
+            merge_journal_summary, summarize_journal)
+        from s3ntinel.execution.reflection import build_postmortems
+        base_rows = [
+            {"event": "POSITION_OPENED", "timestamp": "2026-12-31T00:00:00Z",
+             "data": {"symbol": "BTC", "entry_price": 100.0, "risk_usd": 10.0}},
+            {"event": "POSITION_CLOSED", "timestamp": "2026-12-31T01:00:00Z",
+             "data": {"symbol": "BTC", "pnl_usd": 25.0, "pnl_r": 2.5}},
+            {"event": "MOONBAG_EXITED", "timestamp": "2026-12-31T01:30:00Z",
+             "data": {"net_profit_usd": -3.0}},
+        ]
+        advisory = {"event": "DEV_SELL_ADVISORY",
+                    "timestamp": "2026-12-31T00:30:00Z",
+                    "data": {"token": "TKN", "address": MINT,
+                             "watch_wallet": WALLET, "watch_reason": "creator",
+                             "current_price_usd": 0.09,
+                             "entry_price_usd": 0.1, "status": "ACTIVE"}}
+        with_adv = [base_rows[0], advisory, base_rows[1], advisory, base_rows[2]]
+        self.assertEqual(summarize_journal(with_adv),
+                         summarize_journal(base_rows))
+        self.assertEqual(
+            merge_journal_summary({}, with_adv)["meme_closed_trades"], 1)
+        self.assertEqual(
+            merge_journal_summary({}, with_adv)["meme_pnl_usd"],
+            merge_journal_summary({}, base_rows)["meme_pnl_usd"])
+        self.assertEqual(len(build_postmortems(with_adv)), 1)
+        self.assertEqual(build_postmortems(with_adv)[0]["pnl_usd"], 25.0)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -53,6 +53,8 @@ _TOKEN2022_DANGER_KEYWORDS = (
 
 
 def _float_or(value: Any) -> float | None:
+    if isinstance(value, bool):
+        return None  # JSON true/false is never a valid amount/percent
     try:
         return float(value)
     except (TypeError, ValueError):
@@ -187,7 +189,7 @@ def parse_rugcheck_probes(rug_data: dict | None) -> dict[str, Any]:
                     break
             if pct is None:
                 continue
-            owner = str(h.get("owner") or h.get("address") or h.get("wallet") or "")
+            owner = str(h.get("owner") or h.get("address") or h.get("wallet") or "").strip()
             pairs.append((owner, max(0.0, min(100.0, pct))))
             # C4: first flagged insider holder (donor watch tier 2).
             if out["insider_address"] is None and owner and h.get("insider"):

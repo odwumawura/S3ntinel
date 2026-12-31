@@ -740,7 +740,13 @@ def _dev_watch_advisory(pos, now_ts: float) -> list[dict]:
     or a Helius key; throttled 60s per token; fetch failures are
     'unknown' — never an advisory. Advisory only: NEVER exits."""
     wallet = getattr(pos, "watch_wallet", None)
-    if not wallet:
+    if not isinstance(wallet, str) or not wallet.strip():
+        return []
+    wallet = wallet.strip()
+    if getattr(pos, "watch_since_ts", None) is None:
+        # No window stamped (legacy/hand-built state): open it now
+        # rather than matching the wallet's pre-entry history.
+        pos.watch_since_ts = now_ts
         return []
     try:
         from s3ntinel.modes.sniper.devwatch import (
@@ -754,12 +760,16 @@ def _dev_watch_advisory(pos, now_ts: float) -> list[dict]:
     if now_ts - _watch_last_check.get(address, 0.0) < 60.0:
         return []
     _watch_last_check[address] = now_ts
-    txs, err = fetch_wallet_transactions(wallet)
+    txs, err = fetch_wallet_transactions(wallet, limit=50)
     if err:
         return []
     sells = detect_dev_sells(txs, wallet, address,
                              getattr(pos, "watch_since_ts", None))
-    seen = list(getattr(pos, "dev_sell_seen", None) or [])
+    raw_seen = getattr(pos, "dev_sell_seen", None)
+    # Corrupt stored shape (e.g. a string) resets to empty — a
+    # char-list would never match a signature and would re-fire
+    # the same advisory every cycle.
+    seen = [str(s) for s in raw_seen] if isinstance(raw_seen, list) else []
     fresh = [s for s in sells if sell_key(s) not in seen]
     if fresh:
         pos.dev_sell_seen = (seen + [sell_key(s) for s in fresh])[-20:]
@@ -826,7 +836,14 @@ def _update_active_moonbag(dispatcher=None) -> None:
         pos, event = MoonbagSniperExecutor().update_moonbag(pos, price)
         # C4 advisory: polled against the UPDATED position (a Moonbag
         # exit this cycle still leaves state saved before notify).
-        sells = _dev_watch_advisory(pos, time.time())
+        # Isolated try: an advisory-path failure must never abort
+        # the moonbag persistence below (fail-soft, like research).
+        try:
+            sells = _dev_watch_advisory(pos, time.time())
+        except Exception as e:
+            print(f"[worker devwatch] poll failed (continuing): "
+                  f"{type(e).__name__}: {e}")
+            sells = []
         st["active_moonbag"] = pos.to_dict()
         save_engine_state(st)
         if sells:

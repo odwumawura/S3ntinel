@@ -231,6 +231,7 @@ class MoonbagSniperExecutor:
             creator_pct = getattr(report, "creator_holdings_pct", None)
             if (getattr(report, "creator_address", None)
                     and isinstance(creator_pct, (int, float))
+                    and not isinstance(creator_pct, bool)
                     and math.isfinite(float(creator_pct)) and creator_pct > 0):
                 watch_wallet, watch_reason = str(report.creator_address), "creator"
             elif getattr(report, "insider_address", None):
