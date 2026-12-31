@@ -845,6 +845,31 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                 self.wfile.write(json.dumps(
                     {"available": False, "error_type": type(e).__name__}).encode("utf-8"))
 
+        elif self.path == "/api/evidence-review":
+            # Evidence review: shadow/paper accumulations vs their
+            # promotion gates (read-only; recommendations for the
+            # owner, never auto-enforcement). Fail-soft envelope.
+            try:
+                from s3ntinel.execution.evidence_review import build_evidence_review
+                from s3ntinel.execution.research import get_research_state
+                from s3ntinel.modes.sniper.gate import (
+                    build_meme_gate_report, read_journal_entries)
+                _entries, _corrupt = read_journal_entries(max_lines=100000)
+                _gate = build_meme_gate_report(_entries)
+                self._set_headers(200)
+                self.wfile.write(json.dumps({
+                    "available": True,
+                    "review": build_evidence_review(
+                        _entries, research_state=get_research_state(),
+                        gate_report=_gate),
+                    "corrupt_rows": _corrupt,
+                    **_mode_echo(),
+                }).encode("utf-8"))
+            except Exception as e:
+                self._set_headers(200)
+                self.wfile.write(json.dumps(
+                    {"available": False, "error_type": type(e).__name__}).encode("utf-8"))
+
         elif self.path == "/api/smartmoney/status":
             # Smart-money tracker (Phase 4): owner wallet watchlist +
             # last persisted scores. `available` = the Helius feed is
