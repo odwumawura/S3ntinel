@@ -14,7 +14,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from s3ntinel.modes.sniper.hunter import hunt_safe_memecoins
-from s3ntinel.modes.sniper.scanner import compute_momentum
+from s3ntinel.modes.sniper.scanner import compute_momentum, compute_wash_suspect
 
 
 class TestComputeMomentum(unittest.TestCase):
@@ -108,6 +108,44 @@ class TestHunterMomentumOrder(unittest.TestCase):
                           max_results=3)
         self.assertEqual([g.symbol for g in gems],
                          ["MOVER", "FLAT", "DUMP"])
+
+
+class TestComputeWashSuspect(unittest.TestCase):
+    """F1 wash sanity: churn signature is evidence, unknown stays unknown."""
+
+    def test_churn_signature_suspect(self):
+        suspect, ratio = compute_wash_suspect(
+            volume_24h_usd=1_000_000, liquidity_usd=5_000,
+            buys_1h=500, sells_1h=480)
+        self.assertTrue(suspect)
+        self.assertEqual(ratio, 200.0)
+
+    def test_lopsided_flow_not_suspect(self):
+        suspect, _ratio = compute_wash_suspect(
+            volume_24h_usd=1_000_000, liquidity_usd=5_000,
+            buys_1h=900, sells_1h=100)
+        self.assertIsNone(suspect)  # high churn but not bot-balanced: unknown
+
+    def test_moderate_ratio_not_churn(self):
+        suspect, ratio = compute_wash_suspect(
+            volume_24h_usd=50_000, liquidity_usd=10_000,
+            buys_1h=100, sells_1h=100)
+        self.assertFalse(suspect)
+        self.assertEqual(ratio, 5.0)
+
+    def test_missing_inputs_unknown(self):
+        self.assertEqual(compute_wash_suspect(), (None, None))
+        self.assertEqual(compute_wash_suspect(1000, None, 1, 1), (None, None))
+        self.assertEqual(compute_wash_suspect(1000, 0, 1, 1), (None, None))
+        self.assertEqual(compute_wash_suspect(float("nan"), 100, 1, 1), (None, None))
+        self.assertEqual(compute_wash_suspect(1000, float("inf"), 1, 1), (None, None))
+
+    def test_mid_ratio_unknown_not_guessed(self):
+        suspect, ratio = compute_wash_suspect(
+            volume_24h_usd=500_000, liquidity_usd=10_000,
+            buys_1h=100, sells_1h=100)
+        self.assertIsNone(suspect)
+        self.assertEqual(ratio, 50.0)
 
 
 if __name__ == "__main__":
