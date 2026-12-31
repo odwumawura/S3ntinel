@@ -1,5 +1,6 @@
 from __future__ import annotations
 import html as html_lib
+import math
 import sys
 import time
 from datetime import datetime, timezone
@@ -109,7 +110,24 @@ def _tick_futures_paper(now_ts: float | None = None) -> dict:
         summary["instruments"] = instruments
         if not opens:
             return summary
-        now = time.time() if now_ts is None else float(now_ts)
+        # Validate the clock BEFORE stamping the throttle: a NaN/inf
+        # or garbage now_ts must reject cleanly — stamping it would
+        # poison _FUTURES_LAST_MARK_AT (NaN comparisons never throttle
+        # again) and crash the mark math downstream.
+        if isinstance(now_ts, bool):
+            summary["error_type"] = "ValueError"
+            print("[daemon futures] mark skipped: invalid now_ts (bool)")
+            return summary
+        try:
+            now = time.time() if now_ts is None else float(now_ts)
+        except (TypeError, ValueError, OverflowError):
+            summary["error_type"] = "ValueError"
+            print(f"[daemon futures] mark skipped: invalid now_ts {now_ts!r}")
+            return summary
+        if not math.isfinite(now):
+            summary["error_type"] = "ValueError"
+            print("[daemon futures] mark skipped: non-finite now_ts")
+            return summary
         if (_FUTURES_LAST_MARK_AT
                 and now - _FUTURES_LAST_MARK_AT < FUTURES_MARK_MIN_INTERVAL_SECONDS):
             summary["throttled"] = True
@@ -119,8 +137,18 @@ def _tick_futures_paper(now_ts: float | None = None) -> dict:
         failures = 0
         for inst in instruments:
             try:
-                snaps[inst] = get_snapshot(inst) or {}
+                raw_snap = get_snapshot(inst)
             except Exception:
+                failures += 1
+                snaps[inst] = {}
+                continue
+            if isinstance(raw_snap, dict):
+                snaps[inst] = raw_snap
+            else:
+                # A non-dict payload (transport seam surprise) counts
+                # as a failed snapshot — never let it reach
+                # mark_positions and surface as a misleading
+                # AttributeError there.
                 failures += 1
                 snaps[inst] = {}
         summary["snapshot_failures"] = failures

@@ -19,10 +19,13 @@ H8 = 8 * 3600.0
 
 
 class _FakeJournal:
-    def __init__(self):
+    def __init__(self, fail=False):
         self.rows = []
+        self.fail = fail
 
     def log(self, event, data):
+        if self.fail:
+            raise OSError("disk full (simulated)")
         self.rows.append((event, data))
 
 
@@ -139,6 +142,75 @@ class TestDaemonFuturesMark(unittest.TestCase):
         self.assertTrue(second["throttled"])
         self.assertFalse(third["throttled"])
         self.assertEqual(calls, ["BTC", "BTC"])
+
+    def test_invalid_now_rejected_without_stamp_or_fetch(self):
+        # A NaN/garbage clock must not poison the throttle stamp
+        # (NaN comparisons would disable throttling forever) or
+        # reach the mark math. Rejected cleanly, every time.
+        self._open(leverage=3.0)
+        calls = []
+
+        def fake_snapshot(inst):
+            calls.append(inst)
+            return _snap(price=60.0, funding_rate=0.0)
+
+        with mock.patch.object(venues, "get_snapshot", side_effect=fake_snapshot):
+            for bad in (float("nan"), float("inf"), "abc", True):
+                with self.subTest(now_ts=bad):
+                    daemon_mod._FUTURES_LAST_MARK_AT = 0.0
+                    calls.clear()
+                    summary = daemon_mod._tick_futures_paper(now_ts=bad)
+                    self.assertEqual(summary["error_type"], "ValueError")
+                    self.assertEqual(calls, [])
+                    self.assertEqual(daemon_mod._FUTURES_LAST_MARK_AT, 0.0)
+            # A valid call right after still marks normally.
+            summary = daemon_mod._tick_futures_paper(now_ts=T0 + 60)
+            self.assertEqual(summary["liquidations"], 1)
+            self.assertEqual(calls, ["BTC"])
+
+    def test_non_dict_snapshot_counts_as_failure(self):
+        self._open()
+        with mock.patch.object(venues, "get_snapshot",
+                               return_value="junk-not-a-dict"):
+            summary = daemon_mod._tick_futures_paper(now_ts=T0 + 60)  # no raise
+        self.assertEqual(summary["snapshot_failures"], 1)
+        self.assertNotIn("error_type", summary)
+        self.assertEqual(summary["liquidations"], 0)
+        self.assertEqual(self.journal.rows, [])
+        pos = futures.get_futures_state()["positions"][0]
+        self.assertEqual(pos["status"], "OPEN")
+
+    def test_journal_failure_isolated_after_state_apply(self):
+        self._open(leverage=3.0)
+        failing = _FakeJournal(fail=True)
+        with mock.patch.object(daemon_mod, "journal", failing), \
+             mock.patch.object(venues, "get_snapshot",
+                               return_value=_snap(price=60.0, funding_rate=0.0)):
+            summary = daemon_mod._tick_futures_paper(now_ts=T0 + 60)  # no raise
+        self.assertEqual(summary["liquidations"], 1)
+        self.assertEqual(summary["journal_failures"], 1)
+        pos = futures.get_futures_state()["positions"][0]
+        self.assertEqual(pos["status"], "LIQUIDATED")
+
+    def test_state_load_failure_is_fail_soft(self):
+        self._open()
+        with mock.patch.object(futures, "get_futures_state",
+                               side_effect=RuntimeError("state corrupt")):
+            summary = daemon_mod._tick_futures_paper(now_ts=T0 + 60)  # no raise
+        self.assertEqual(summary["error_type"], "RuntimeError")
+        self.assertEqual(self.journal.rows, [])
+
+    def test_mark_failure_is_fail_soft(self):
+        self._open()
+        with mock.patch.object(futures, "mark_positions",
+                               side_effect=RuntimeError("mark boom")), \
+             mock.patch.object(venues, "get_snapshot",
+                               return_value=_snap(price=60.0, funding_rate=0.0)):
+            summary = daemon_mod._tick_futures_paper(now_ts=T0 + 60)  # no raise
+        self.assertEqual(summary["error_type"], "RuntimeError")
+        self.assertEqual(self.journal.rows, [])
+        pos = futures.get_futures_state()["positions"][0]
+        self.assertEqual(pos["status"], "OPEN")
 
 
 if __name__ == "__main__":
