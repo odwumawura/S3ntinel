@@ -142,9 +142,10 @@ function CarryCard({ btcPrice }) {
 }
 
 const MOVE_LABELS = {
-  ACCUMULATION_OUTFLOW: '→ cold storage (accumulation hint)',
-  EXCHANGE_INFLOW_DUMP_RISK: '→ exchange deposit (dump risk)',
-  MINER_TRANSFER: 'miner transfer',
+  // E3: free mempool data carries no entity labels, so direction is
+  // honestly unknown -- the engine no longer guesses accumulation vs
+  // dump risk from transfer size.
+  LARGE_TRANSFER_UNKNOWN_DIRECTION: 'large transfer · direction unlabeled',
 };
 
 function WhaleCard({ notify }) {
