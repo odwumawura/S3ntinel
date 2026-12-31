@@ -126,7 +126,8 @@ function Onboarding({ open, initial, onDone }) {
 
 export default function App() {
   const [data, setData] = useState({
-    loaded: false, wallet: null, positions: [], pending: null,
+    loaded: false, wallet: null, cash: null, equity: null, deployed: null,
+    positions: [], pending: null,
     operating_mode: 'copilot', execution_mode: null, simulated: null,
     enabledTypes: {}, riskProfile: null, watchlistSnap: [], tracked: [],
     listing: null, listingReport: null, memeGate: null,
@@ -198,10 +199,21 @@ export default function App() {
     const memeOpen = (memeRaw && typeof memeRaw === 'object'
       && ['ACTIVE', 'FREE_MOONBAG'].includes(String(memeRaw.status || '').toUpperCase()))
       ? memeRaw : null;
+    /* Spot paper funds (owner bugfix): wallet_balance is now at-cost
+       equity incl. realized meme PnL; paper_portfolio.cash_usd is the
+       money actually available after open spot stakes. Header/sidebar
+       show CASH so an open $10 meme stake visibly deducts; risk
+       denominators keep using equity (data.wallet). */
+    const pf = (st.paper_portfolio && typeof st.paper_portfolio === 'object')
+      ? st.paper_portfolio : null;
+    const fin = (v) => (typeof v === 'number' && Number.isFinite(v)) ? v : null;
     setData(prev => ({
       ...prev,
       loaded: true,
-      wallet: st.wallet_balance ?? prev.wallet,
+      wallet: fin(st.wallet_balance) ?? prev.wallet,
+      cash: fin(pf?.cash_usd) ?? prev.cash,
+      equity: fin(pf?.equity_usd) ?? fin(st.wallet_balance) ?? prev.equity,
+      deployed: fin(pf?.deployed_usd) ?? prev.deployed,
       positions: Array.isArray(st.active_positions) ? st.active_positions : prev.positions,
       pending: st.pending_signal || null,
       operating_mode: MODE_IDS.includes(st.operating_mode) ? st.operating_mode : prev.operating_mode,
@@ -634,10 +646,10 @@ export default function App() {
               <Star className={`w-[18px] h-[18px] lg:w-5 lg:h-5 ${starCount ? 'fill-amber-300' : ''}`} />
               {starCount > 0 && <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-amber-400 text-slate-950 text-[10px] font-extrabold inline-flex items-center justify-center num">{starCount > 99 ? '99+' : starCount}</span>}
             </button>
-            <button onClick={() => go('journal')} aria-label={`Paper funds ${money(data.wallet)} — open trade history`} title="Paper funds — tap for trade history"
+            <button onClick={() => go('journal')} aria-label={`Paper cash ${money(data.cash ?? data.wallet)}${data.deployed ? `, ${money(data.deployed)} in open spot trades` : ''}, equity ${money(data.equity ?? data.wallet)} — open trade history`} title={`Paper cash${data.deployed ? ` · ${money(data.deployed)} in open spot trades` : ''} · equity ${money(data.equity ?? data.wallet)} — tap for trade history`}
               className="min-h-[44px] px-2.5 sm:px-3 rounded-xl bg-slate-900 border border-slate-700 text-slate-200 inline-flex items-center gap-1.5 hover:border-cyan-500">
               <Wallet className="w-4 h-4 text-emerald-300 shrink-0" />
-              <span className="text-xs font-extrabold num">{money(data.wallet)}</span>
+              <span className="text-xs font-extrabold num">{money(data.cash ?? data.wallet)}</span>
             </button>
             <span className="inline-flex">
               <button onClick={() => setNotifOpen(o => !o)} aria-label={`Notifications, ${notifs.unread} unread`} aria-expanded={notifOpen}
@@ -706,9 +718,9 @@ export default function App() {
             {page === 'settings' && <span className="ml-auto w-2 h-2 rounded-full bg-cyan-400" />}
           </button>
           <div className="mt-auto rounded-2xl border border-slate-800 bg-slate-900/70 p-3.5">
-            <p className="text-xs text-slate-400 flex items-center gap-1.5"><Wallet className="w-3.5 h-3.5" /> Paper account</p>
-            <p className="text-lg font-extrabold text-white num mt-0.5">{money(data.wallet)}</p>
-            <p className="text-[11px] text-slate-500">{data.positions?.length || 0} open{data.memePosition ? ' + 1 meme' : ''}{data.listingPaper?.length ? ` + ${data.listingPaper.length} listing` : ''}{data.futuresPaper?.length ? ` + ${data.futuresPaper.length} futures` : ''} · ⌘K quick actions</p>
+            <p className="text-xs text-slate-400 flex items-center gap-1.5"><Wallet className="w-3.5 h-3.5" /> Paper cash</p>
+            <p className="text-lg font-extrabold text-white num mt-0.5">{money(data.cash ?? data.wallet)}</p>
+            <p className="text-[11px] text-slate-500">{data.deployed ? `${money(data.deployed)} in open spot trades · ` : ''}Equity {money(data.equity ?? data.wallet)} · {data.positions?.length || 0} open{data.memePosition ? ' + 1 meme' : ''}{data.listingPaper?.length ? ` + ${data.listingPaper.length} listing` : ''}{data.futuresPaper?.length ? ` + ${data.futuresPaper.length} futures` : ''} · ⌘K quick actions</p>
           </div>
         </aside>
 
@@ -748,7 +760,7 @@ export default function App() {
                   notify={notify} online={online} lastSync={lastSync} now={now} onRefresh={refreshAll} refreshAll={refreshAll} go={go} />
               )}
               {page === 'memes' && (
-                <MemesPage U={U} items={items} toggleStar={toggleStar} notify={notify}
+                <MemesPage U={U} items={items} toggleStar={toggleStar} notify={notify} go={go}
                   online={online} refreshAll={refreshAll} initialAddress={memesPrefill} />
               )}
               {page === 'listing' && (

@@ -38,7 +38,8 @@ function loadJson(key, fallback) {
 }
 
 export default function SettingsPage({ U, mode, setModeRequest, toggleTypesRequest, goHome, notify, onReplayTour, online, refreshAll }) {
-  const [stake, setStake] = useState(() => { try { return Number(localStorage.getItem('s3ntinel.memeStake')) || 10; } catch { return 10; } });
+  const clampStake = (v) => Math.min(10, Math.max(0, Number(v) || 0));
+  const [stake, setStake] = useState(() => { try { return clampStake(Number(localStorage.getItem('s3ntinel.memeStake')) || 10); } catch { return 10; } });
   const [notifyPrefs, setNotifyPrefs] = useState(() => loadJson('s3ntinel.notifyPrefs', { telegram: true, briefing: true }));
   const [risks, setRisks] = useState(null);
   const [savingRisk, setSavingRisk] = useState(false);
@@ -126,8 +127,9 @@ export default function SettingsPage({ U, mode, setModeRequest, toggleTypesReque
   }
 
   function changeStake(v) {
-    setStake(v);
-    try { localStorage.setItem('s3ntinel.memeStake', String(v)); } catch { /* ignore */ }
+    const clamped = clampStake(v);
+    setStake(clamped);
+    try { localStorage.setItem('s3ntinel.memeStake', String(clamped)); } catch { /* ignore */ }
   }
 
   function changeNotifyPref(k) {
@@ -271,14 +273,14 @@ export default function SettingsPage({ U, mode, setModeRequest, toggleTypesReque
           </div>
 
           <label className="block mt-5">
-            <span className="text-sm font-bold text-slate-200">Default meme stake</span>
+            <span className="text-sm font-bold text-slate-200">Default meme stake (max $10)</span>
             <span className="mt-1.5 flex items-center gap-2 rounded-xl bg-slate-950 border border-slate-700 px-3 min-h-[48px] max-w-[220px]">
               <span className="text-slate-400 font-bold">$</span>
-              <input type="number" min="1" max="50" value={stake} onChange={e => changeStake(Math.max(0, Number(e.target.value) || 0))}
-                className="bg-transparent flex-1 min-w-0 outline-none text-sm num font-bold text-white" aria-label="Default meme stake in dollars" />
+              <input type="number" min="1" max="10" value={stake} onChange={e => changeStake(e.target.value)}
+                className="bg-transparent flex-1 min-w-0 outline-none text-sm num font-bold text-white" aria-label="Default meme stake in dollars, maximum 10" />
               <span className="text-[11px] text-slate-500">USD</span>
             </span>
-            <span className="text-[11px] text-slate-500">Saved on this device and prefilled in the meme approve flow. The server enforces its own ceilings regardless.</span>
+            <span className="text-[11px] text-slate-500">Saved on this device and prefilled in the meme approve flow. $10 is also the server's micro-risk ceiling — larger values are clamped, never silently filled at a different size.</span>
           </label>
         </section>
 

@@ -371,6 +371,25 @@ class TestOperatingModeAPI(unittest.TestCase):
         self.assertEqual(len(granted), 1)
         self.assertNotIn("approval_token", json.dumps(granted))  # token never journalled
 
+    def test_sniper_approve_caps_amount_at_micro_risk_ceiling(self):
+        # Owner bugfix: the approve button could promise $50 while the
+        # executor silently filled the $10 micro-risk cap. The
+        # approval token, response amount and execute amount now all
+        # name the capped figure that will actually fill.
+        with mock.patch("s3ntinel.modes.sniper.executor.scan_onchain_token",
+                        return_value=self._meme_report()):
+            code, payload = self._request("POST", "/api/sniper/approve",
+                                          {"address": "MintA1111111111111111111111111111111111", "amount_usd": 50.0})
+            self.assertEqual(code, 200, payload)
+            self.assertEqual(payload["amount_usd"], 10.0)
+            self.assertEqual(payload["requested_amount_usd"], 50.0)
+            token = payload["approval_token"]
+            code, payload = self._request("POST", "/api/sniper/execute",
+                                          {"address": "MintA1111111111111111111111111111111111",
+                                           "amount_usd": 10.0, "approval_token": token})
+            self.assertEqual(code, 200, payload)
+            self.assertEqual(payload["position"]["initial_amount_usd"], 10.0)
+
     def test_sniper_slot_occupied_token_not_burned(self):
         # Hardening: with a moonbag already open, execute refuses
         # 409 slot_occupied WITHOUT burning the approval token, so

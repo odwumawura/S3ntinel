@@ -99,6 +99,8 @@ export default function CopilotHome({ U, notify, go, isStarred, toggleStar, item
   }, [decided, busy, pending, online]);
 
   const wallet = U.wallet;
+  const cash = U.cash ?? wallet;
+  const deployed = U.deployed;
   const usedUsd = positions.reduce((s, p) => s + (Number(p.size_usd) || 0), 0);
   const exposurePct = wallet ? (usedUsd / wallet) * 100 : 0;
   const exposureLimit = U.riskProfile?.max_system_exposure_pct;
@@ -269,9 +271,9 @@ export default function CopilotHome({ U, notify, go, isStarred, toggleStar, item
 
           <section className={card}>
             <h2 className={title}>Your money</h2>
-            <p className="mt-2 text-2xl font-extrabold text-white num">{money(wallet)}</p>
+            <p className="mt-2 text-2xl font-extrabold text-white num">{money(cash)}</p>
             <p className="text-xs text-slate-400">
-              Paper balance · {positions.length} open majors trade{positions.length === 1 ? '' : 's'}
+              Paper cash{deployed ? ` · ${money(deployed)} in open spot trades · equity ${money(wallet)}` : ''} · {positions.length} open majors trade{positions.length === 1 ? '' : 's'}
               {memePosition ? ` · 1 meme (${memePosition.symbol || 'token'})` : ''}
               {listingPaper.length ? ` · ${listingPaper.length} listing` : ''}
               {futuresPaper.length ? ` · ${futuresPaper.length} futures` : ''}

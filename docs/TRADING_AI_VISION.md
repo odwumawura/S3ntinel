@@ -1430,3 +1430,29 @@ Trending tab order unchanged. Honest latency: polling +
 indexing lag = minutes-early, not slot-0; audit still decides.
 Dashboard chips pairs <1h as "new · Nm". Bundle-proxy still
 deferred (no holder graph in creation payloads). Suite 612 OK.
+
+### Owner bugfix: paper cash never deducted for meme trades (2026-12-31)
+
+Owner report: picked meme tokens for paper trading (own scanned
+tokens, Autonomous mode) but the $100 never moved and trade
+outcomes were hard to find. Root causes, reproduced before fixing:
+(1) stored wallet_balance only moved on majors closes — meme
+stakes were never reserved while open and realized meme PnL never
+landed, so the header sat at $100 forever; (2) the open-moonbag
+card showed entry/stop but no live outcome (multiple, banked cash,
+approx result); (3) the post-execute toast's "Open journal" action
+was a no-op () => {}); (4) stake inputs promised up to $50/$100
+while the executor silently filled the $10 micro-risk cap.
+Fix: derived spot paper portfolio on /api/status (+ chat context,
+Telegram /status): equity_at_cost = stored wallet (realized
+majors) + realized meme PnL from journal (season/shadow/futures
+excluded) + banked tranche proceeds above stake; cash = equity -
+open majors sizes - open meme stake still at risk. Header/sidebar/
+chat show cash with deployed+equity breakdown; risk denominators
+keep equity. Moonbag card adds multiple/banked/remaining-value/
+approx-result rows (modelled exit costs, labelled). Toast action
+scrolls to the open-trade card. Stake clamped to $10 in Memes +
+Settings; approve token/response/journal now name the capped
+amount that actually fills (requested kept alongside). Existing
+closed meme PnL self-heals from the journal on deploy.
+test_paper_portfolio.py (8) + approve-cap test; suite 621 OK.
