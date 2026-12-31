@@ -157,6 +157,7 @@ export default function AutoChat({ go, notify, isStarred, toggleStar, lastSync, 
 
   function stopMathText() {
     const p = pending || positions[0];
+    if (!p && memePosition) return [{ from: 'bot', text: `Your ${memePosition.symbol || 'meme'} meme paper trade: ${money(memePosition.initial_amount_usd)} in @ ${money(memePosition.entry_price_usd)} entry, now ${money(memePosition.current_price_usd)}. The moonbag law sells half at 2× to return your stake, then trails the rest — trailing stop is ${money(memePosition.trailing_stop_usd)}${memePosition.capital_recovered ? ' (stake already recovered)' : ''}. The worker manages the exit and journals it.` }];
     if (!p) return [{ from: 'bot', text: 'No suggestion or open trade to do math on right now. When the engine prepares one, ask me again and I’ll show the size and worst-case loss.' }];
     const entry = Number(p.price ?? p.entry_price);
     const stop = Number(p.stop_loss ?? p.current_stop);
@@ -191,7 +192,9 @@ export default function AutoChat({ go, notify, isStarred, toggleStar, lastSync, 
       return [{ from: 'bot', text: 'I can’t pause the engine from here yet — there is no stop endpoint in this build. Your trading-type switches live in Settings, and meme trades always need your approval. Opening Settings:', action: { label: 'Open Settings', page: 'settings' } }];
     }
     if (t.includes('listing')) return [{ from: 'bot', text: `The listing watcher is ${U.listing?.enabled ? 'on' : 'ready but switched off at the server'}. ${U.listing?.recent_candidates?.length ? `Latest detection: ${U.listing.recent_candidates[0].symbol || U.listing.recent_candidates[0].title || 'an announcement'}.` : 'No candidates detected yet.'} Opening it for you:`, action: { label: 'Open Listings', page: 'listing' } }];
-    if (t.includes('meme') || t.includes('snipe') || t.includes('token')) return [{ from: 'bot', text: 'Memes always need your approval first — that rule never switches off. Here’s the scanner:', action: { label: 'Open Memes', page: 'memes' } }];
+    if (t.includes('meme') || t.includes('snipe') || t.includes('token')) return [{ from: 'bot', text: memePosition
+      ? `Memes always need your approval first — that rule never switches off. You currently have your ${memePosition.symbol || 'meme'} meme paper trade open (${money(memePosition.initial_amount_usd)} in @ ${money(memePosition.entry_price_usd)}, trailing stop ${money(memePosition.trailing_stop_usd)}). Here's the scanner:`
+      : 'Memes always need your approval first — that rule never switches off. Here’s the scanner:', action: { label: 'Open Memes', page: 'memes' } }];
     if (t.includes('watchlist') || t.includes('star')) return [{ from: 'bot', text: 'Your watchlist lives under the ★ button at the top — star any pair or token anywhere and it lands there. Opening it:', action: { label: 'Open Watchlist', page: 'watchlist' } }];
     if (t.includes('journal') || t.includes('activity') || t.includes('history') || t.includes('what happened')) return [{ from: 'bot', text: 'Here’s the plain-English record:', action: { label: 'Open Journal', page: 'journal' } }];
     if (t.includes('hello') || t.includes('hi')) return [{ from: 'bot', text: `Hello. Paper balance ${money(wallet)}, ${openTradeCount} open trade${openTradeCount === 1 ? '' : 's'}${memePosition ? ` (including your ${memePosition.symbol || 'meme'} meme trade)` : ''}${pending ? ', one suggestion waiting below' : ', nothing needs you right now'}. Ask me about positions, listings, or the suggestion anytime.` }];
@@ -315,7 +318,7 @@ export default function AutoChat({ go, notify, isStarred, toggleStar, lastSync, 
                   {listingPaper.length > 0 && <li>· Listing paper positions: {listingPaper.length} open</li>}
                   {futuresPaper.length > 0 && <li>· Futures paper positions: {futuresPaper.length} open</li>}
                   {tickAge && <li>· Last market check {tickAge}</li>}
-                  <li>· Listing watcher {U.listing?.enabled ? 'on' : 'off (server switch)'} · {U.listing?.recent_candidates?.length || 0} candidates seen</li>
+                  <li>· Listing watcher {U.listing?.enabled ? 'on' : 'off (server switch)'} · {U.listing?.candidate_counts?.detected ?? U.listing?.recent_candidates?.length ?? 0} candidates detected</li>
                   <li>· {pending ? `One suggestion waiting for your OK (${pending.symbol})` : 'No suggestion waiting — engine is watching'}</li>
                 </ul>
                 <button onClick={() => go('journal')} className="mt-3 min-h-[40px] px-3.5 rounded-xl bg-slate-800 border border-slate-700 text-xs font-bold text-cyan-200 inline-flex items-center gap-1.5">See journal <ArrowUpRight className="w-3.5 h-3.5" /></button>

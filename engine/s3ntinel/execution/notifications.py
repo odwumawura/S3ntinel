@@ -114,6 +114,48 @@ def _kill_off(d: dict):
             "settings")
 
 
+def _meme_auto_entry(d: dict):
+    # Deep-audit 2026-12-31: Autonomous/season auto meme entries were
+    # journal-only — invisible in the inbox while manual snipes showed.
+    # (MEME_SNIPE_ENTERED is deliberately NOT mapped: the executor logs
+    # it on every lane, and each lane already logs its own richer event
+    # — MOONBAG_SNIPE_OPENED manual / MEME_AUTO_ENTRY auto — so mapping
+    # it too would double-notify every meme trade.)
+    sym = d.get("symbol") or "Token"
+    if d.get("approval_source") == "SEASON_AUTO":
+        return (f"Season meme trade opened — {sym}",
+                f"{_money(d.get('size_usd'))} paper @ {_money(d.get('entry_price'))} (season evidence, auto).",
+                "memes")
+    return (f"Meme paper trade opened automatically — {sym}",
+            f"{_money(d.get('size_usd'))} @ {_money(d.get('entry_price'))} inside your Autonomous hard limits.",
+            "memes")
+
+
+def _futures_opened(d: dict):
+    return (f"Futures paper opened — {d.get('instrument', '?')} {d.get('side', '')}".strip(),
+            f"{_money(d.get('margin_usd'))} margin @ {_money(d.get('entry_price'))} ({d.get('leverage', '?')}×, paper).",
+            "journal")
+
+
+def _futures_closed(d: dict):
+    extra = " (liquidated)" if d.get("liquidation") else ""
+    return (f"Futures paper closed — {d.get('instrument', '?')}{extra}",
+            f"Net PnL {_signed(d.get('net_pnl_usd'))} after fees + funding.",
+            "journal")
+
+
+def _carry_opened(d: dict):
+    return (f"Funding carry opened — {d.get('symbol', '?')}",
+            f"{_money(d.get('capital_deployed'))} deployed · annualized {d.get('annualized_rate', '?')}%.",
+            "journal")
+
+
+def _carry_payment(d: dict):
+    return (f"Funding payment collected — {d.get('symbol', '?')}",
+            f"+{_money(d.get('payout_usd'))} (payment #{d.get('payout_number', '?')}, total {_money(d.get('total_collected_usd'))} collected).",
+            "journal")
+
+
 def _mode_changed(d: dict):
     return (f"Mode changed to {d.get('current', '?')}",
             "Your home screen follows the engine's operating mode.",
@@ -136,6 +178,11 @@ BUILDERS = {
     "KILL_SWITCH_DISENGAGED": _kill_off,
     "ENGINE_REARMED": _kill_off,
     "OPERATING_MODE_CHANGED": _mode_changed,
+    "MEME_AUTO_ENTRY": _meme_auto_entry,
+    "FUTURES_OPENED": _futures_opened,
+    "FUTURES_CLOSED": _futures_closed,
+    "FUNDING_CARRY_OPENED": _carry_opened,
+    "FUNDING_PAYMENT_COLLECTED": _carry_payment,
 }
 
 

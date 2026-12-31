@@ -371,17 +371,82 @@ def _chat_context() -> dict:
             "phase": watch.get("phase"),
             "venues": watch.get("venues"),
             "candidate_counts": watch.get("candidate_counts"),
+            # Deep-audit 2026-12-31: names/counts the health slice had
+            # but chat lacked — the model could not name what was seen.
+            "recent_candidates": [
+                {"symbol": c.get("symbol"), "venue": c.get("venue"),
+                 "title": str(c.get("title") or "")[:120],
+                 "ts": c.get("ts"), "event": c.get("event")}
+                for c in (watch.get("recent_candidates") or [])
+                if isinstance(c, dict)
+            ],
+            "paper_positions": watch.get("paper_positions"),
         }
     except Exception:
         ctx["listing_watch"] = None
+    # Deep-audit 2026-12-31 slices: "when was the last market check",
+    # "my alerts", "is meme trading on", "season day", "anything new"
+    # were unanswerable from the snapshot (keys simply absent).
+    try:  # lazy: daemon imports this module at top level
+        from s3ntinel.daemon import get_tick_status
+        tick = get_tick_status()
+        ctx["majors_tick"] = {k: tick.get(k) for k in (
+            "last_success_at", "interval_seconds", "consecutive_errors",
+            "last_error_type", "cycles_completed")}
+    except Exception:
+        ctx["majors_tick"] = None
+    try:
+        from s3ntinel.execution.price_alerts import PriceAlertStore
+        alerts = PriceAlertStore(_ALERTS_PATH).list_alerts()
+        ctx["price_alerts"] = {
+            "active": [
+                {k: a.get(k) for k in ("symbol", "condition", "threshold",
+                                       "status", "created_at")}
+                for a in alerts
+                if isinstance(a, dict) and a.get("status") == "active"
+            ][:10],
+            "fired_count": sum(1 for a in alerts
+                                if isinstance(a, dict)
+                                and a.get("status") == "fired"),
+        }
+    except Exception:
+        ctx["price_alerts"] = None
+    try:
+        from s3ntinel.execution.operating_mode import get_enabled_types
+        ctx["enabled_types"] = get_enabled_types()
+    except Exception:
+        ctx["enabled_types"] = None
+    try:
+        from s3ntinel.execution.season import get_season_state
+        season = get_season_state()
+        ctx["season"] = {k: season.get(k) for k in
+                         ("active", "day", "days_remaining")}
+    except Exception:
+        ctx["season"] = None
+    ctx["notifications_unread"] = None
     try:
         from s3ntinel.modes.sniper.gate import read_journal_entries
         entries, _corrupt = read_journal_entries()
         ctx["recent_activity"] = [
-            {"event": e.get("event"), "symbol": (e.get("data") or {}).get("symbol"),
+            {"event": e.get("event"),
+             # futures rows carry instrument, snipes carry token —
+             # symbol-only silently blanked those in chat answers.
+             "symbol": ((e.get("data") or {}).get("symbol")
+                        or (e.get("data") or {}).get("instrument")
+                        or (e.get("data") or {}).get("token")),
              "timestamp": e.get("timestamp")}
             for e in entries[-5:] if isinstance(e, dict)
         ]
+        try:
+            from s3ntinel.execution.notifications import (
+                NotificationReadStore, build_notifications)
+            _read = NotificationReadStore(_NOTIF_READS_PATH).load()
+            ctx["notifications_unread"] = sum(
+                1 for n in build_notifications(entries, _read,
+                                               limit=100000)
+                if not n.get("read"))
+        except Exception:
+            ctx["notifications_unread"] = None
     except Exception:
         ctx["recent_activity"] = []
     return ctx

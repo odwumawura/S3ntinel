@@ -1224,3 +1224,31 @@ exposure maths stays majors-only by design (separate sleeves,
 labelled now). Regression tests: context + HTTP payloads incl.
 CLOSED/corrupt shapes and per-source fail-soft (8 tests). Repro
 script flips from BUG REPRODUCED to position-visible. Suite 556 OK.
+
+### Deep audit follow-up: silent notifications + chat-context gaps (2026-12-31 night)
+
+Owner: "What else??? please investigate" after the positions fix.
+Reproduced-first audit (script flips every item from CONFIRMED GAP
+to CLEAR after fixes): (A) The notifications inbox silently dropped
+MEME_AUTO_ENTRY (Autonomous + season auto meme trades — Telegram
+cards exist, inbox had nothing), FUTURES_OPENED/CLOSED and funding
+carry events. Builders added for all five; MEME_SNIPE_ENTERED is
+deliberately unmapped (executor logs it on every lane alongside a
+richer lane event — mapping it would double-notify). Season auto
+entries surface labelled as season evidence in the pull inbox;
+Telegram stays digest-only per B2. (B) Journal summary mixing
+investigated and CLEAR by design (majors POSITION_CLOSED only;
+futures/season/shadow excluded) — pinned by test. (C) Chat
+context gained: listing recent candidates + paper counts (health
+had them, chat didn't), majors_tick timing slice, price alerts
+(active + fired count), enabled trading types, season state, and
+notifications_unread (computed from the same journal read as
+recent_activity); recent_activity symbol now falls back to
+instrument/token. All fail-soft per slice, allowlisted fields.
+(D) Dashboard local answers: briefing listing count now uses
+candidate_counts.detected (was the last-8 recent list labelled
+"candidates seen" — a false undercount once detections pass 8);
+meme intent mentions the open meme trade; stop-loss math answers
+with the moonbag trailing-stop rule when only a meme trade is
+open. Cleared without change: Telegram auto-entry cards exist,
+journal summary isolation, manual snipe notifications. Suite 566 OK.
