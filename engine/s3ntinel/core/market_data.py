@@ -282,6 +282,23 @@ def fetch_confirmed_candles(
     signals with a reason. Raises MarketDataUnavailable when neither
     source returns usable data.
     """
+    # Parameter hygiene (F1 hardening): a NaN/garbage threshold must
+    # never silently disable a defence (NaN outlier threshold made
+    # every bar "not an outlier") or crash the fetch. Invalid values
+    # fall back to the module defaults; invalid now_ms to wall time.
+    def _threshold(value, default):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return default
+        value = float(value)
+        return value if math.isfinite(value) and value >= 0 else default
+
+    max_bar_age_intervals = _threshold(max_bar_age_intervals,
+                                       CONFIRMED_MAX_BAR_AGE_INTERVALS)
+    outlier_move_pct = _threshold(outlier_move_pct, CONFIRMED_OUTLIER_MOVE_PCT)
+    try:
+        now_ms = None if (now_ms is None or isinstance(now_ms, bool)) else int(now_ms)
+    except (TypeError, ValueError, OverflowError):
+        now_ms = None
     raw_by_source: dict[str, pd.DataFrame] = {}
     errors: list[str] = []
     for name, fn, kw in (
@@ -300,8 +317,24 @@ def fetch_confirmed_candles(
         raise MarketDataUnavailable(
             f"Market data unavailable for {symbol}: " + "; ".join(errors)
         )
-    primary = "bitget" if "bitget" in raw_by_source else "okx"
-    df = compute_indicators(raw_by_source[primary])
+    # A frame whose indicators cannot compute (malformed numbers)
+    # drops out as a failed source instead of crashing the fetch.
+    primary = None
+    df = None
+    for name in ("bitget", "okx"):
+        if name not in raw_by_source:
+            continue
+        try:
+            df = compute_indicators(raw_by_source[name])
+        except Exception as e:
+            errors.append(f"{name}: indicators {type(e).__name__}")
+            continue
+        primary = name
+        break
+    if primary is None or df is None:
+        raise MarketDataUnavailable(
+            f"Market data unavailable for {symbol}: " + "; ".join(errors)
+        )
     interval_ms = _INTERVAL_MS.get(timeframe, 3_600_000)
     meta: dict = {
         "confirmed": False,
@@ -338,14 +371,20 @@ def fetch_confirmed_candles(
 
     skew_ok = False
     if len(raw_by_source) == 2:
-        bg = raw_by_source["bitget"].iloc[-1]
-        ok = raw_by_source["okx"].iloc[-1]
-        bg_close, ok_close = float(bg["close"]), float(ok["close"])
-        if bg_close > 0 and math.isfinite(bg_close) and math.isfinite(ok_close):
-            meta["deviation_pct"] = round(abs(ok_close - bg_close) / bg_close * 100.0, 4)
-        skew_ms = abs(int(bg["timestamp"]) - int(ok["timestamp"]))
-        meta["ts_skew_ms"] = skew_ms
-        skew_ok = skew_ms <= 2 * interval_ms
+        try:
+            bg = raw_by_source["bitget"].iloc[-1]
+            ok = raw_by_source["okx"].iloc[-1]
+            bg_close, ok_close = float(bg["close"]), float(ok["close"])
+            if bg_close > 0 and math.isfinite(bg_close) and math.isfinite(ok_close):
+                meta["deviation_pct"] = round(abs(ok_close - bg_close) / bg_close * 100.0, 4)
+            skew_ms = abs(int(bg["timestamp"]) - int(ok["timestamp"]))
+            meta["ts_skew_ms"] = skew_ms
+            skew_ok = skew_ms <= 2 * interval_ms
+        except Exception:
+            # Unparseable second-source row: deviation/skew stay
+            # unknown, which keeps confirmation False (fail closed).
+            meta["deviation_pct"] = None
+            skew_ok = False
         meta["confirmed"] = bool(
             meta["deviation_pct"] is not None
             and meta["deviation_pct"] <= max_deviation_pct

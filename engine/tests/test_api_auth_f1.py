@@ -73,6 +73,26 @@ class TestApiAuthLogic(unittest.TestCase):
         with mock.patch.dict(os.environ, {"S3NTINEL_API_TOKEN": TOKEN}):
             self.assertTrue(_handler("127.0.0.1")._is_authorized())
 
+    # --- hardening (reproduce-first audit of the F1 diff) ---
+    def test_nonascii_token_header_denied_not_crash(self):
+        # compare_digest(str) raises TypeError on non-ASCII -- an
+        # attacker-controlled header must never crash the auth check.
+        with mock.patch.dict(os.environ, {"S3NTINEL_API_TOKEN": TOKEN}):
+            m = Message(); m["X-API-Token"] = "tökén\xff\xfe"
+            self.assertFalse(_handler("203.0.113.9", m)._is_authorized())
+            b = Message(); b["Authorization"] = "Bearer tökén"
+            self.assertFalse(_handler("203.0.113.9", b)._is_authorized())
+
+    def test_ipv6_mapped_loopback_recognized(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertTrue(_handler("::ffff:127.0.0.1")._is_authorized())
+            self.assertFalse(_handler("::ffff:203.0.113.9")._is_authorized())
+
+    def test_empty_x_token_falls_back_to_bearer(self):
+        m = Message(); m["X-API-Token"] = "  "
+        m["Authorization"] = f"Bearer {TOKEN}"
+        self.assertEqual(api._provided_api_token(m), TOKEN)
+
     def test_provided_token_parsing(self):
         m = Message(); m["Authorization"] = "bearer abc"
         self.assertEqual(api._provided_api_token(m), "abc")

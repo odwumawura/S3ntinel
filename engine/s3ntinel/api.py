@@ -623,9 +623,11 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
 
     def _client_is_loopback(self) -> bool:
         try:
-            ip = str(self.client_address[0])
+            ip = str(self.client_address[0]).strip().lower()
         except Exception:
             return False
+        if ip.startswith("::ffff:"):  # IPv6-mapped IPv4 loopback
+            ip = ip[len("::ffff:"):]
         return ip in ("127.0.0.1", "::1") or ip.startswith("127.")
 
     def _is_authorized(self) -> bool:
@@ -634,7 +636,12 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
         token = _configured_api_token()
         if not token:
             return False
-        return hmac.compare_digest(_provided_api_token(self.headers), token)
+        # Bytes compare: compare_digest on str raises TypeError for
+        # non-ASCII -- an attacker-controlled header must never crash
+        # the auth check itself.
+        provided = _provided_api_token(self.headers)
+        return hmac.compare_digest(provided.encode("utf-8", "replace"),
+                                   token.encode("utf-8"))
 
     def _require_authorized(self) -> bool:
         """F1 gate: returns True to proceed; writes 401 otherwise."""

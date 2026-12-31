@@ -1683,3 +1683,24 @@ VASP checkpoint questions, spend plan, trigger-based build order) —
 no code until the Day-90 alpha trigger + owner approval. Live
 trading remains locked. ⚠️ Rollout: set `S3NTINEL_API_TOKEN` on
 Render and `VITE_S3NTINEL_API_TOKEN` on Vercel, then redeploy both.
+
+### Phase F hardening: auth/header + parameter hygiene (2026-12-31)
+
+Reproduce-first audit of the F1 diff (script-confirmed, all clear
+after): (1) a non-ASCII `X-API-Token` crashed `_is_authorized` with
+`TypeError` (`compare_digest` rejects non-ASCII str) — an
+attacker-controlled header must never crash the auth check; now
+bytes-compared. IPv6-mapped loopback (`::ffff:127.0.0.1`) is
+recognised as loopback again. (2) `fetch_confirmed_candles`
+accepted garbage defence parameters: `now_ms="junk"` raised
+`ValueError`, and `outlier_move_pct=NaN` silently disabled the
+outlier halt (a +40% bar confirmed) — invalid thresholds now fall
+back to module defaults, invalid `now_ms` to wall time. (3) The
+audit's own huge-int-close test exposed a deeper layering bug:
+`compute_indicators` ran unguarded before the guarded close
+parsing, so one malformed frame crashed the whole confirmed fetch
+— a source whose indicators cannot compute now drops out (other
+source serves unconfirmed; both bad ⇒ `MarketDataUnavailable`),
+and the cross-venue deviation block is exception-guarded fail-closed.
+Wash-ratio overflow and string-input unknowns were already safe.
++7 tests. Suite 724 OK.
