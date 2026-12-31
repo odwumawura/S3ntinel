@@ -561,6 +561,58 @@ market speed from day one.
   `DEV_SELL_ADVISORY` rows inert on wallet summary, merged
   summary/equity curve, meme gate, and Reflection (all
   event-exact). +13 tests; suite 487 OK.
+- **2026-12-31 (night):** **C5 gate deferred** (owner): Mem3rade
+  is still being improved under its own agent; revisit later.
+  Isolation re-verified in code — S3ntinel references Mem3rade
+  only in donor-credit comments, reads none of its runtime
+  state, and shares no ledger/DB either direction; its paper
+  trading cannot affect S3ntinel evidence.
+- **2026-12-31 (night):** **D1 futures paper foundation**
+  (Phase D; §14-D1). Venue abstraction (`execution/venues.py`):
+  OKX primary (funding shape production-proven via collectors;
+  ticker/OI standard v5), Bitget per-field failover (v2 mix
+  shapes labelled unverified-live — sandbox exchange egress is
+  blocked, so live shape confirmation rides the Render feed
+  probe; every miss degrades to None with a `sources` label,
+  never a fabricated number). Paper simulator
+  (`execution/futures.py`): 1x default / 3x ceiling leverage
+  (§4), $1k margin cap, taker-fee + 8h-step funding accrual
+  (rate-at-mark simplification + flat fee/maintenance
+  assumptions, all labelled in code), liquidation-distance
+  guardrail with auto-liquidation on mark (a manual close
+  through the liquidation price settles at liquidation).
+  State-first applies + journal-after-success; rows stamped
+  `futures_paper` and excluded from wallet/gate/Reflection
+  exactly like season/shadow. API: status/open/close/mark
+  (mark is the driver endpoint; unattended daemon-tick wiring
+  lands with D2 panels — deliberately zero-risk to the
+  health-gated majors tick). **Basis/cash-and-carry
+  evaluated:** snapshot already computes perp−spot `basis_bps`
+  at zero marginal cost; a cash-and-carry paper candidate is
+  deferred until the futures evidence loop runs (needs
+  spot-leg fee/margin modelling beyond this simulator).
+  +36 tests; suite 523 OK. Live futures remain locked.
+- **2026-12-31 (night):** **D1 post-task hardening** (owner:
+  "harden"). Adversarial review of the D1 diff. Fixes: venue
+  snapshot acceptance rejects zero/negative marks as implausible
+  (a 0.0 price previously counted as "filled"/available) and
+  funding rates beyond a 5%-per-interval sanity bound (catches
+  %-vs-fraction unit confusion before it poisons accrual);
+  fetch timeout tightened 6s→4s (8 sequential calls worst-case
+  on the status read); corrupt `next_id` now floors above the
+  largest existing position suffix instead of `len+1` (sparse
+  ids made eventual id collisions — and misdirected closes —
+  inevitable); a corrupt status on a row carrying close
+  artifacts stays CLOSED (no resurrection → double-close →
+  double-counted evidence); empty instrument refused at open
+  (previously saved then dropped on next load); PnL/funding
+  math finite-guarded (absurd marks could overflow to `inf`
+  and serialize invalid JSON into the journal); position view
+  flags `liquidation_crossed` for crossed-but-unmarked rows;
+  close payloads carry `venue`; status evidence reads the
+  100k-line decision-grade journal window. +8 tests (one
+  pre-existing assertion updated to the corrected next_id
+  floor); suite 531 OK.
 
 This doc is the living Trading-AI plan until the owner declares it
 frozen and green-lights build slices (§8 order, §9 sequencing).
