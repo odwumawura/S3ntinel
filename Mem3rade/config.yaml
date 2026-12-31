@@ -5,6 +5,10 @@
 # ============================================================================
 
 bot:
+  name: "memebot"
+  chains: ["solana", "base", "ethereum", "bsc"]   # chains to monitor
+  scan_interval_seconds: 30        # pause between discovery scans
+  log_level: "INFO"
   # Entry mode (docs/S3NTINEL_LESSONS.md A-1). PREFERRED: set BOT_ENTRY_MODE
   # on the dashboard 🔑 page (or Vercel env) — it overrides this value and
   # hot-reloads. Values: "auto" (Hands-Free) | "ask" (Ask First: every buy
@@ -19,10 +23,25 @@ bot:
   # than this many days on each UTC day roll. 0 disables. trades/positions
   # are NEVER pruned.
   report_retention_days: 14
-  name: "memebot"
-  chains: ["solana", "base", "ethereum", "bsc"]   # chains to monitor
-  scan_interval_seconds: 30        # pause between discovery scans
-  log_level: "INFO"
+
+# ------------------------------------------------------------------ #
+# BRUTAL COST STACK (docs/IMPROVEMENTS.md, user directive: model EVERY
+# money-eating factor). Swap-route slippage/fees were already modeled;
+# these are the costs the route NEVER includes. All flow into PnL.
+# ------------------------------------------------------------------ #
+paper_costs:
+  # per-fill network cost (Solana priority tip + base fee, in USD)
+  chain_tx_fee_usd: {solana: 0.25, base: 0.10, ethereum: 3.00, bsc: 0.20}
+  # Associated Token Account rent, charged on every Solana BUY
+  # (~0.002 SOL; recoverable in theory — charged anyway = conservative)
+  ata_rent_usd: 0.30
+  # share of txs that pay fees but confirm nothing (bot retries)
+  failed_tx_rate: 0.05
+  # extra buy-side impact vs the quoted route (sandwich/MEV exposure)
+  mev_extra_pct: 0.30
+  # fallback venue fee when no real Jupiter route exists (route impact
+  # already includes pool fees, so this only applies to the CPMM path)
+  venue_fee_pct: {bonding_curve: 1.0, migration: 1.0, default: 0.5}
 
 # ---------------------------------------------------------------------------
 # DISCOVERY - where candidate tokens come from
@@ -128,6 +147,9 @@ risk:
   mode: "paper"                  # paper | live  (live requires env + flag)
   starting_bankroll_usd: 1000.0  # paper balance; real mode reads wallet
   risk_per_trade_pct: 1.5        # % of bankroll risked per stop-loss
+  # entries below this are refused — fees would eat the position
+  # (S3ntinel Project-1 law: "position too small — fees would eat it")
+  min_order_usd: 10.0
   max_open_positions: 6
   max_position_pct: 5.0          # cap any single position at 5% of bankroll
   daily_loss_limit_pct: 8.0      # pause NEW entries for the day past this

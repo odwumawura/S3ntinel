@@ -19,8 +19,10 @@ os.chdir(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # temp DB BEFORE importing api.app (its setdefault must not override)
 _TMP = os.path.join(tempfile.mkdtemp(prefix="vercel_app_test_"), "test.db")
 os.environ["BOT_DB_PATH"] = _TMP
-os.environ.pop("TURSO_DATABASE_URL", None)
-os.environ.pop("TURSO_AUTH_TOKEN", None)
+# BOT_DB_LOCAL=1: config.py does load_dotenv(override=True) which would
+# re-inject the real Turso keys from .env — this pin forces every get_conn()
+# in this process onto the local file (offline law)
+os.environ["BOT_DB_LOCAL"] = "1"
 
 from src.config import cfg as get_cfg       # noqa: E402
 from src.db import get_conn, set_risk       # noqa: E402

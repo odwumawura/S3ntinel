@@ -138,6 +138,10 @@ class SafetyChecker:
         # honeypot simulation (real exit test)
         hp = self.honeypot.evaluate(c)
         c.extra["honeypot_check"] = hp
+        # S3ntinel probes law: an UNVERIFIABLE exit must be able to block.
+        # checks.require_sell_route: off | warn (default, control) | block
+        # (trial profile sets this via TRIAL_STRICT_CHECKS=1)
+        route_policy = str(self.cfg_s.get("require_sell_route", "warn")).lower()
         if hp.get("honeypot") and self._flag("reject_on_honeypot"):
             out.append(CheckResult("honeypot_sim", CheckStatus.FAIL, 0.0,
                                    f"cannot exit: {hp.get('reason', 'sell blocked')}",
@@ -146,10 +150,47 @@ class SafetyChecker:
             out.append(CheckResult("honeypot_sim", CheckStatus.WARN, 0.3,
                                    f"cannot exit: {hp.get('reason', 'sell blocked')}",
                                    source="jupiter"))
+        elif hp.get("route_unknown") and route_policy == "block":
+            out.append(CheckResult("honeypot_sim", CheckStatus.FAIL, 0.0,
+                                   f"exit route unknown ({hp.get('method')}) "
+                                   f"— unverified blocks (S3ntinel law)",
+                                   source="jupiter"))
+        elif hp.get("route_unknown") and route_policy == "warn":
+            out.append(CheckResult("honeypot_sim", CheckStatus.WARN, 0.3,
+                                   f"exit route unknown ({hp.get('method')})",
+                                   source="jupiter"))
         else:
             out.append(CheckResult("honeypot_sim", CheckStatus.PASS, 1.0,
                                    f"exit simulation ok ({hp.get('method')})",
                                    source="jupiter"))
+
+        # holder/creator concentration evidence (S3ntinel probes): top-10
+        # holders owning most supply = one-wallet dump waiting to happen
+        t10 = report.get("top10_holder_pct")
+        if report.get("holders_verified") and t10 is not None:
+            block_at = self._num("top10_block_pct", 75)
+            warn_at = self._num("top10_warn_pct", 55)
+            t1 = report.get("top1_holder_pct") or 0.0
+            if t10 >= block_at and self._flag("reject_holder_concentration"):
+                out.append(CheckResult("holder_concentration", CheckStatus.FAIL,
+                                       0.0, f"top-10 holders own {t10:.0f}% "
+                                       f"(>= {block_at:.0f}% cap)",
+                                       {"top10": t10, "top1": t1},
+                                       "rugcheck"))
+            elif t10 >= warn_at or t1 >= 20:
+                out.append(CheckResult("holder_concentration", CheckStatus.WARN,
+                                       0.5, f"top-10 {t10:.0f}% / top-1 {t1:.0f}%",
+                                       {"top10": t10, "top1": t1},
+                                       "rugcheck"))
+            else:
+                out.append(CheckResult("holder_concentration", CheckStatus.PASS,
+                                       1.0, f"top-10 {t10:.0f}% distributed",
+                                       {"top10": t10, "top1": t1},
+                                       "rugcheck"))
+        else:
+            out.append(CheckResult("holder_concentration", CheckStatus.WARN, 0.3,
+                                   "holder evidence unavailable",
+                                   source="rugcheck"))
         return out
 
     # ------------------------------------------------------------------ #

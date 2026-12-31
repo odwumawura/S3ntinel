@@ -26,7 +26,8 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.config import load_config, normalize_entry_mode  # noqa: E402
-from src.db import DEFAULT_DB, get_risk, get_llm_state  # noqa: E402
+from src.db import (DEFAULT_DB, get_risk, get_llm_state,  # noqa: E402
+                    active_mode)
 from src.log import logger  # noqa: E402
 from src.stats import compute as compute_stats  # noqa: E402
 
@@ -200,7 +201,8 @@ def status_payload(conn: sqlite3.Connection) -> dict:
            / max(p.get("entry_price") or 1, 1e-12) - 1)
         for p in positions)
     return {
-        "mode": "live" if cfg.secrets.get("ALLOW_LIVE_TRADING") else "paper",
+        "mode": "live" if cfg.secrets.get("ALLOW_LIVE_TRADING") else (
+            "trial" if active_mode() == "trial" else "paper"),
         "entry_mode": normalize_entry_mode(
             cfg.secrets.get("BOT_ENTRY_MODE")
             or cfg.get("bot", "entry_mode", default="auto")),
@@ -241,25 +243,32 @@ def _llm_status_payload(conn, cfg, get_llm_state, _t) -> dict:
 # ---- shared payload builders (used by the local server AND the Vercel
 # serverless functions via api/_lib.py) ------------------------------------
 def json_payload(conn, path: str, qs: dict) -> dict:
+    # TRIAL LEDGER: a trial instance (BOT_TRIAL_MODE=1) shows only its own
+    # rows; the control instance shows only paper rows.
+    ledger = active_mode()
     if path == "/api/status":
         return status_payload(conn)
     if path == "/api/reports":
         limit = int((qs.get("limit") or ["60"])[0])
+        # reports are SHARED (both ledgers scan the same universe — no
+        # duplicated API load); trades/positions are ledger-filtered
         return {"reports": q(conn,
             "SELECT * FROM reports ORDER BY created_at DESC LIMIT ?", (limit,))}
     if path == "/api/positions":
         return {"positions": q(conn,
-            "SELECT * FROM positions WHERE closed=0 ORDER BY opened_at DESC")}
+            "SELECT * FROM positions WHERE closed=0 AND mode=? "
+            "ORDER BY opened_at DESC", (ledger,))}
     if path == "/api/trades":
         limit = int((qs.get("limit") or ["80"])[0])
         return {"trades": q(conn,
-            "SELECT * FROM trades ORDER BY opened_at DESC LIMIT ?", (limit,))}
+            "SELECT * FROM trades WHERE mode=? ORDER BY opened_at DESC "
+            "LIMIT ?", (ledger, limit))}
     if path == "/api/stats":
         starting = float(load_config().get(
             "risk", "starting_bankroll_usd", default=1000))
         days = (qs.get("days") or [None])[0]
         return {"stats": compute_stats(
-            conn, starting, days=int(days) if days else None)}
+            conn, starting, days=int(days) if days else None, mode=ledger)}
     if path == "/api/blacklist":
         return {"blacklist": q(conn,
             "SELECT * FROM blacklist WHERE until > ? ORDER BY until DESC",

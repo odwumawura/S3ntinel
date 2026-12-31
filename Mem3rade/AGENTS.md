@@ -61,6 +61,9 @@ deliberately unimplemented scaffold behind a hard guard.
 | telegram commands | `Notifier.poll_commands` + `Engine._handle_telegram_command` (drained in run_cycle + between sleep chunks) | `/status /positions /pause /resume /help`, owner-only (strict chat+from == configured chat id); ONE shared getUpdates offset (`_poll_updates`) for approval-waiter AND command drain — never two pollers; `/pause` blocks ENTRIES only (exits continue — NOT the kill switch); every handler exception is caught (bot never dies on a command) |
 | held-token guard | `engine._manage_one` stage 1d + `rugcheck.parse.has_rugged_flag` + config `exits.emergency_exit_on.held_guard*` | Solana-only; throttled `held_guard_recheck_seconds` (300) per trade_id; exits on LP drop ≥ `held_guard_lp_drop_pts` (20), RUGGED flag, active authorities, Token-2022 danger; **missing/failed RugCheck data is NOT evidence — hold**; creator rug HISTORY stays pre-entry-only (never trips the guard); throttle dicts `_guard_last_check`/`_guard_last_lp` must be initialized wherever `Engine.__new__` harnesses are built (tests) |
 | reports retention | `engine._prune_old_reports` on the `_daily_digest_if_new_day` UTC day roll | DELETE reports older than `bot.report_retention_days` (14 default, 0=off); trades/positions/risk_state NEVER pruned (experiment of record); runs once/day like the digest guard |
+| brutal cost stack | `paper_costs:` config + `paper.py::_extra_costs/_venue_fee/_mev_extra` | fills charge tx fees (per chain), ATA rent (Solana buys), failed-tx allowance, MEV extra (buys), venue fee table (CPMM fallback only — real Jupiter routes already include pool fees); entry costs stored on `positions.entry_costs_usd` and allocated proportionally on partial exits; EVERY cost flows into pnl_usd |
+| trial ledger | `BOT_TRIAL_MODE=1` + `TRIAL_*` env (second Vercel project) | `db.active_mode()` read per call; risk_state keys auto-prefixed `trial:` (set_risk/get_risk), rows stamped `mode='trial'`, stats/dashboard/API reads filtered; config profile applied in `load_config()`; the control instance NEVER sets these env vars; gate law: `scripts/gate_report.py` reports, NEVER enables |
+| DB backend pinning | `get_conn(path)` in src/db.py | EXPLICIT path → always local SQLite (tests); `BOT_DB_LOCAL=1` → process-wide local pin; ONLY bare `get_conn()` with TURSO_* env (or .env) goes cloud. Tests MUST use explicit paths or the pin — a leaked cloud connection in a test WRITES TO PRODUCTION |
 | paper fill costs | `src/execution/paper.py::_fill_costs` + `src/sources/jupiter.py` | Jupiter hosts change — client tries lite-api then legacy v6; real-quote path must NOT add dex fee (pool fees are inside the route) |
 | DB schema | `src/db.py` `_init` + the ALTER TABLE migration block | bump `docs/CHANGELOG.md`; never ship a breaking migration without the ALTER fallback |
 
@@ -153,7 +156,10 @@ python tests/test_scan_secrets.py                     # 10. secrets-in-docs scan
 python tests/test_held_guard.py                       # 11. held-token guard (LP/rug/authority exits, data-gap hold)
 python tests/test_telegram_commands.py                # 12. /pause /resume /status /positions (owner-only)
 python tests/test_retention.py                        # 13. reports retention pruning
-python bot.py --once                                  # 14. one REAL scan (hits live APIs)
+python tests/test_cost_stack.py                       # 14. brutal cost stack math + min-order gate
+python tests/test_trial_ledger.py                     # 15. trial ledger isolation (trial: prefix, mode rows)
+python tests/test_sentinel_checks.py                  # 16. holder evidence + unverified-blocks law
+python bot.py --once                                  # 17. one REAL scan (hits live APIs)
 # 4. config.get misuse scan (must print nothing):
 python - <<'EOF'
 import ast, pathlib

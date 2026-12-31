@@ -18,14 +18,20 @@ DEFAULT_DB = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "b
 
 def get_conn(path: str = None):
     """Returns the DB connection for the active backend:
-    - TURSO_DATABASE_URL + TURSO_AUTH_TOKEN set -> Turso (cloud, HTTP libsql)
-    - otherwise -> local SQLite file (default; the paper run of record).
-      BOT_DB_PATH env var overrides the local file (Vercel uses /tmp/bot.db).
+    - an EXPLICIT path argument always opens that local SQLite file (tests,
+      local tooling) — Turso env keys must never hijack a named test DB
+    - path=None (the cloud/engine default): TURSO_DATABASE_URL +
+      TURSO_AUTH_TOKEN set -> Turso (cloud, HTTP libsql); otherwise the
+      local SQLite file (BOT_DB_PATH env overrides; Vercel uses /tmp/bot.db)
     Schema init runs on both (idempotent CREATE IF NOT EXISTS + ALTERs)."""
+    explicit = path is not None
+    local_pin = os.environ.get("BOT_DB_LOCAL", "").strip() == "1"
     path = path or os.environ.get("BOT_DB_PATH") or DEFAULT_DB
-    turso_url = os.environ.get("TURSO_DATABASE_URL", "").strip()
-    turso_token = os.environ.get("TURSO_AUTH_TOKEN", "").strip()
-    if not turso_url:
+    turso_url = "" if (explicit or local_pin) else os.environ.get(
+        "TURSO_DATABASE_URL", "").strip()
+    turso_token = "" if (explicit or local_pin) else os.environ.get(
+        "TURSO_AUTH_TOKEN", "").strip()
+    if not turso_url and not explicit and not local_pin:
         from dotenv import load_dotenv
         load_dotenv(os.path.join(os.path.dirname(os.path.dirname(__file__)), ".env"))
         turso_url = os.environ.get("TURSO_DATABASE_URL", "").strip()
@@ -94,6 +100,7 @@ def _init(conn: sqlite3.Connection) -> None:
         "ALTER TABLE positions ADD COLUMN liq_at_entry REAL DEFAULT 0",
         "ALTER TABLE positions ADD COLUMN watch_wallet TEXT DEFAULT ''",
         "ALTER TABLE positions ADD COLUMN watch_wallet_since REAL DEFAULT 0",
+        "ALTER TABLE positions ADD COLUMN entry_costs_usd REAL DEFAULT 0",
     ):
         try:
             conn.execute(stmt)
@@ -142,18 +149,25 @@ def save_position(conn: sqlite3.Connection, p: Position) -> None:
     conn.execute(
         """INSERT OR REPLACE INTO positions
            (trade_id,chain,address,symbol,size_usd,entry_price,current_price,
-            tp_hit,stop_loss_price,trailing_peak,break_even,strategy,opened_at,mode)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            tp_hit,stop_loss_price,trailing_peak,break_even,strategy,opened_at,mode,
+            entry_costs_usd)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (p.trade_id, p.chain.value, p.address, p.symbol, p.size_usd,
          p.entry_price, p.current_price, json.dumps(p.tp_hit),
          p.stop_loss_price, p.trailing_peak, int(p.break_even),
-         p.strategy, p.opened_at, p.mode),
+         p.strategy, p.opened_at, p.mode, float(p.entry_costs_usd)),
     )
     conn.commit()
 
 
-def get_open_positions(conn: sqlite3.Connection) -> List[Dict]:
-    rows = conn.execute("SELECT * FROM positions WHERE closed=0").fetchall()
+def get_open_positions(conn: sqlite3.Connection,
+                       mode: Optional[str] = None) -> List[Dict]:
+    if mode:
+        rows = conn.execute(
+            "SELECT * FROM positions WHERE closed=0 AND mode=? ORDER BY opened_at",
+            (mode,)).fetchall()
+    else:
+        rows = conn.execute("SELECT * FROM positions WHERE closed=0").fetchall()
     return [dict(r) for r in rows]
 
 
@@ -189,14 +203,32 @@ def is_blacklisted(conn: sqlite3.Connection, chain: Chain, address: str) -> Opti
 def set_risk(conn: sqlite3.Connection, key: str, value: float) -> None:
     conn.execute(
         "INSERT OR REPLACE INTO risk_state (key,value,updated_at) VALUES (?,?,?)",
-        (key, value, time.time()),
+        (_risk_key(key), value, time.time()),
     )
     conn.commit()
 
 
 def get_risk(conn: sqlite3.Connection, key: str, default: float = 0.0) -> float:
-    row = conn.execute("SELECT value FROM risk_state WHERE key=?", (key,)).fetchone()
+    row = conn.execute("SELECT value FROM risk_state WHERE key=?",
+                       (_risk_key(key),)).fetchone()
     return row["value"] if row else default
+
+
+# ------------------------------------------------------------------ #
+# TRIAL LEDGER (docs/IMPROVEMENTS.md live-trial plan): when BOT_TRIAL_MODE=1
+# the instance writes a SEPARATE ledger into the SAME database — every
+# risk_state key is prefixed "trial:" and every trade/position row gets
+# mode='trial'. The control ($1k paper) instance stays untouched because it
+# never sets that env. active_mode() is read per call (no caching) so tests
+# can switch ledgers in-process.
+# ------------------------------------------------------------------ #
+def active_mode() -> str:
+    return "trial" if os.environ.get("BOT_TRIAL_MODE", "").strip() == "1" \
+        else "paper"
+
+
+def _risk_key(key: str) -> str:
+    return f"trial:{key}" if active_mode() == "trial" else key
 
 
 def set_llm_state(conn: sqlite3.Connection, state: str, reason: str,

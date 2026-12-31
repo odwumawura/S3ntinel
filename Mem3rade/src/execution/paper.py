@@ -11,7 +11,7 @@ import uuid
 from typing import Dict, List, Optional
 
 from ..config import Config
-from ..db import get_conn, get_open_positions, save_position, save_trade
+from ..db import active_mode, get_conn, get_open_positions, save_position, save_trade
 from ..log import logger
 from ..models import Chain, Position, TokenCandidate, Trade
 
@@ -92,7 +92,8 @@ class PaperBroker:
 
     # ---------------- fills ---------------- #
     def _fill_costs(self, value_usd: float, token_address: str,
-                    chain: Chain, liquidity_usd: float) -> tuple[float, float]:
+                    chain: Chain, liquidity_usd: float,
+                    strategy: str = "") -> tuple[float, float]:
         """Returns (slippage_pct, dex_fee_pct) for a fill of `value_usd`.
         Solana with real quotes: Jupiter's route price impact for the
         equivalent SOL value; pool fees are inside the route so fee=0.
@@ -110,26 +111,76 @@ class PaperBroker:
         slip = estimate_slippage_pct(
             value_usd, liquidity_usd, self.slippage_overhead_pct,
             self.slippage_impact_multiplier, self.slippage_pct)
-        return slip, self.dex_fee_pct
+        return slip, self._venue_fee(strategy)
+
+    def _venue_fee(self, strategy: str) -> float:
+        """Venue-aware fallback fee (docs/IMPROVEMENTS.md cost stack):
+        pump.fun bonding-curve swaps cost ~1%/side; generic AMM routes
+        ~0.5%. Only used when no real Jupiter route exists (the route's
+        impact already includes pool fees)."""
+        pc = self.config.get("paper_costs", default={}) or {}
+        table = pc.get("venue_fee_pct", {}) or {}
+        try:
+            return float(table.get(strategy, table.get("default", self.dex_fee_pct)))
+        except (TypeError, ValueError):
+            return self.dex_fee_pct
+
+    def _extra_costs(self, chain: Chain, is_buy: bool) -> float:
+        """Network + mechanics costs the swap route NEVER includes
+        (the money-eaters, docs/IMPROVEMENTS.md 'brutal cost stack'):
+        - chain tx fee (priority tip incl.) per fill
+        - ATA rent on every Solana buy (~0.002 SOL; recoverable in
+          theory, charged here anyway = conservative)
+        - failed-tx allowance: some txs pay fees and confirm nothing
+        """
+        pc = self.config.get("paper_costs", default={}) or {}
+        ch = chain.value if hasattr(chain, "value") else str(chain)
+        try:
+            tx_fee = float((pc.get("chain_tx_fee_usd", {}) or {}).get(ch, 0.0))
+        except (TypeError, ValueError):
+            tx_fee = 0.0
+        try:
+            fail_rate = min(max(float(pc.get("failed_tx_rate", 0.0)), 0.0), 1.0)
+        except (TypeError, ValueError):
+            fail_rate = 0.0
+        cost = tx_fee * (1.0 + fail_rate)
+        if is_buy and ch == "solana":
+            try:
+                cost += float(pc.get("ata_rent_usd", 0.0))
+            except (TypeError, ValueError):
+                pass
+        return round(cost, 4)
+
+    def _mev_extra(self) -> float:
+        """Extra buy-side price impact for sandwich/MEV exposure beyond
+        the route quote (the quote is what OTHERS saw, not what we get)."""
+        pc = self.config.get("paper_costs", default={}) or {}
+        try:
+            return float(pc.get("mev_extra_pct", 0.0))
+        except (TypeError, ValueError):
+            return 0.0
 
     def buy(self, c: TokenCandidate, size_usd: float, strategy: str = "") -> Trade:
         slip, fee = self._fill_costs(size_usd, c.address, c.chain,
-                                     c.liquidity_usd)
+                                     c.liquidity_usd, strategy)
+        slip += self._mev_extra()            # MEV hits the BUY side
         fill_price = c.price_usd * (1 + (slip + fee) / 100)
         qty = (size_usd * (1 - fee / 100)) / fill_price
-        logger.info("PAPER BUY %s %.2f USD @ %.10f slip=%.2f%% fee=%.2f%% (%s)",
-                    c.symbol, size_usd, fill_price, slip, fee,
-                    "jupiter-quote" if fee == 0 else "cpmm-model")
+        extra = self._extra_costs(c.chain, is_buy=True)
+        logger.info("PAPER BUY %s %.2f USD @ %.10f slip=%.2f%% fee=%.2f%% "
+                    "netcost=%.2f (%s)", c.symbol, size_usd, fill_price, slip,
+                    fee, extra, "jupiter-quote" if fee == 0 else "cpmm-model")
         t = Trade(
             id=uuid.uuid4().hex[:12], chain=c.chain, address=c.address,
             symbol=c.symbol, side="buy", size_usd=size_usd, price_usd=fill_price,
-            strategy=strategy, mode="paper",
+            strategy=strategy, mode=active_mode(),
         )
         save_trade(self.conn, t)
         pos = Position(
             trade_id=t.id, chain=c.chain, address=c.address, symbol=c.symbol,
             size_usd=size_usd, entry_price=fill_price, current_price=c.price_usd,
-            stop_loss_price=0.0, strategy=strategy, mode="paper",
+            stop_loss_price=0.0, strategy=strategy, mode=active_mode(),
+            entry_costs_usd=extra,
         )
         save_position(self.conn, pos)
         return t
@@ -148,16 +199,28 @@ class PaperBroker:
         est_sell_value = remaining_usd * fraction * (
             price_usd / max(entry_price, 1e-12))
         slip, fee = self._fill_costs(est_sell_value, pos["address"],
-                                     Chain(pos["chain"]), liquidity_usd)
+                                     Chain(pos["chain"]),
+                                     liquidity_usd, pos.get("strategy", ""))
         sell_usd = remaining_usd * fraction
         exit_price = price_usd * (1 - (slip + fee) / 100)
-        pnl_usd = sell_usd * (exit_price / entry_price - 1)
+        # ---- brutal cost stack on the PnL line ----
+        # entry costs (tx fee + rent + failed-tx allowance) were charged once
+        # at entry; allocate proportionally to the share of the ORIGINAL
+        # position this sell closes. Exit costs are per sell event (every
+        # sell is its own tx). Both hit the bankroll, like real trading.
+        share_of_original = (1 - (pos.get("sold_fraction") or 0.0)) * fraction
+        if fraction >= 0.999:                       # full close: everything left
+            share_of_original = 1 - (pos.get("sold_fraction") or 0.0)
+        entry_alloc = float(pos.get("entry_costs_usd") or 0.0) * share_of_original
+        exit_cost = self._extra_costs(Chain(pos["chain"]), is_buy=False)
+        pnl_usd = (sell_usd * (exit_price / entry_price - 1)
+                   - entry_alloc - exit_cost)
         t = Trade(
             id=uuid.uuid4().hex[:12], chain=Chain(pos["chain"]),
             address=pos["address"], symbol=pos["symbol"], side="sell",
             size_usd=sell_usd, price_usd=exit_price, pnl_usd=pnl_usd,
             status="closed", closed_at=time.time(), exit_reason=reason,
-            strategy=pos.get("strategy", ""), mode="paper",
+            strategy=pos.get("strategy", ""), mode=active_mode(),
         )
         save_trade(self.conn, t)
         # `fraction` is of the REMAINING position; convert to of-original
@@ -172,6 +235,7 @@ class PaperBroker:
                 "UPDATE positions SET closed=1, closed_at=?, exit_reason=? "
                 "WHERE trade_id=?", (time.time(), reason, trade_id))
         self.conn.commit()
-        logger.info("PAPER SELL %s %.2f USD @ %.10f pnl=%.2f (%s)",
-                    pos["symbol"], sell_usd, exit_price, pnl_usd, reason)
+        logger.info("PAPER SELL %s %.2f USD @ %.10f pnl=%.2f "
+                    "(netcost=%.2f, %s)", pos["symbol"], sell_usd, exit_price,
+                    pnl_usd, entry_alloc + exit_cost, reason)
         return t

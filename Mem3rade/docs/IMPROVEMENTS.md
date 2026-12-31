@@ -143,6 +143,53 @@ the trailing window; one token's run ≠ sustained edge. Recommendation:
 let it keep printing at 1-min; if the gate still holds after AINN stops
 dominating the trailing window, start the <$100 trial per the plan above.
 
+## Trial build SHIPPED (2026-12-31) — brutal costs + $100 ledger + S3ntinel checks
+
+User directive: "give it 100 dollars and add more checks… add gas fees,
+slippage and all other money eating factors… let's see if it will blow the
+money or be profitable." Built same day:
+
+1. **Brutal cost stack** (`paper_costs:` block + `paper.py`) — fills now
+   charge what the swap route NEVER includes: chain tx fee per fill
+   (Solana $0.25 incl. priority tip; base $0.10 / eth $3 / bsc $0.20),
+   ATA rent on every Solana buy ($0.30, charged though theoretically
+   recoverable), failed-tx allowance (5% of txs pay for nothing),
+   buy-side MEV extra impact (+0.30% beyond the quoted route), venue-aware
+   fallback fees (bonding_curve/migration 1%, default 0.5%). Entry costs
+   are stored on the position (`entry_costs_usd`) and allocated
+   proportionally across partial exits; every sell pays its own tx fee.
+   ALL of it flows into `pnl_usd` → the bankroll bleeds like real money.
+2. **Min-order law** (S3ntinel Project-1): entries below
+   `risk.min_order_usd` ($10) are refused — "fees would eat it".
+3. **S3ntinel-derived checks** (`safety:` + checker):
+   - holder/creator concentration evidence from RugCheck topHolders
+     (fraction-shaped values scaled; top10 ≥ `top10_block_pct` 75 → FAIL,
+     ≥ 55 or top1 ≥ 20 → WARN, unavailable → WARN);
+   - **"unverified blocks" law**: an unknown exit route (no Jupiter quote)
+     is no longer heuristically passable — `safety.require_sell_route`:
+     off | warn (control default) | **block** (trial sets via
+     TRIAL_STRICT_CHECKS=1).
+4. **TRIAL LEDGER** — a second Vercel project from the SAME repo with
+   `BOT_TRIAL_MODE=1` runs a fully separate $100 ledger inside the same
+   Turso DB: every risk_state key auto-prefixed `trial:` (bankroll, kill
+   switch, streaks, cooldowns — zero shared state), trades/positions
+   stamped `mode='trial'`, stats/dashboard/trades API filtered. Profile
+   via env: TRIAL_STARTING_BANKROLL=100, TRIAL_RISK_PER_TRADE_PCT=6,
+   TRIAL_MAX_POSITION_PCT=20 (→ ~$20 positions), TRIAL_MAX_OPEN_POSITIONS=3,
+   TRIAL_STRICT_CHECKS=1. The control instance never sets these and is
+   byte-for-byte unchanged in behavior.
+5. **`scripts/gate_report.py`** — S3ntinel gate.py law instrumented:
+   epoch-aware (set `--set-epoch` once the cost stack is live; pre-epoch
+   trades don't count), 14-day minimum, 50-100 closed trades, positive
+   expectancy AFTER costs, PF ≥ 1.15. Instrumentation ONLY — it can never
+   enable live trading; owner approval stays a separate act.
+
+**Deploying the trial instance (user, Vercel dashboard):** import the same
+repo as a second project → env: BOT_TRIAL_MODE=1 + the five TRIAL_* vars +
+the same DEEPSEEK/TELEGRAM/HELIUS/RUGCHECK/TURSO/CRON_SECRET values → add
+its /api/cron-run URL to cron-job.org (1/min). Paper runs the trial until
+the wallet-funding step, which stays a manual owner act.
+
 ## Platform capacity (free tier, measured assumptions)
 
 | Resource | Limit | Our use | Verdict |

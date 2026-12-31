@@ -114,6 +114,35 @@ def normalize_entry_mode(raw: str) -> str:
 def load_config(yaml_path: str = None, env_path: str = None) -> Config:
     global _cfg
     _cfg = Config(yaml_path, env_path)
+    # TRIAL LEDGER profile (docs/IMPROVEMENTS.md live-trial plan): the trial
+    # Vercel project sets BOT_TRIAL_MODE=1 + TRIAL_* env vars — same repo,
+    # same Turso DB, but a $100 micro-bankroll with concentrated sizing and
+    # (optionally) stricter safety checks. The control instance never sets
+    # these and keeps its exact behavior.
+    import os as _os
+    if _os.environ.get("BOT_TRIAL_MODE", "").strip() == "1":
+        from .db import active_mode
+        trial_patch: Dict[str, Any] = {"risk": {}, "safety": {}}
+        r = trial_patch["risk"]
+        r["mode"] = "paper"                       # trial is ALWAYS paper until
+                                                  # ALLOW_LIVE_TRADING flow
+        if _os.environ.get("TRIAL_STARTING_BANKROLL"):
+            r["starting_bankroll_usd"] = float(
+                _os.environ["TRIAL_STARTING_BANKROLL"])
+        if _os.environ.get("TRIAL_RISK_PER_TRADE_PCT"):
+            r["risk_per_trade_pct"] = float(
+                _os.environ["TRIAL_RISK_PER_TRADE_PCT"])
+        if _os.environ.get("TRIAL_MAX_POSITION_PCT"):
+            r["max_position_pct"] = float(
+                _os.environ["TRIAL_MAX_POSITION_PCT"])
+        if _os.environ.get("TRIAL_MAX_OPEN_POSITIONS"):
+            r["max_open_positions"] = int(
+                _os.environ["TRIAL_MAX_OPEN_POSITIONS"])
+        if _os.environ.get("TRIAL_STRICT_CHECKS", "").strip() == "1":
+            # S3ntinel law: unverified means blocked at every gate
+            trial_patch["safety"]["require_sell_route"] = "block"
+        _cfg.override(trial_patch)
+        logger.info("TRIAL ledger profile active (mode=%s)", active_mode())
     logger.debug("config loaded: chains=%s mode=%s",
                  _cfg.get("bot", "chains"), _cfg.get("risk", "mode"))
     return _cfg

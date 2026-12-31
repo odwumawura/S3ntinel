@@ -64,5 +64,8 @@ class HoneypotChecker:
             # Jupiter couldn't quote (likely pre-graduation) -> heuristic
             only_buys = (c.sells_5m + c.sells_1h) == 0 and (c.buys_5m + c.buys_1h) > 5
             return {"honeypot": only_buys, "method": "dex_heuristic",
-                    "only_buys": only_buys}
+                    "only_buys": only_buys,
+                    # S3ntinel probes law: exit is UNKNOWN here (no route).
+                    # unknown must be able to BLOCK, not pass silently.
+                    "route_unknown": True}
         return {"honeypot": False, "method": "goplus", "skipped": True}

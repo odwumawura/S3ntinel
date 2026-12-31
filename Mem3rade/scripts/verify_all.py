@@ -32,6 +32,9 @@ TESTS = [
     "tests/test_held_guard.py",
     "tests/test_telegram_commands.py",
     "tests/test_retention.py",
+"tests/test_cost_stack.py",
+"tests/test_trial_ledger.py",
+"tests/test_sentinel_checks.py",
 ]
 
 AST_SCAN = r'''

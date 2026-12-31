@@ -91,4 +91,26 @@ class RugCheckClient:
                        "non-transferable", "nontransferable", "pausable",
                        "default account state")
         out["token_2022_danger"] = any(k in n for n in names for k in _DANGER_EXT)
+        # Holder/creator evidence (S3ntinel probes law): RugCheck's detailed
+        # report carries topHolders — concentration is the classic insider
+        # dump setup. Values arrive fraction-shaped sometimes (0.12 = 12%),
+        # scale when everything looks like a fraction.
+        holders = report.get("topHolders") or []
+        pcts = []
+        for h in holders:
+            try:
+                p = float(h.get("pct") or 0)
+            except (TypeError, ValueError):
+                continue
+            pcts.append(p * 100.0 if p <= 1.0 else p)
+        if pcts:
+            pcts.sort(reverse=True)
+            out["holders_verified"] = True
+            out["top1_holder_pct"] = round(pcts[0], 2)
+            out["top10_holder_pct"] = round(sum(pcts[:10]), 2)
+            creator = report.get("creator")
+            out["creator_in_top10"] = bool(creator) and any(
+                (h.get("owner") == creator) for h in holders[:10])
+        else:
+            out["holders_verified"] = False
         return out

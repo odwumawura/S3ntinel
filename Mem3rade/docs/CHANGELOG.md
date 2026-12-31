@@ -2,6 +2,36 @@
 
 Format: keep-an-ansible-style, newest first. Dates are UTC.
 
+## Unreleased (2026-12-31) — brutal cost stack, $100 trial ledger, S3ntinel checks
+
+### Added
+- **Brutal cost stack** (`paper_costs:` in config.yaml): per-fill chain tx
+  fees (Solana $0.25 / base $0.10 / eth $3 / bsc $0.20), ATA rent on Solana
+  buys, 5% failed-tx allowance, buy-side MEV +0.30%, venue fee table for
+  the CPMM fallback path. Entry costs persist on positions
+  (`entry_costs_usd`, ALTER-migrated) and are allocated proportionally
+  across partial exits; each sell pays its own exit fee. Everything hits
+  `pnl_usd` — the paper bankroll now bleeds exactly like real money.
+- **Min-order law**: `risk.min_order_usd` (10) — fee-eaten sizes refused.
+- **Trial ledger** (`BOT_TRIAL_MODE=1`): fully isolated $100 sub-ledger in
+  the same Turso DB (risk_state keys auto-prefixed `trial:`, rows stamped
+  `mode='trial'`, reads filtered); `TRIAL_*` env profile (bankroll 100,
+  risk 6%, position cap 20%, max 3 open, strict checks). Second Vercel
+  project = the trial bot; control untouched.
+- **S3ntinel-derived checks**: RugCheck topHolders concentration
+  (top10 ≥75 FAIL / ≥55 or top1 ≥20 WARN / unavailable WARN) and the
+  "unverified blocks" law (`safety.require_sell_route`: unknown exit route
+  ⇒ block in strict/trial mode, warn in control).
+- **scripts/gate_report.py**: epoch-aware micro-live pilot gate report
+  (14d / 50-100 trades / positive expectancy after costs / PF ≥ 1.15) —
+  instrumentation only, enables nothing.
+- **DB isolation law**: explicit `get_conn(path)` always opens that local
+  file; `BOT_DB_LOCAL=1` pins a process local (tests) — Turso env keys can
+  no longer hijack named test DBs after the .env gained TURSO_* keys.
+- Tests: +3 suites (cost_stack 7, trial_ledger 5, sentinel_checks 6) →
+  **16 suites** in CI + verify_all, ALL PASS. test_vercel_app/test_copilot
+  hardened against env leakage (BOT_DB_LOCAL pin, BOT_ENTRY_MODE pop).
+
 ## Unreleased (2026-12-29, later still) — held-token guard, Telegram commands, retention
 
 ### Added

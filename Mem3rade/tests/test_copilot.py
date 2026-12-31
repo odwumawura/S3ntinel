@@ -21,6 +21,12 @@ from src.llm.engine import NarrativeEngine        # noqa: E402
 
 cfg = load_config()   # singleton — mutate the same object (convention)
 cfg.override({"risk": {"mode": "paper", "use_real_quotes": False}})
+# yaml-driven mode tests: the env var (dashboard/.env) overrides yaml by
+# design — pin it off so set_mode() below is actually consulted
+os.environ.pop("BOT_ENTRY_MODE", None)
+os.environ.pop("BOT_COPILOT_WAIT_SECONDS", None)
+cfg.secrets.pop("BOT_ENTRY_MODE", None)
+cfg.secrets.pop("BOT_COPILOT_WAIT_SECONDS", None)
 
 TEST_DB = "data/test_copilot.db"
 if os.path.exists(TEST_DB):
@@ -100,7 +106,9 @@ eng.notifier = stub
 r = FakeReport()
 eng._enter(cand("ApprovedMint11111111111111111111111111111", symbol="APPR"),
            r)
-assert len(stub.cards) == 1 and stub.waits[0][1] == 45
+assert len(stub.cards) == 1 and stub.waits[0][1] == 45, \
+    (len(stub.cards), stub.waits, os.environ.get("BOT_COPILOT_WAIT_SECONDS"),
+     cfg.get("bot", "copilot_wait_seconds", default=None))
 card = stub.cards[0][0]
 assert card["symbol"] == "APPR" and card["stop_loss_pct"] == -30 \
     and card["tps"] == [100, 200] and card["trail_pct"] == 25

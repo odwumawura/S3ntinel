@@ -155,3 +155,5 @@ class Position:
     strategy: str = ""
     opened_at: float = field(default_factory=time.time)
     mode: str = "paper"
+    entry_costs_usd: float = 0.0    # tx fees + rent charged at entry (real
+                                    # money eaten before any price move)

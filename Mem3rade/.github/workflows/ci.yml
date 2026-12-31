@@ -48,6 +48,9 @@ jobs:
           python tests/test_held_guard.py
           python tests/test_telegram_commands.py
           python tests/test_retention.py
+python tests/test_cost_stack.py
+python tests/test_trial_ledger.py
+python tests/test_sentinel_checks.py
 
       - name: Config.get misuse scan (positional defaults)
         run: |
