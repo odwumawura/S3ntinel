@@ -31,7 +31,6 @@ from src.db import (get_risk, get_llm_state,  # noqa: E402
 from src.log import logger  # noqa: E402
 from src.stats import compute as compute_stats  # noqa: E402
 
-DB_PATH = DEFAULT_DB
 
 # --- key setup -------------------------------------------------------------
 # Fields shown on /setup. Blank input = leave unchanged; the "clear" checkbox
