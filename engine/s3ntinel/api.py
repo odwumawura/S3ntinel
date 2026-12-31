@@ -531,7 +531,10 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
         elif self.path == "/api/sniper/hunt":
             try:
                 from s3ntinel.modes.sniper.hunter import hunt_safe_memecoins
-                safe = hunt_safe_memecoins()
+                # Full passing pool (hunter audits <=8), momentum-
+                # ordered; SAFE filter below then keeps dashboard
+                # top 5 undiluted by cautious rows.
+                safe = hunt_safe_memecoins(max_results=8)
                 # Owner: show only proper (SAFE) coins in the hunt —
                 # CAUTION/RISKY/CRITICAL_RUG filtered out here so the
                 # dashboard top 5 is never diluted. (Telegram radar
@@ -540,6 +543,20 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                         if str(getattr(t, "risk_level", "")).upper() == "SAFE"]
                 self._set_headers(200)
                 self.wfile.write(json.dumps({"hunted_tokens": [t.to_dict() for t in safe]}).encode("utf-8"))
+            except Exception as e:
+                self._set_headers(500)
+                self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+
+        elif self.path == "/api/sniper/trending":
+            # Trending view (owner: two hunts): DexScreener source
+            # order, audited + risk-labelled, honeypots excluded by
+            # the hunter. Deliberately NO SAFE filter and NO momentum
+            # sort here — that is /api/sniper/hunt's job (profit hunt).
+            try:
+                from s3ntinel.modes.sniper.hunter import hunt_trending_tokens
+                trending = hunt_trending_tokens()
+                self._set_headers(200)
+                self.wfile.write(json.dumps({"trending_tokens": [t.to_dict() for t in trending]}).encode("utf-8"))
             except Exception as e:
                 self._set_headers(500)
                 self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))

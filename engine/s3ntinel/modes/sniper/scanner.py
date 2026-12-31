@@ -59,6 +59,18 @@ class TokenAuditReport:
     # detectors gate on market cap, not fdv. None when absent;
     # the detector adapter falls back to fdv_usd.
     market_cap_usd: float | None = None
+    # Profit-hunt momentum inputs (DexScreener pair priceChange /
+    # volume / txns at h1+h6+h24). None = absent from the payload
+    # (unknown, never guessed). momentum_score is the capped
+    # composite the hunter ranks by; None when no momentum input
+    # exists at all (ranked below every measured token).
+    price_change_6h_pct: float | None = None
+    price_change_24h_pct: float | None = None
+    volume_1h_usd: float | None = None
+    volume_6h_usd: float | None = None
+    buys_1h: int | None = None
+    sells_1h: int | None = None
+    momentum_score: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -77,6 +89,50 @@ def _str_or(value: Any, default: str) -> str:
         return default
     text = str(value)
     return text if text else default
+
+
+def _finite_num(v: Any) -> bool:
+    return (isinstance(v, (int, float)) and not isinstance(v, bool)
+            and math.isfinite(float(v)))
+
+
+def compute_momentum(price_change_1h_pct: Any = None,
+                     price_change_6h_pct: Any = None,
+                     price_change_24h_pct: Any = None,
+                     volume_1h_usd: Any = None,
+                     volume_24h_usd: Any = None,
+                     buys_1h: Any = None,
+                     sells_1h: Any = None) -> float | None:
+    """Momentum composite for profit-hunt ranking (owner: safety
+    gates, momentum orders). Price trend dominates (h1/h6/h24
+    renormalized over whichever are present, each capped so one
+    vertical candle can't swamp the score); 1h volume pace vs the
+    24h average and 1h buy pressure adjust. Every input optional:
+    missing/non-finite components drop out, and no usable input at
+    all returns None — unknown momentum, ranked last, never guessed.
+    """
+    weighted: list[tuple[float, float]] = []
+    for v, w, lo, hi in ((price_change_1h_pct, 0.5, -60.0, 120.0),
+                         (price_change_6h_pct, 0.3, -80.0, 200.0),
+                         (price_change_24h_pct, 0.2, -90.0, 300.0)):
+        if _finite_num(v):
+            weighted.append((max(lo, min(hi, float(v))), w))
+    score = 0.0
+    seen = bool(weighted)
+    if weighted:
+        total_w = sum(w for _, w in weighted)
+        score += sum(v * w for v, w in weighted) / total_w
+    if _finite_num(volume_1h_usd) and _finite_num(volume_24h_usd) \
+            and float(volume_24h_usd) > 0:
+        ratio = (float(volume_1h_usd) * 24.0) / float(volume_24h_usd)
+        score += max(-15.0, min(30.0, (ratio - 1.0) * 15.0))
+        seen = True
+    if _finite_num(buys_1h) and _finite_num(sells_1h):
+        total = float(buys_1h) + float(sells_1h)
+        if total > 0:
+            score += ((float(buys_1h) / total) - 0.5) * 30.0
+            seen = True
+    return round(score, 1) if seen else None
 
 
 def scan_onchain_token(token_address: str) -> TokenAuditReport:
@@ -144,6 +200,19 @@ def scan_onchain_token(token_address: str) -> TokenAuditReport:
     sells_5m = int(_sells5) if _sells5 is not None else None
     volume_5m_usd = _opt_float((best_pair.get("volume") or {}).get("h5"))
     price_change_1h_pct = _opt_float((best_pair.get("priceChange") or {}).get("h1"))
+    # Profit-hunt momentum inputs (same pair payload).
+    price_change_6h_pct = _opt_float((best_pair.get("priceChange") or {}).get("h6"))
+    price_change_24h_pct = _opt_float((best_pair.get("priceChange") or {}).get("h24"))
+    volume_1h_usd = _opt_float((best_pair.get("volume") or {}).get("h1"))
+    volume_6h_usd = _opt_float((best_pair.get("volume") or {}).get("h6"))
+    _txns1 = (best_pair.get("txns") or {}).get("h1") or {}
+    _buys1 = _opt_float(_txns1.get("buys"))
+    _sells1 = _opt_float(_txns1.get("sells"))
+    buys_1h = int(_buys1) if _buys1 is not None else None
+    sells_1h = int(_sells1) if _sells1 is not None else None
+    momentum_score = compute_momentum(
+        price_change_1h_pct, price_change_6h_pct, price_change_24h_pct,
+        volume_1h_usd, volume_24h, buys_1h, sells_1h)
     market_cap_usd = _opt_float(best_pair.get("marketCap"))
     pair_age_seconds = None
     _created_ms = _opt_float(best_pair.get("pairCreatedAt"))
@@ -354,4 +423,11 @@ def scan_onchain_token(token_address: str) -> TokenAuditReport:
         price_change_1h_pct=price_change_1h_pct,
         pair_age_seconds=pair_age_seconds,
         market_cap_usd=market_cap_usd,
+        price_change_6h_pct=price_change_6h_pct,
+        price_change_24h_pct=price_change_24h_pct,
+        volume_1h_usd=volume_1h_usd,
+        volume_6h_usd=volume_6h_usd,
+        buys_1h=buys_1h,
+        sells_1h=sells_1h,
+        momentum_score=momentum_score,
     )

@@ -80,6 +80,7 @@ export const api = {
   sniperApprove: (address, amount_usd) => post('/api/sniper/approve', { address, amount_usd }),
   sniperExecute: (payload) => post('/api/sniper/execute', payload),
   hunt: () => get('/api/sniper/hunt'),
+  trending: () => get('/api/sniper/trending'),
 
   killSwitch: (enabled) => post('/api/kill-switch', { enabled }),
   panicExit: () => post('/api/panic-exit', {}),

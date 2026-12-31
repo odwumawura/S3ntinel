@@ -1306,3 +1306,40 @@ emitters now stamp symbol/stake so future rows are identifiable
 (legacy meme exits show a labelled fallback). Also fixed a latent
 crash: Journal's ReflectionCard used ErrorNote without importing
 it. Suite 573 OK.
+
+### Profit hunt: safety gates, momentum orders (2026-12-31 night)
+
+Owner asked what the meme hunt is for — trending, safe, or
+profitable — and chose profit hunt: rank by real momentum among
+safety-passing tokens. The scanner now records DexScreener pair
+momentum (price change h1/h6/h24, 1h volume vs 24h pace, 1h buy
+pressure) and folds it into a capped `momentum_score` (price
+trend renormalized over present components; missing/non-finite
+inputs drop out; no inputs -> None = unknown, ranked last, never
+guessed). The hunter keeps its absolute safety gates (honeypot
+out, risk >35 out, liquidity <$8k out) but sorts survivors by
+momentum descending instead of safest-first, so movers surface
+and dumpers sink. The dashboard endpoint requests the full
+passing pool (max_results=8) before its SAFE filter so the
+top-5 stays full of SAFE movers; hunt rows show a momentum chip
+(score + 1h %). The sniper worker shares the hunter (its top-3
+SAFE gem alerts now also follow momentum; its stricter gates
+unchanged). Copy says plainly that momentum is not a profit
+promise. Suite 584 OK.
+
+### Two hunts: Profit hunt + Trending tabs (2026-12-31 night)
+
+Owner: "Can we have two then?? Trending and then this new one."
+The Memes hunt section is now "Meme hunt" with two tabs sharing
+one row component. Profit hunt (default, auto-loads) is unchanged
+from the previous entry: SAFE-only, momentum-ranked. Trending is
+the opposite lens: DexScreener's hot list in source order (boosted
+rank, then newest), each token still audited so its risk chip is
+honest, but no momentum sort and no risk/liquidity gates —
+CAUTION-and-worse rows show, labelled, for the user to judge. The
+one shared hard line: confirmed honeypots (failed sell-sim) are
+excluded in both views via new `hunt_trending_tokens` +
+`/api/sniper/trending` (order preserved with executor.map; no
+SAFE filter on that endpoint). Trending loads lazily on first tab
+open (fresh audits), has no backup source, and its copy says the
+order is DexScreener's, not ours. Suite 587 OK.
