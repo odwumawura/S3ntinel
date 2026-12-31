@@ -576,5 +576,74 @@ class TestLLMBoundary(unittest.TestCase):
                 self.assertNotIn(token, source, f"{name} must not reference {token}")
 
 
+class TestMemeAutoEntryDecision(unittest.TestCase):
+    """Bounded Autonomous meme auto-entry lane (owner, 2026-12-31):
+    every hard limit is independent; any breach denies and the caller
+    falls back to human approval. Unknowns deny (fail-closed)."""
+
+    def _base(self, **over):
+        kw = dict(
+            operating_mode="autonomous",
+            effective_mode="paper",
+            kill_switch=False,
+            meme_enabled=True,
+            has_active_moonbag=False,
+            risk_score=10,
+            liquidity_usd=50_000.0,
+            auto_entries_today=0,
+            auto_exposure_today_usd=0.0,
+            realized_meme_losses_today_usd=0.0,
+        )
+        kw.update(over)
+        return op.meme_auto_entry_decision(**kw)
+
+    def test_all_limits_pass_allows_fixed_size(self):
+        d = self._base()
+        self.assertTrue(d["allowed"], d["reasons"])
+        self.assertEqual(d["reasons"], [])
+        self.assertEqual(d["size_usd"], op.AUTO_MEME_SIZE_USD)
+
+    def test_each_limit_independently_denies(self):
+        cases = [
+            (dict(operating_mode="copilot"), op.REASON_AUTO_MODE),
+            (dict(operating_mode="expert"), op.REASON_AUTO_MODE),
+            (dict(effective_mode="live"), op.REASON_AUTO_LIVE),
+            (dict(kill_switch=True), op.REASON_AUTO_KILL),
+            (dict(meme_enabled=False), op.REASON_AUTO_TYPE_DISABLED),
+            (dict(has_active_moonbag=True), op.REASON_AUTO_SLOT),
+            (dict(risk_score=26), op.REASON_AUTO_RISK),
+            (dict(risk_score=None), op.REASON_AUTO_RISK),
+            (dict(liquidity_usd=9_999.0), op.REASON_AUTO_LIQUIDITY),
+            (dict(liquidity_usd=None), op.REASON_AUTO_LIQUIDITY),
+            (dict(auto_entries_today=3), op.REASON_AUTO_DAY_COUNT),
+            (dict(auto_exposure_today_usd=25.0), op.REASON_AUTO_DAY_EXPOSURE),
+            (dict(realized_meme_losses_today_usd=20.0), op.REASON_AUTO_DAY_LOSS),
+        ]
+        for over, reason in cases:
+            with self.subTest(reason=reason):
+                d = self._base(**over)
+                self.assertFalse(d["allowed"])
+                self.assertIn(reason, d["reasons"])
+
+    def test_boundaries(self):
+        # At (not over) each ceiling still allows.
+        self.assertTrue(self._base(risk_score=25)["allowed"])
+        self.assertTrue(self._base(liquidity_usd=10_000.0)["allowed"])
+        self.assertTrue(self._base(auto_entries_today=2,
+                                   auto_exposure_today_usd=20.0)["allowed"])
+        self.assertTrue(self._base(
+            realized_meme_losses_today_usd=19.99)["allowed"])
+        # One cent of exposure over the cap denies.
+        self.assertFalse(self._base(
+            auto_exposure_today_usd=20.01)["allowed"])
+
+    def test_multiple_breaches_all_reported(self):
+        d = self._base(operating_mode="copilot", kill_switch=True,
+                       risk_score=90)
+        self.assertFalse(d["allowed"])
+        self.assertEqual(set(d["reasons"]), {
+            op.REASON_AUTO_MODE, op.REASON_AUTO_KILL, op.REASON_AUTO_RISK})
+
+
 if __name__ == "__main__":
     unittest.main()

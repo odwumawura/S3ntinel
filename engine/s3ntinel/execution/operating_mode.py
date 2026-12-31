@@ -85,6 +85,36 @@ STATE_FILENAME = "engine_state.json"  # same file execution.mode uses
 
 MEME_APPROVAL_TTL_SECONDS = 600
 
+# --- Bounded Autonomous meme auto-entry lane (owner, 2026-12-31). ---
+# Owner revision of the "memes always need approval" law, scoped to
+# this lane ONLY: in Autonomous mode the sniper worker may enter a
+# qualifying gem WITHOUT waiting for the human, but only while every
+# hard limit below holds; breaching any limit falls back to the
+# human approval-token flow (faster-seek throttle applies there).
+# The HTTP execute endpoint is unchanged — it still always requires
+# an approval token. Auto entry is paper-only (the executor is a
+# paper simulation); live memes remain human-approved regardless.
+# Limits are code constants, not settings: they are safety ceilings,
+# not preferences.
+AUTO_MEME_SIZE_USD = 10.0                # per entry (== micro-risk cap)
+AUTO_MEME_MAX_ENTRIES_PER_DAY = 3
+AUTO_MEME_MAX_DAY_EXPOSURE_USD = 30.0    # sum of auto sizes entered today
+AUTO_MEME_DAILY_LOSS_CAP_USD = 20.0      # realized meme losses today (journal)
+AUTO_MEME_MAX_RISK_SCORE = 25            # gem audit risk ceiling (re-checked)
+AUTO_MEME_MIN_LIQUIDITY_USD = 10_000.0   # thin pools are slippage traps
+
+# Machine-readable auto-lane refusal reasons.
+REASON_AUTO_MODE = "auto_meme_requires_autonomous"
+REASON_AUTO_LIVE = "auto_meme_paper_only"
+REASON_AUTO_KILL = "auto_meme_kill_switch"
+REASON_AUTO_TYPE_DISABLED = "auto_meme_type_disabled"
+REASON_AUTO_SLOT = "auto_meme_slot_occupied"
+REASON_AUTO_RISK = "auto_meme_risk_score"
+REASON_AUTO_LIQUIDITY = "auto_meme_liquidity"
+REASON_AUTO_DAY_COUNT = "auto_meme_daily_count"
+REASON_AUTO_DAY_EXPOSURE = "auto_meme_daily_exposure"
+REASON_AUTO_DAY_LOSS = "auto_meme_daily_loss_cap"
+
 # Machine-readable refusal reasons (shared by daemon + API).
 REASON_REQUIRES_APPROVAL = "operating_mode_requires_approval"
 REASON_TYPE_DISABLED = "type_disabled"
@@ -281,10 +311,12 @@ def auto_exec_allowed(
 
     Only Autonomous may auto-execute, only enabled+implemented types,
     and only inside the paper/live ceiling. Returns ``(allowed, reason)``
-    with a machine-readable reason when refused. Meme auto-execution is
-    impossible by construction: this gate is only ever consulted for
-    daemon spot signals, and meme execution always needs the approval
-    token flow in every mode.
+    with a machine-readable reason when refused. This gate is only
+    ever consulted for daemon spot signals. Meme execution via the
+    HTTP endpoint always needs the approval token flow in every
+    mode; the one bounded exception is the worker's Autonomous
+    auto-entry lane (paper-only, hard-limited — see
+    ``meme_auto_entry_decision``), which never touches this endpoint.
     """
     if operating_mode != AUTONOMOUS:
         return False, REASON_REQUIRES_APPROVAL
@@ -293,6 +325,52 @@ def auto_exec_allowed(
     if effective_execution_mode != PAPER and not live_adapter:
         return False, REASON_LIVE_UNAVAILABLE
     return True, None
+
+
+def meme_auto_entry_decision(
+    *,
+    operating_mode: str,
+    effective_mode: str,
+    kill_switch: bool,
+    meme_enabled: bool,
+    has_active_moonbag: bool,
+    risk_score: int | None,
+    liquidity_usd: float | None,
+    auto_entries_today: int,
+    auto_exposure_today_usd: float,
+    realized_meme_losses_today_usd: float,
+) -> dict[str, Any]:
+    """Pure gate for the bounded Autonomous meme auto-entry lane.
+
+    Returns ``{"allowed", "reasons", "size_usd"}``. Every hard limit
+    is independent: any breach denies (ALL breached reasons returned,
+    for logs/cards). Unknown inputs (risk/liquidity ``None``) deny —
+    the lane never guesses. Denial is not an error: the caller falls
+    back to seeking human approval.
+    """
+    reasons: list[str] = []
+    if str(operating_mode or "").strip().lower() != AUTONOMOUS:
+        reasons.append(REASON_AUTO_MODE)
+    if str(effective_mode or "").strip().lower() != PAPER:
+        reasons.append(REASON_AUTO_LIVE)
+    if kill_switch:
+        reasons.append(REASON_AUTO_KILL)
+    if not meme_enabled:
+        reasons.append(REASON_AUTO_TYPE_DISABLED)
+    if has_active_moonbag:
+        reasons.append(REASON_AUTO_SLOT)
+    if risk_score is None or int(risk_score) > AUTO_MEME_MAX_RISK_SCORE:
+        reasons.append(REASON_AUTO_RISK)
+    if liquidity_usd is None or float(liquidity_usd) < AUTO_MEME_MIN_LIQUIDITY_USD:
+        reasons.append(REASON_AUTO_LIQUIDITY)
+    if int(auto_entries_today) >= AUTO_MEME_MAX_ENTRIES_PER_DAY:
+        reasons.append(REASON_AUTO_DAY_COUNT)
+    if float(auto_exposure_today_usd) + AUTO_MEME_SIZE_USD > AUTO_MEME_MAX_DAY_EXPOSURE_USD:
+        reasons.append(REASON_AUTO_DAY_EXPOSURE)
+    if float(realized_meme_losses_today_usd) >= AUTO_MEME_DAILY_LOSS_CAP_USD:
+        reasons.append(REASON_AUTO_DAY_LOSS)
+    return {"allowed": not reasons, "reasons": reasons,
+            "size_usd": AUTO_MEME_SIZE_USD}
 
 
 def request_operating_mode(

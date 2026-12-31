@@ -9,7 +9,11 @@ from s3ntinel.alerts.dispatcher import AlertDispatcher
 from s3ntinel.config import settings
 from s3ntinel.db.neon import get_neon_client
 from s3ntinel.execution.mode import get_effective_mode
-from s3ntinel.execution.operating_mode import get_operating_mode
+from s3ntinel.execution.operating_mode import (
+    get_enabled_types,
+    get_operating_mode,
+    meme_auto_entry_decision,
+)
 from s3ntinel.modes.sniper.hunter import hunt_safe_memecoins
 from s3ntinel.modes.sniper.scanner import scan_onchain_token
 from s3ntinel.modes.sniper.tracking import (
@@ -292,6 +296,157 @@ def _attempt_discovery_delivery(record, gem, registry, dispatcher, neon, executi
     print(f"[worker pending] {record.symbol or record.address} Telegram delivery failed; "
           f"retry no sooner than {PENDING_ALERT_RETRY_SECONDS}s (no immediate resend).")
     return False
+
+
+def _meme_auto_day_stats(now_epoch: float):
+    """(entries_today, exposure_today_usd, realized_losses_today_usd)
+    for the auto lane, derived from today's journal rows (UTC).
+    Returns None when the journal cannot be read — the caller then
+    fails closed to the human-approval card flow."""
+    try:
+        from s3ntinel.modes.sniper.gate import read_journal_entries
+        entries, _corrupt = read_journal_entries()
+    except Exception:
+        return None
+    today = datetime.fromtimestamp(now_epoch, timezone.utc).date()
+    count = 0
+    exposure = 0.0
+    losses = 0.0
+    for e in entries or []:
+        if not isinstance(e, dict):
+            continue
+        try:
+            ts = datetime.fromisoformat(
+                str(e.get("timestamp") or "").replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if ts.tzinfo is None:
+            ts = ts.replace(tzinfo=timezone.utc)
+        if ts.astimezone(timezone.utc).date() != today:
+            continue
+        data = e.get("data") if isinstance(e.get("data"), dict) else {}
+        if e.get("event") == "MEME_AUTO_ENTRY":
+            count += 1
+            try:
+                exposure += float(data.get("size_usd") or 0.0)
+            except (TypeError, ValueError):
+                pass
+        elif e.get("event") == "MOONBAG_EXITED":
+            try:
+                net = float(data.get("net_profit_usd"))
+            except (TypeError, ValueError):
+                continue
+            if net < 0:
+                losses += -net
+    return count, exposure, losses
+
+
+def _attempt_autonomous_auto_entry(record, gem, registry, dispatcher, neon,
+                                   execution_mode, now, op_mode) -> bool:
+    """Bounded Autonomous auto-entry (owner, 2026-12-31): enter a
+    qualifying gem immediately when EVERY hard limit holds (see
+    ``meme_auto_entry_decision``); otherwise return False and the
+    caller seeks human approval via the normal card flow. Paper
+    only — the executor is a paper simulation with a slippage
+    haircut. On entry the record is marked delivered exactly like a
+    card send (durable suppression first), and the Telegram card
+    becomes an informational notice — entry already stands even if
+    the send fails."""
+    if str(op_mode or "").strip().lower() != "autonomous":
+        return False
+    stats = _meme_auto_day_stats(now)
+    if stats is None:
+        print("[worker auto-meme] journal unreadable — failing closed to human approval.")
+        return False
+    entries_today, exposure_today, losses_today = stats
+    try:
+        from s3ntinel.api import get_engine_state
+        st = get_engine_state() or {}
+    except Exception:
+        st = {}
+    moonbag = st.get("active_moonbag") if isinstance(st, dict) else None
+    has_active = isinstance(moonbag, dict) and \
+        str(moonbag.get("status") or "").upper() in ("ACTIVE", "FREE_MOONBAG")
+    try:
+        risk_score = int(getattr(gem, "risk_score"))
+    except (TypeError, ValueError):
+        risk_score = None
+    try:
+        liquidity = float(getattr(gem, "liquidity_usd"))
+    except (TypeError, ValueError):
+        liquidity = None
+    decision = meme_auto_entry_decision(
+        operating_mode=op_mode,
+        effective_mode=execution_mode,
+        kill_switch=bool(st.get("kill_switch")),
+        meme_enabled=bool(get_enabled_types().get("meme")),
+        has_active_moonbag=has_active,
+        risk_score=risk_score,
+        liquidity_usd=liquidity,
+        auto_entries_today=entries_today,
+        auto_exposure_today_usd=exposure_today,
+        realized_meme_losses_today_usd=losses_today,
+    )
+    if not decision["allowed"]:
+        print(f"[worker auto-meme] {getattr(gem, 'symbol', '?')} held for human "
+              f"approval — hard limit(s): {', '.join(decision['reasons'])}.")
+        return False
+    from s3ntinel.modes.sniper.executor import (MoonbagSniperExecutor,
+                                                journal as _journal)
+    executor = MoonbagSniperExecutor(max_micro_risk_usd=decision["size_usd"])
+    prep = executor.prepare_snipe(str(gem.address), decision["size_usd"])
+    if not prep.get("approved"):
+        print(f"[worker auto-meme] {getattr(gem, 'symbol', '?')} pre-flight "
+              f"refused auto entry ({prep.get('reason')}) — seeking human approval.")
+        return False
+    pos = executor.execute_snipe(prep)
+    try:
+        from s3ntinel.api import save_engine_state
+        st["active_moonbag"] = pos.to_dict()
+        save_engine_state(st)
+    except Exception as state_err:
+        print(f"[worker auto-meme] state save failed ({state_err}); "
+              "slot check may lag one cycle — entry stands (journalled).")
+    _journal.log("MEME_AUTO_ENTRY", {
+        "address": str(gem.address),
+        "symbol": getattr(gem, "symbol", None),
+        "size_usd": decision["size_usd"],
+        "entry_price": pos.entry_price_usd,
+        "risk_score": risk_score,
+        "liquidity_usd": liquidity,
+        "approval_source": "AUTO_LIMITED",
+        "trade_type": "meme",
+        "operating_mode": "autonomous",
+        "limits": "size<=10/day<=3/exposure<=30/loss<=20/risk<=25/liq>=10k",
+    })
+    record.alert_count = 1
+    record.last_alert_at = now
+    record.last_realert_attempt_at = now
+    registry.upsert(record, sync=True)
+    try:
+        _persist_audit(neon, gem, execution_mode)
+    except Exception:
+        pass
+    # Informational card (entry already stands; send failure only logs).
+    from s3ntinel.modes.sniper.tracking import build_meme_card
+    _text, keyboard = build_meme_card(gem, execution_mode)
+    name = html.escape(str(getattr(gem, "name", "") or "Unknown Token"))
+    symbol = html.escape(str(getattr(gem, "symbol", "") or "MEME"))
+    tg_text = (
+        "🤖 <b>S3NTINEL MEME RADAR: AUTO PAPER ENTRY</b>\n\n"
+        f"<b>Token:</b> {name} (<code>${symbol}</code>)\n"
+        f"<b>Size:</b> ${decision['size_usd']:.2f} paper · <b>Entry:</b> "
+        f"${pos.entry_price_usd:.8f} (incl. slippage haircut)\n"
+        f"<b>Rug risk:</b> {risk_score}/100 · <b>Liquidity:</b> "
+        f"${liquidity:,.2f}\n"
+        "<b>Moonbag law:</b> −25% hard stop · sell 50% at 2x · 20% trail\n"
+        "<i>Entered under the Autonomous hard limits (max $10/trade · "
+        "3/day · $30 exposure · $20 daily realized-loss cap) instead "
+        "of waiting for approval. ⭐/⏭ still work.</i>"
+    )
+    if not _telegram_ok(dispatcher, tg_text, keyboard):
+        print(f"[worker auto-meme] {symbol} entered but Telegram notice failed — entry stands.")
+    return True
 
 
 _REBRAIN_SYSTEM_PROMPT = """You are the re-alert brain of the S3ntinel meme radar.
@@ -666,7 +821,10 @@ def run_continuous_meme_worker(
                                 last_attempt_f = None
                             due = last_attempt_f is None or (now_epoch - last_attempt_f) >= pending_retry_seconds
                             if due and _discovery_gate_open(discovery_alert_times, now_epoch, eff_cooldown, eff_per_hour):
-                                if _attempt_discovery_delivery(record, gem, registry, dispatcher, neon, execution_mode, now_epoch, persist_audit=False):
+                                if _attempt_autonomous_auto_entry(record, gem, registry, dispatcher, neon, execution_mode, now_epoch, _op_mode):
+                                    discovery_alert_times.append(now_epoch)
+                                    print(f"[worker auto-meme] [{now_str}] Auto-entered pending gem: {gem.name} (${gem.symbol})")
+                                elif _attempt_discovery_delivery(record, gem, registry, dispatcher, neon, execution_mode, now_epoch, persist_audit=False):
                                     discovery_alert_times.append(now_epoch)
                                     print(f"[worker alert] [{now_str}] Pending gem delivered: {gem.name} (${gem.symbol})")
                             else:
@@ -698,7 +856,10 @@ def run_continuous_meme_worker(
                         print(f"[worker suppress] {gem.symbol} ({address}) held pending — discovery throttle "
                               f"active (max {eff_per_hour}/hour, min gap {eff_cooldown}s).")
                         continue
-                    if _attempt_discovery_delivery(record, gem, registry, dispatcher, neon, execution_mode, now_epoch, persist_audit=True):
+                    if _attempt_autonomous_auto_entry(record, gem, registry, dispatcher, neon, execution_mode, now_epoch, _op_mode):
+                        discovery_alert_times.append(now_epoch)
+                        print(f"[worker auto-meme] [{now_str}] Auto-entered gem: {gem.name} (${gem.symbol})")
+                    elif _attempt_discovery_delivery(record, gem, registry, dispatcher, neon, execution_mode, now_epoch, persist_audit=True):
                         discovery_alert_times.append(now_epoch)
                 except Exception as gem_err:
                     # One bad gem must not abort the rest of the cycle, and

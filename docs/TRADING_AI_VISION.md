@@ -412,6 +412,20 @@ market speed from day one.
   pending retry vs 300s/6/300s base), re-read per cycle so mode
   flips apply live; env can still tighten further; human approval
   remains the meme gate. Unit-tested via the pure throttle helpers.
+- **2026-12-31 (evening):** owner revises the meme law — memes may
+  trade autonomously in Autonomous mode **with hard limits**
+  (slippage risk cited). Implemented as a bounded paper-only lane:
+  `meme_auto_entry_decision` (operating_mode.py) gates every limit
+  independently — $10/trade, ≤3 entries/day, $30 day exposure, $20
+  realized-loss cap (journal-derived), risk ≤25, liquidity ≥$10k,
+  single open moonbag slot, paper execution only, kill-switch/type
+  gates intact. Worker enters via the existing executor (fresh
+  Anti-Rug pre-flight re-run; 2.5% slippage + 1% fee haircut),
+  journals `MEME_AUTO_ENTRY` (`AUTO_LIMITED`), marks the record
+  delivered, and sends an informational card. Any breach/unknown
+  falls back to the human card + approval-token flow; the HTTP
+  endpoint law is unchanged. USER_INTENT §2.11 annotated. Jupiter
+  sell-sim/impact gating stays Phase C1.
 
 This doc is the living Trading-AI plan until the owner declares it
 frozen and green-lights build slices (§8 order, §9 sequencing).
@@ -554,7 +568,16 @@ structured extraction and sanitisation at the Scout boundary).
    day as a tightened discovery-alert throttle (60s cooldown, 20/hr
    cap, 60s pending retry; env values remain the base and can only
    be tightened further). Alert speed only — the human-approval
-   gate itself is unchanged.
+   gate itself is unchanged. **Owner revision (same evening):**
+   memes in Autonomous may instead *trade autonomously within hard
+   limits* — paper-only bounded lane ($10/trade · ≤3/day · $30 day
+   exposure · $20 realized-loss cap · risk ≤25 · liquidity ≥$10k ·
+   one open slot; journal source `MEME_AUTO_ENTRY` /
+   `approval_source=AUTO_LIMITED`). Any breach falls back to the
+   human card + token flow; the HTTP execute endpoint still always
+   requires a token. Slippage is modelled by the executor's
+   conservative haircut (2.5% buy/sell + 1% fee); a Jupiter
+   sell-sim/impact gate remains Phase C1.
 
 ---
 
