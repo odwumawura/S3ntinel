@@ -2,7 +2,7 @@ import React, { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo
 import {
   Bell, Bot, Check, ChevronRight, Command, FlaskConical, Flame, Gauge, LayoutDashboard,
   MoreHorizontal, PauseCircle, Radar, RefreshCw, ScrollText, Settings as GearIcon, Shield, ShieldAlert,
-  Siren, Sparkles, Star, UserCheck, Wallet, WifiOff, X,
+  Siren, Sparkles, Star, TrendingUp, UserCheck, Wallet, WifiOff, X,
 } from 'lucide-react';
 import { api, errText } from './api';
 import { cap, money, num } from './utils/format';
@@ -18,6 +18,7 @@ const JournalPage = lazy(() => import('./pages/Journal'));
 const WatchlistPage = lazy(() => import('./pages/Watchlist'));
 const SettingsPage = lazy(() => import('./pages/Settings'));
 const ResearchPage = lazy(() => import('./pages/Research'));
+const FuturesPage = lazy(() => import('./pages/Futures'));
 import { chip } from './components/ui';
 
 const MODE_META = {
@@ -141,7 +142,7 @@ export default function App() {
   const [firstLoadDone, setFirstLoadDone] = useState(false);
   const [page, setPage] = useState(() => {
     const v = new URLSearchParams(window.location.search).get('view');
-    return ['home', 'memes', 'listing', 'journal', 'watchlist', 'settings'].includes(v) ? v : 'home';
+    return ['home', 'memes', 'listing', 'journal', 'futures', 'watchlist', 'settings'].includes(v) ? v : 'home';
   });
   const [stopArmed, setStopArmed] = useState(false);
   const [panicArmed, setPanicArmed] = useState(false);
@@ -556,6 +557,7 @@ export default function App() {
     ['memes', Flame, 'Memes'],
     ['listing', Radar, 'Listings'],
     ['journal', ScrollText, 'Journal'],
+    ['futures', TrendingUp, 'Futures'],
     ['research', FlaskConical, 'Research'],
     ['watchlist', Star, 'Watchlist'],
   ];
@@ -565,6 +567,7 @@ export default function App() {
     { label: 'Go to Memes', icon: Flame, hint: 'page', action: () => go('memes') },
     { label: 'Go to Listings', icon: Radar, hint: 'page', action: () => go('listing') },
     { label: 'Go to Journal', icon: ScrollText, hint: 'page', action: () => go('journal') },
+    { label: 'Go to Futures', icon: TrendingUp, hint: 'paper panels', action: () => go('futures') },
     { label: 'Go to Research', icon: FlaskConical, hint: 'shadow sleeves', action: () => go('research') },
     { label: 'Go to Watchlist', icon: Star, hint: `${starCount} starred`, action: () => go('watchlist') },
     { label: 'Go to Settings', icon: GearIcon, hint: 'page', action: () => go('settings') },
@@ -770,6 +773,9 @@ export default function App() {
               {page === 'journal' && (
                 <JournalPage U={U} lastSync={lastSync} now={now} onRefresh={refreshAll} refreshAll={refreshAll} notify={notify} />
               )}
+              {page === 'futures' && (
+                <FuturesPage notify={notify} refreshAll={refreshAll} killSwitch={!!data.kill_switch} />
+              )}
               {page === 'research' && (
                 <ResearchPage notify={notify} />
               )}
@@ -778,7 +784,7 @@ export default function App() {
               )}
               {page === 'settings' && (
                 <SettingsPage U={U} mode={mode} setModeRequest={setModeRequest} toggleTypesRequest={toggleTypesRequest}
-                  goHome={goHome} notify={notify} onReplayTour={() => setShowOnboard(true)} online={online} refreshAll={refreshAll} />
+                  goHome={goHome} go={go} notify={notify} onReplayTour={() => setShowOnboard(true)} online={online} refreshAll={refreshAll} />
               )}
              </Suspense>
 
@@ -798,8 +804,8 @@ export default function App() {
             </button>
           ))}
           <button onClick={() => setMoreOpen(true)} aria-haspopup="dialog" aria-expanded={moreOpen}
-            aria-label="More sections: Watchlist, Quick actions, Settings"
-            className={`flex-1 min-w-0 min-h-[62px] py-1.5 px-0.5 flex flex-col items-center justify-center gap-1 text-[10px] font-bold relative ${(page === 'watchlist' || page === 'settings') ? 'text-cyan-300' : 'text-slate-400'}`}>
+            aria-label="More sections: Futures, Watchlist, Quick actions, Settings"
+            className={`flex-1 min-w-0 min-h-[62px] py-1.5 px-0.5 flex flex-col items-center justify-center gap-1 text-[10px] font-bold relative ${(page === 'futures' || page === 'watchlist' || page === 'settings') ? 'text-cyan-300' : 'text-slate-400'}`}>
             <MoreHorizontal className="w-5 h-5" /><span className="block max-w-full truncate">More</span>
           </button>
         </div>
@@ -812,6 +818,15 @@ export default function App() {
             style={{ paddingBottom: 'calc(12px + env(safe-area-inset-bottom))' }}>
             <div className="mx-auto mt-1 mb-2 h-1.5 w-10 rounded-full bg-slate-700" aria-hidden />
             <p className="px-2 pb-1 text-[11px] font-extrabold uppercase tracking-widest text-slate-500">More in S3ntinel</p>
+            <button onClick={() => { setMoreOpen(false); go('futures'); }} aria-current={page === 'futures'}
+              className={`w-full flex items-center gap-3 rounded-2xl px-3 py-3 min-h-[56px] text-left ${page === 'futures' ? 'bg-slate-800' : 'hover:bg-slate-800/60'}`}>
+              <TrendingUp className={`w-5 h-5 shrink-0 ${data.futuresPaper?.length ? 'text-violet-300' : 'text-slate-400'}`} />
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-extrabold text-white">Futures paper</span>
+                <span className="block text-[11px] text-slate-500 truncate">{data.futuresPaper?.length ? `${data.futuresPaper.length} open — venues, funding, evidence` : 'Paper panels — venues, funding, evidence'}</span>
+              </span>
+              <ChevronRight className="w-4 h-4 text-slate-500 shrink-0" />
+            </button>
             <button onClick={() => { setMoreOpen(false); go('watchlist'); }} aria-current={page === 'watchlist'}
               className={`w-full flex items-center gap-3 rounded-2xl px-3 py-3 min-h-[56px] text-left ${page === 'watchlist' ? 'bg-slate-800' : 'hover:bg-slate-800/60'}`}>
               <Star className={`w-5 h-5 shrink-0 ${starCount ? 'text-amber-300 fill-amber-300' : 'text-slate-400'}`} />

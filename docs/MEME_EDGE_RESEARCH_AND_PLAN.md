@@ -327,10 +327,6 @@ retries cleanly instead of duplicating evidence.
 
 ## 5. Parked threads — do not lose (owner directive 2026-12-31)
 
-- **Phase D2 — futures UI panels + unattended daemon-tick mark
-  wiring**: parked after D1 (PR #44) "after current slices";
-  resumes when owner directs. Futures paper engine + APIs are
-  live; the dashboard panels and hands-free mark loop are not.
 - **C5 / Mem3rade**: parked by owner ("we will come to it
   later") — do not retire, alter, or depend on it.
 - **PR #50 chat height**: merged; owner full-screen visual

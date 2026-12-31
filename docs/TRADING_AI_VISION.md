@@ -915,7 +915,12 @@ changes build order only, no safety law.
   with funding, fees, liquidation-distance guardrails (1× default,
   3× ceiling), funding-costed evidence report. Basis/cash-and-carry
   candidate evaluated here.
-- D2. Futures UI panels on the verified paper loop.
+- D2. Futures UI panels on the verified paper loop. ✅ Built:
+  dedicated Futures page (venue snapshots, marked positions with
+  funding/liquidation views, paper open/close/mark controls,
+  funding-costed evidence) + unattended daemon-tick marking of open
+  positions. Governed futures execution (`SUPPORTED_TYPES`) stays
+  locked — panels drive the D1 paper endpoints only.
 
 **Phase E — Feed gap-fillers (§4 answer 6; probe-gated)**
 - E1. News comprehension + source-trust scoring.
@@ -1533,3 +1538,29 @@ guard, and update_moonbag itself no-ops bad prices. API surfaces
 legacy shadow defaults (False/"") instead of None. +11 tests
 (time-stop hardening, worker save-ordering/finite-price, status
 defaults). Suite 660 OK.
+
+### Phase D2 built: futures panels + unattended daemon marking (2026-12-31)
+
+Dashboard: new dedicated Futures page (`pages/Futures.jsx`, lazy
+chunk) — OKX/Bitget-failover venue snapshot cards (mark, funding
+rate/next funding, open interest, basis, per-field sources/errors),
+open-position views from `futures_view` (mark, liquidation price +
+distance/crossed flag, unrealized/est-net/funding), paper ticket
+(instrument/side/leverage ≤3×/margin ≤$1,000 with client validation
+mirroring engine guardrails), close + mark-now controls via new
+`api.js` futures helpers, kill-switch-aware entry pause, and the
+funding-costed evidence card (expectancy-first). Wired into sidebar
+nav, ⌘K commands, mobile More sheet, and `?view=futures` deep links;
+Expert's locked placeholder now navigates to the panels and Settings
+copy/toggle now reads truthfully (panels live; governed futures
+execution still locked — `SUPPORTED_TYPES` unchanged). Daemon:
+`_tick_futures_paper` rides `run_daemon_tick` (even under kill
+switch — manage-only, never opens): fetches snapshots only for
+instruments with OPEN positions, throttled to 300s between attempts,
+state-first `mark_positions` then journal per liquidation event
+(per-event journal failures isolated), fully fail-soft so venue/state
+errors can never fail the health-gated majors tick; summary rides the
+tick return as `futures_paper`. Manual `/api/futures/paper/mark`
+remains the explicit driver. `test_futures_d2.py` (6: liquidation,
+funding accrual, no-open no-fetch, unavailable snapshot untouched,
+fetch-failure fail-soft, throttle). Suite 666 OK. Live futures locked.

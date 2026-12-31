@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowUpRight, ArrowDownRight, Bell, Calculator, FlaskConical,
-  Lock, PenLine, PiggyBank, RefreshCw, Waves,
+  PenLine, PiggyBank, RefreshCw, TrendingUp, Waves,
 } from 'lucide-react';
 import { api, errText } from '../api';
 import { money, num, pct, signedMoney, timeOfDay } from '../utils/format';
@@ -493,9 +493,14 @@ export default function ExpertHome({ U, items, toggleStar, toggleAlert, notify, 
                   {contradictions.length} cross-check divergence{contradictions.length === 1 ? '' : 's'} flagged by the engine.
                 </p>
               )}
-              <div className="rounded-xl border border-dashed border-slate-700 px-3 py-2 text-[11px] text-slate-500 flex items-center gap-1.5">
-                <Lock className="w-3.5 h-3.5" /> Futures panels unlock with the M7 paper loop.
-              </div>
+              <button
+                type="button"
+                onClick={() => go?.('futures')}
+                className="w-full min-h-[44px] rounded-xl border border-violet-800 bg-violet-950/30 px-3 py-2 text-[11px] font-bold text-violet-200 flex items-center gap-1.5 text-left hover:border-violet-500"
+              >
+                <TrendingUp className="w-3.5 h-3.5 shrink-0" />
+                Futures paper panels are live — venues, funding, liquidations &amp; evidence{futuresPaper.length ? ` (${futuresPaper.length} open)` : ''}.
+              </button>
             </div>
           )}
         </section>

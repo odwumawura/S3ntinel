@@ -61,6 +61,13 @@ def get_tick_status() -> dict:
     return dict(_TICK_STATUS)
 
 
+# D2 futures paper marking (unattended): rides the daemon tick but is
+# throttled so short tick intervals never hammer the venues, and it
+# only fetches snapshots for instruments with OPEN paper positions.
+FUTURES_MARK_MIN_INTERVAL_SECONDS = 300
+_FUTURES_LAST_MARK_AT = 0.0
+
+
 journal = ExecutionJournal()
 risk_manager = RiskManager(settings)
 dispatcher = AlertDispatcher(settings)
@@ -68,6 +75,75 @@ provider = get_llm_provider(settings)
 analyst = AnalystAgent(provider)
 scanner = WatchlistScanner(settings)
 strategy = MomentumBreakout(lookback=20, volume_threshold=1.2, spot_only=settings.spot_only)
+
+
+def _tick_futures_paper(now_ts: float | None = None) -> dict:
+    """D2 unattended futures-paper marking (fail-soft, isolated).
+
+    Accrues funding and liquidates crossed positions for OPEN futures
+    paper positions only, using fresh venue snapshots for just those
+    instruments. ``mark_positions`` is state-first and returns journal
+    payloads for the caller, so liquidations are journalled only after
+    the simulator state has been applied. Any failure (state load,
+    venue fetch, mark, journal) is contained here: this helper never
+    raises into the health-gated majors tick. Marks are throttled to
+    FUTURES_MARK_MIN_INTERVAL_SECONDS so a short tick interval cannot
+    hammer venue endpoints; the throttle stamps attempts (including
+    failed fetches) to avoid retry storms. This only *manages* existing
+    paper positions — it never opens futures trades.
+    """
+    global _FUTURES_LAST_MARK_AT
+    summary: dict = {"open": 0, "instruments": [], "liquidations": 0,
+                     "throttled": False}
+    try:
+        from s3ntinel.execution.futures import get_futures_state, mark_positions
+        from s3ntinel.execution.venues import get_snapshot
+
+        state = get_futures_state()
+        opens = [p for p in state.get("positions", [])
+                 if isinstance(p, dict) and p.get("status") == "OPEN"]
+        instruments = sorted({p["instrument"] for p in opens
+                              if isinstance(p.get("instrument"), str)
+                              and p["instrument"]})
+        summary["open"] = len(opens)
+        summary["instruments"] = instruments
+        if not opens:
+            return summary
+        now = time.time() if now_ts is None else float(now_ts)
+        if (_FUTURES_LAST_MARK_AT
+                and now - _FUTURES_LAST_MARK_AT < FUTURES_MARK_MIN_INTERVAL_SECONDS):
+            summary["throttled"] = True
+            return summary
+        _FUTURES_LAST_MARK_AT = now
+        snaps: dict[str, dict] = {}
+        failures = 0
+        for inst in instruments:
+            try:
+                snaps[inst] = get_snapshot(inst) or {}
+            except Exception:
+                failures += 1
+                snaps[inst] = {}
+        summary["snapshot_failures"] = failures
+        events = mark_positions(snaps, now_ts=now)
+        journal_failures = 0
+        for ev, data in events:
+            try:
+                journal.log(ev, data)
+            except Exception as je:
+                journal_failures += 1
+                print(f"[daemon futures] journal failed for {ev} "
+                      f"(state already applied): {type(je).__name__}: {je}")
+        summary["liquidations"] = len(events)
+        summary["journal_failures"] = journal_failures
+        if events or failures:
+            print(f"[daemon futures] marked {len(opens)} open position(s) "
+                  f"({', '.join(instruments) or 'no instruments'}); "
+                  f"liquidations={len(events)} snapshot_failures={failures}")
+        return summary
+    except Exception as e:
+        print(f"[daemon futures] mark skipped: {type(e).__name__}: {e}")
+        summary["error_type"] = type(e).__name__
+        return summary
 
 
 def run_daemon_tick(auto_exec: bool = False) -> dict:
@@ -394,6 +470,18 @@ def run_daemon_tick(auto_exec: bool = False) -> dict:
     except Exception as e:
         print(f"[daemon] price-alert check skipped: {type(e).__name__}: {e}")
 
+    # D2 unattended futures-paper marking. Runs even under the kill
+    # switch (it only manages/liquidates existing paper positions,
+    # never opens new ones) and is fully isolated from the majors
+    # path above — a venue outage degrades to a skipped mark here,
+    # never a failed tick.
+    try:
+        futures_summary = _tick_futures_paper(now_ts=now_utc.timestamp())
+    except Exception as e:  # helper is fail-soft; this is belt-and-braces
+        print(f"[daemon futures] tick step skipped: {type(e).__name__}: {e}")
+        futures_summary = {"open": 0, "instruments": [], "liquidations": 0,
+                           "throttled": False, "error_type": type(e).__name__}
+
     # Real metrics for the cloud runner / Neon writers (docs §9.2) —
     # None means "feed unavailable this tick", never a fabricated constant.
     return {
@@ -413,6 +501,7 @@ def run_daemon_tick(auto_exec: bool = False) -> dict:
         "dxy_index": metrics.get("dxy"),
         "regime": regime.get("name") if isinstance(regime, dict) else None,
         "contradictions": len(contradictions),
+        "futures_paper": futures_summary,
     }
 
 
