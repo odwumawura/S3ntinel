@@ -399,10 +399,30 @@ class TestSolPriceUsd(unittest.TestCase):
         self.addCleanup(lambda: probes._SOL_PRICE_CACHE.update({"ts": 0.0, "px": None}))
 
     def test_parses_first_pair_price(self):
-        payload = json.dumps({"pairs": [{"priceUsd": "150.5"}]}).encode()
+        payload = json.dumps({"pairs": [{
+            "baseToken": {"address": probes.SOL_MINT}, "priceUsd": "150.5",
+        }]}).encode()
         with mock.patch.object(probes.urllib.request, "urlopen",
                                return_value=_FakeResp(payload)):
             self.assertEqual(probes.sol_price_usd(), 150.5)
+
+    def test_non_sol_base_pairs_are_ignored(self):
+        # priceUsd prices the BASE token: a meme/SOL pair must never
+        # be read as the SOL price (hardening: donor read any pair).
+        meme_first = json.dumps({"pairs": [
+            {"baseToken": {"address": "SomeMemeMint"}, "priceUsd": "0.001"},
+            {"baseToken": {"address": probes.SOL_MINT}, "priceUsd": "150.5"},
+        ]}).encode()
+        with mock.patch.object(probes.urllib.request, "urlopen",
+                               return_value=_FakeResp(meme_first)):
+            self.assertEqual(probes.sol_price_usd(), 150.5)
+        probes._SOL_PRICE_CACHE.update({"ts": 0.0, "px": None})
+        meme_only = json.dumps({"pairs": [
+            {"baseToken": {"address": "SomeMemeMint"}, "priceUsd": "0.001"},
+        ]}).encode()
+        with mock.patch.object(probes.urllib.request, "urlopen",
+                               return_value=_FakeResp(meme_only)):
+            self.assertIsNone(probes.sol_price_usd())
 
     def test_failure_returns_none_with_empty_cache(self):
         with mock.patch.object(probes.urllib.request, "urlopen",

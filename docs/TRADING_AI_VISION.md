@@ -475,6 +475,19 @@ market speed from day one.
   slice on the stamp. Listing and majors paper lanes unchanged.
   23 new tests (estimator math/clamps, quote resolution, stored-
   cost exits, legacy compat); suite 389 OK.
+- **2026-12-31 (night):** **C2 post-task hardening** (owner:
+  "harden it") — adversarial review of the C2 diff before moving
+  on. Fixes: SOL price now only reads pairs whose base token is
+  SOL itself (DexScreener `priceUsd` prices the base token; the
+  donor's any-pair read could return a memecoin price as SOL/USD);
+  all `MEME_PAPER_*` knobs sanitized at construction (malformed
+  env, NaN, negative, fee ≥100% degrade to defaults instead of
+  crashing or poisoning fill math); `execute_snipe` tolerates
+  garbage prep costs; stored exit costs clamp to [0, 100] so a
+  poisoned value zeroes proceeds instead of inverting the
+  haircut; zero/non-finite token estimates now block at prepare;
+  NaN liquidity filtered from the API prep payload. +7 tests;
+  suite 396 OK.
 
 This doc is the living Trading-AI plan until the owner declares it
 frozen and green-lights build slices (§8 order, §9 sequencing).

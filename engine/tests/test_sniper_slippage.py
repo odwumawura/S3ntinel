@@ -137,6 +137,21 @@ class TestStoredCosts(unittest.TestCase):
         self.assertAlmostEqual(pos.recovered_usd, 9.82, places=2)
         self.assertFalse(pos.capital_recovered)
 
+    def test_poisoned_stored_costs_clamp_at_exit(self):
+        # A stored cost above 100% (hand-edited state, future bug)
+        # clamps to a zero-proceeds haircut — never negative proceeds.
+        pos = MoonbagPosition(
+            token_address="MintA", name="Old", symbol="OLD",
+            entry_price_usd=2.0, current_price_usd=2.0, initial_amount_usd=10.0,
+            tokens_total=5.0, tokens_remaining=5.0, capital_recovered=False,
+            highest_price_usd=2.0, trailing_stop_usd=1.5,
+            entry_time="2027-01-01T00:00:00+00:00", status="ACTIVE",
+            entry_slippage_pct=250.0, entry_fee_pct=1.0,
+        )
+        pos, ev = MoonbagSniperExecutor().update_moonbag(pos, 4.4)
+        self.assertEqual(pos.recovered_usd, 0.0)
+        self.assertFalse(pos.capital_recovered)
+
     def test_legacy_position_defaults_to_flat_model(self):
         # Position dicts stored before C2 carry no cost fields; the
         # dataclass defaults keep them on the legacy flat haircut.
@@ -153,6 +168,58 @@ class TestStoredCosts(unittest.TestCase):
         pos, ev = MoonbagSniperExecutor().update_moonbag(pos, 4.4)
         self.assertTrue(pos.capital_recovered)
         self.assertAlmostEqual(ev["paper_slippage_pct"], 2.5, places=6)
+
+
+class TestCostSanitization(unittest.TestCase):
+    """Hardening: malformed knobs/preps/liquidity degrade to safe
+    defaults — never NaN/negative token math, never a crash."""
+
+    def test_bad_constructor_knobs_fall_back_to_defaults(self):
+        ex = MoonbagSniperExecutor(default_slippage_pct=float("nan"),
+                                   default_fee_pct=150.0,
+                                   overhead_pct=-1.0,
+                                   impact_multiplier=float("inf"))
+        self.assertEqual(ex.default_slippage_pct, 2.5)
+        self.assertEqual(ex.default_fee_pct, 1.0)
+        self.assertEqual(ex.slippage_overhead_pct, 0.3)
+        self.assertEqual(ex.slippage_impact_multiplier, 1.5)
+        ex2 = MoonbagSniperExecutor(default_fee_pct=-5.0)
+        self.assertEqual(ex2.default_fee_pct, 1.0)
+        ex3 = MoonbagSniperExecutor(default_fee_pct=0.0)  # zero is valid
+        self.assertEqual(ex3.default_fee_pct, 0.0)
+
+    def test_malformed_env_does_not_crash_construction(self):
+        import os
+        with mock.patch.dict(os.environ, {"MEME_PAPER_FEE_PCT": "abc",
+                                          "MEME_PAPER_SLIPPAGE_PCT": "nan",
+                                          "MEME_PAPER_REAL_QUOTES": "off"}):
+            ex = MoonbagSniperExecutor()
+        self.assertEqual(ex.default_fee_pct, 1.0)
+        self.assertEqual(ex.default_slippage_pct, 2.5)
+        self.assertFalse(ex.use_real_quotes)
+
+    def test_execute_snipe_tolerates_garbage_prep_costs(self):
+        ex = MoonbagSniperExecutor(quote_fn=lambda *_a, **_k: None)
+        prep = _prep(ex, _report())
+        prep["slippage_pct"] = None
+        prep["fee_pct"] = "bogus"
+        prep["slippage_source"] = None
+        pos = ex.execute_snipe(prep)  # must not raise
+        self.assertEqual(pos.entry_slippage_pct, 2.5)
+        self.assertEqual(pos.entry_fee_pct, 1.0)
+        self.assertEqual(pos.slippage_source, "fallback")
+
+    def test_zero_amount_prepare_is_blocked(self):
+        ex = MoonbagSniperExecutor(quote_fn=lambda *_a, **_k: None)
+        prep = _prep(ex, _report(), amount=0.0)
+        self.assertFalse(prep["approved"])
+
+    def test_nan_liquidity_never_reaches_prep_payload(self):
+        ex = MoonbagSniperExecutor(quote_fn=lambda *_a, **_k: None)
+        prep = _prep(ex, _report(liquidity_usd=float("nan")))
+        self.assertTrue(prep["approved"])
+        self.assertIsNone(prep["liquidity_usd"])
+        self.assertEqual(prep["slippage_source"], "fallback")
 
 
 if __name__ == "__main__":
