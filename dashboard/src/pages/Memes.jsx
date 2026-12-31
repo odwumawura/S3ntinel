@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, Copy, Flame, RefreshCw, Search, Star } from 'lucide-react';
 import { api, errText, huntFallback } from '../api';
-import { ago, money, num, shortAddr } from '../utils/format';
+import { ago, money, num, shortAddr, signedMoney } from '../utils/format';
 import { EmptyNote, ErrorNote, GlossaryTerm, StarBtn, btnPrimary, card, chip, title } from '../components/ui';
 
 const RISK_CLS = {
@@ -34,6 +34,9 @@ function HuntRow({ t, starred, onStar, onCopy, onScan }) {
           {t.momentum_score >= 0 ? '+' : ''}{num(t.momentum_score, 0)} momentum{t.price_change_1h_pct != null ? ` · ${t.price_change_1h_pct >= 0 ? '+' : ''}${num(t.price_change_1h_pct, 0)}% 1h` : ''}
         </span>
       )}
+      {t.pair_age_seconds != null && t.pair_age_seconds < 3600 && (
+        <span className="text-xs text-cyan-300 num">new · {Math.max(1, Math.round(t.pair_age_seconds / 60))}m</span>
+      )}
       <span className="text-xs text-slate-400 num">
         {t.liquidity_usd != null ? `Liq ${money(t.liquidity_usd, 0)}` : ''}
         {t.volume_24h_usd != null ? ` · Vol ${money(t.volume_24h_usd, 0)}` : ''}
@@ -52,11 +55,14 @@ function HuntRow({ t, starred, onStar, onCopy, onScan }) {
   );
 }
 
-export default function MemesPage({ U, items, toggleStar, notify, online, refreshAll, initialAddress }) {
+export default function MemesPage({ U, items, toggleStar, notify, go, online, refreshAll, initialAddress }) {
   const [address, setAddress] = useState(initialAddress || '');
   const [scan, setScan] = useState({ phase: 'idle', report: null, error: null });
+  /* Executor hard cap is $10 micro-risk (owner law). Clamp here so the
+     button never promises $50/$100 while the engine quietly fills $10. */
+  const clampStake = (v) => Math.min(10, Math.max(0, Number(v) || 0));
   const [stake, setStake] = useState(() => {
-    try { return Number(localStorage.getItem('s3ntinel.memeStake')) || 10; } catch { return 10; }
+    try { return clampStake(Number(localStorage.getItem('s3ntinel.memeStake')) || 10); } catch { return 10; }
   });
   const [approval, setApproval] = useState(null); // {token, expires_in_seconds, address, amount_usd}
   const [busy, setBusy] = useState(false);
@@ -104,7 +110,7 @@ export default function MemesPage({ U, items, toggleStar, notify, online, refres
     if (!report) return;
     setBusy(true);
     try {
-      const body = await api.sniperApprove(report.address || address.trim(), Number(stake) || 10);
+      const body = await api.sniperApprove(report.address || address.trim(), clampStake(stake) || 10);
       setApproval({ token: body.approval_token, expires: body.expires_in_seconds, address: body.address, amount: body.amount_usd, eligibility: body.eligibility || null });
       notify(`Approved ${money(body.amount_usd, 2)} paper snipe — executes only when you confirm.`);
     } catch (e) {
@@ -124,7 +130,14 @@ export default function MemesPage({ U, items, toggleStar, notify, online, refres
         approval_token: approval.token,
       });
       setExecuted(body.position || body);
-      notify('Paper snipe executed — see it in the Journal.', { label: 'Open journal', fn: () => {} });
+      notify('Paper snipe executed — stake reserved from paper cash; live outcome is on your open-trade card.', {
+        label: 'View open trade',
+        fn: () => {
+          const el = document.getElementById('open-meme-trade');
+          if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          else if (go) go('journal');
+        },
+      });
       refreshAll();
     } catch (e) {
       notify(`Execution refused: ${errText(e)}`);
@@ -182,6 +195,30 @@ export default function MemesPage({ U, items, toggleStar, notify, online, refres
   };
 
   const r = scan.report;
+
+  /* Live outcome for the open moonbag card (owner bugfix: the card
+     showed entry/stop but never how the trade was doing). Remaining
+     value uses the position's own modelled exit costs (legacy
+     positions default to the old flat 2.5% / 1%), labelled approx. */
+  const mp = U.memePosition;
+  const mpNum = (v, d = null) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : d;
+  };
+  const mpClampPct = (v, d) => {
+    const n = mpNum(v, d);
+    return Math.min(100, Math.max(0, n));
+  };
+  const mpMultiple = (mp && mpNum(mp.entry_price_usd, 0) > 0 && mpNum(mp.current_price_usd, 0) > 0)
+    ? mpNum(mp.current_price_usd) / mpNum(mp.entry_price_usd) : null;
+  const mpRemainingAfterCosts = mp
+    ? (mpNum(mp.tokens_remaining, 0) || 0) * (mpNum(mp.current_price_usd, 0) || 0)
+      * (1 - mpClampPct(mp.entry_slippage_pct, 2.5) / 100)
+      * (1 - mpClampPct(mp.entry_fee_pct, 1.0) / 100)
+    : null;
+  const mpApproxResult = (mp && mpRemainingAfterCosts != null)
+    ? (mpNum(mp.recovered_usd, 0) || 0) + mpRemainingAfterCosts - (mpNum(mp.initial_amount_usd, 0) || 0)
+    : null;
 
   return (
     <div className="space-y-5 max-w-6xl mx-auto">
@@ -257,8 +294,8 @@ export default function MemesPage({ U, items, toggleStar, notify, online, refres
             {executed ? (
               <p className="rounded-xl border border-emerald-800 bg-emerald-950/40 px-4 py-3 text-sm font-bold text-emerald-200 num">
                 Paper snipe executed: {executed.symbol || executed.address || 'token'}
-                {executed.amount_usd != null ? ` · ${money(executed.amount_usd, 2)}` : ''}
-                {executed.status ? ` · ${executed.status}` : ''} — tracked in the Journal.
+                {(executed.initial_amount_usd ?? executed.amount_usd) != null ? ` · ${money(executed.initial_amount_usd ?? executed.amount_usd, 2)} reserved from paper cash` : ''}
+                {executed.status ? ` · ${executed.status}` : ''} — live outcome on your open-trade card below; closes land in the Journal & trade history.
               </p>
             ) : approval ? (
               <div className="rounded-xl border border-amber-700 bg-amber-950/30 px-4 py-3">
@@ -277,11 +314,11 @@ export default function MemesPage({ U, items, toggleStar, notify, online, refres
             ) : (
               <div className="flex flex-wrap items-center gap-3 rounded-xl bg-slate-950/70 border border-slate-800 px-4 py-3">
                 <label className="flex items-center gap-2 text-sm">
-                  <span className="text-slate-400 font-bold text-xs">Stake (USD)</span>
-                  <input type="number" min="1" max="50" value={stake}
-                    onChange={e => setStake(Math.max(0, Number(e.target.value) || 0))}
+                  <span className="text-slate-400 font-bold text-xs">Stake (USD, max $10)</span>
+                  <input type="number" min="1" max="10" value={stake}
+                    onChange={e => setStake(clampStake(e.target.value))}
                     className="w-20 rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-2 text-sm num font-bold text-white outline-none focus:border-rose-400"
-                    aria-label="Paper snipe stake in dollars" />
+                    aria-label="Paper snipe stake in dollars, maximum 10" />
                 </label>
                 <button onClick={approve} disabled={busy || !online}
                   className={`min-h-[48px] px-5 rounded-xl bg-rose-500 hover:bg-rose-400 text-white font-extrabold text-sm ml-auto ${busy || !online ? 'opacity-50 cursor-not-allowed' : ''}`}>
@@ -389,7 +426,7 @@ export default function MemesPage({ U, items, toggleStar, notify, online, refres
         </section>
 
         {U.memePosition && (
-          <section className={`${card} !p-0 overflow-hidden border-amber-700/70`}>
+          <section id="open-meme-trade" className={`${card} !p-0 overflow-hidden border-amber-700/70 scroll-mt-24`}>
             <div className="px-4 sm:px-5 py-3 border-b border-amber-900/70 bg-amber-950/40 flex flex-wrap items-center gap-2">
               <h2 className="text-sm font-extrabold text-amber-200">Your open meme paper trade</h2>
               <span className={`${chip} bg-amber-500/15 text-amber-300 border-amber-700`}>{U.memePosition.status || 'OPEN'}</span>
@@ -403,6 +440,10 @@ export default function MemesPage({ U, items, toggleStar, notify, online, refres
               <p className="flex justify-between text-xs"><span className="text-slate-400">Entry → now</span><span className="text-slate-200 num">{money(U.memePosition.entry_price_usd)} → {money(U.memePosition.current_price_usd)}</span></p>
               <p className="flex justify-between text-xs"><span className="text-slate-400">Trailing stop</span><span className="text-slate-200 num">{money(U.memePosition.trailing_stop_usd)}</span></p>
               <p className="flex justify-between text-xs"><span className="text-slate-400">Tokens remaining</span><span className="text-slate-200 num">{num(U.memePosition.tokens_remaining, 2)}</span></p>
+              <p className="flex justify-between text-xs"><span className="text-slate-400">Multiple so far</span><span className={`font-bold num ${mpMultiple != null && mpMultiple >= 1 ? 'text-emerald-300' : 'text-rose-300'}`}>{mpMultiple != null ? `${num(mpMultiple, 2)}×` : '—'}</span></p>
+              <p className="flex justify-between text-xs"><span className="text-slate-400">Banked back so far</span><span className="text-slate-200 num">{money(mpNum(U.memePosition.recovered_usd, 0) || 0, 2)}</span></p>
+              {mpRemainingAfterCosts != null && <p className="flex justify-between text-xs"><span className="text-slate-400">Remaining tokens worth ≈</span><span className="text-slate-200 num">{money(mpRemainingAfterCosts, 2)}</span></p>}
+              {mpApproxResult != null && <p className="flex justify-between text-xs"><span className="text-slate-400">Approx result if exited now</span><span className={`font-bold num ${mpApproxResult >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>{signedMoney(mpApproxResult)} <span className="text-[10px] text-slate-500 font-normal">(after modelled exit costs)</span></span></p>}
               {U.memePosition.capital_recovered && <p className="text-xs text-emerald-300 font-bold">Stake recovered at 2× — the rest rides free under the trailing stop.</p>}
               {U.memePosition.entry_time && <p className="text-[11px] text-slate-500">Opened {ago(U.memePosition.entry_time, Date.now())}. Exits follow the moonbag rule — sell half at 2×, trail the rest — and are recorded in your Journal.</p>}
             </div>

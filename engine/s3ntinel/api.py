@@ -237,6 +237,10 @@ _CHAT_SYSTEM = (
     "open_listing_paper_positions and open_futures_paper_positions are also "
     "open positions — if any of them is present, never say no positions are "
     "open; name each open position by its kind. "
+    "(7) paper_portfolio is the spot paper money: cash_usd is available "
+    "after open spot stakes, equity_usd is at-cost equity including "
+    "realized meme PnL, deployed_usd is stakes currently in open spot "
+    "trades — quote cash_usd as the money available, not a flat balance. "
     "Answer concisely in plain words. Reply with JSON only: {\"reply\": \"...\"}."
 )
 
@@ -264,8 +268,9 @@ def _open_meme_position(state=None):
         return {k: mb.get(k) for k in (
             "symbol", "name", "token_address", "status",
             "entry_price_usd", "current_price_usd", "initial_amount_usd",
-            "tokens_remaining", "capital_recovered", "trailing_stop_usd",
-            "entry_time", "recovered_usd")}
+            "tokens_total", "tokens_remaining", "capital_recovered",
+            "trailing_stop_usd", "entry_time", "recovered_usd",
+            "entry_slippage_pct", "entry_fee_pct")}
     except Exception:
         return None
 
@@ -308,6 +313,118 @@ def _open_futures_paper_positions() -> list:
         return []
 
 
+def _paper_num(value) -> float | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        out = float(value)
+    except (TypeError, ValueError):
+        return None
+    return out if math.isfinite(out) else None
+
+
+def _paper_portfolio(state=None, meme_position=None) -> dict:
+    """Derived spot paper funds (owner bugfix 2026-12-31).
+
+    The stored ``wallet_balance`` only ever moved on MAJORS closes, so
+    meme paper trades left the dashboard on a flat $100 forever: the
+    stake was never reserved while a moonbag was open, and a closed
+    meme's PnL never landed (owner: "the 100$ never deducts... the
+    money is still the same"). This read model makes the spot paper
+    book honest without rewriting the stored ledger:
+
+    - equity_at_cost = stored wallet (initial + realized majors PnL,
+      the daemon's ledger) + realized meme PnL from the journal
+      (MOONBAG_EXITED rows, excluding season/shadow/futures evidence
+      rows exactly like merge_journal_summary);
+    - deployed = open majors sizes + the open moonbag's stake still
+      at risk (initial_amount minus banked tranche proceeds,
+      floored at 0);
+    - cash = equity_at_cost - deployed.
+
+    Listing/futures/shadow simulators keep their own ledgers by
+    design (futures evidence is explicitly excluded from wallet
+    stats) and are NOT deducted here. Fail-soft by parts: if the
+    journal cannot be read, realized meme PnL is unknown (available
+    False, equity falls back to the stored wallet) but open stakes
+    still deduct from cash.
+    """
+    try:
+        st = state if isinstance(state, dict) else get_engine_state()
+    except Exception:
+        st = {}
+    if not isinstance(st, dict):
+        st = {}
+    stored = _paper_num(st.get("wallet_balance"))
+    if stored is None:
+        stored = float(settings.initial_equity)
+    # Open majors deployment (active_positions; legacy single
+    # active_position only when the list is empty, to avoid
+    # double-counting the mirror field).
+    majors_rows = st.get("active_positions")
+    if not isinstance(majors_rows, list) or not majors_rows:
+        legacy = st.get("active_position")
+        majors_rows = [legacy] if isinstance(legacy, dict) else []
+    deployed_majors = 0.0
+    for row in majors_rows:
+        if isinstance(row, dict):
+            size = _paper_num(row.get("size_usd"))
+            if size is not None and size > 0:
+                deployed_majors += size
+    # Open meme deployment: stake still at risk after banked tranches.
+    # Banked proceeds above the stake are realized profit on the sold
+    # slices — credited to equity below so cash = equity - deployed
+    # holds exactly even when a gap straight past 2x banks > stake.
+    meme = meme_position if isinstance(meme_position, dict) else _open_meme_position(st)
+    deployed_meme = 0.0
+    banked_excess = 0.0
+    if isinstance(meme, dict):
+        stake = _paper_num(meme.get("initial_amount_usd")) or 0.0
+        banked = _paper_num(meme.get("recovered_usd")) or 0.0
+        deployed_meme = max(stake - banked, 0.0)
+        banked_excess = max(banked - stake, 0.0)
+    # Realized meme PnL from the journal (the lane's own ledger).
+    realized_meme = None
+    available = False
+    try:
+        from s3ntinel.modes.sniper.gate import read_journal_entries
+        entries, _corrupt = read_journal_entries(max_lines=100000)
+        total = 0.0
+        for e in entries or []:
+            if not isinstance(e, dict):
+                continue
+            if e.get("season") or e.get("shadow_sleeve") or e.get("futures_paper"):
+                continue
+            if e.get("event") != "MOONBAG_EXITED":
+                continue
+            pnl = _paper_num((e.get("data") or {}).get("net_profit_usd"))
+            if pnl is not None:
+                total += pnl
+        realized_meme = round(total, 2)
+        available = True
+    except Exception:
+        realized_meme = None
+    equity = stored + (realized_meme or 0.0) + banked_excess
+    deployed = deployed_majors + deployed_meme
+    return {
+        "available": available,
+        "basis": ("Spot paper (majors+meme): equity = stored wallet "
+                  "(incl. realized majors) + realized meme PnL + banked "
+                  "tranche proceeds above stake; cash = equity - open "
+                  "majors sizes - open meme stake still at risk. "
+                  "Listing/futures/shadow simulators are separate. "
+                  "Unrealized marks are excluded."),
+        "initial_equity_usd": round(float(settings.initial_equity), 2),
+        "stored_wallet_usd": round(stored, 2),
+        "realized_meme_pnl_usd": realized_meme,
+        "equity_usd": round(equity, 2),
+        "deployed_majors_usd": round(deployed_majors, 2),
+        "deployed_meme_usd": round(deployed_meme, 2),
+        "deployed_usd": round(deployed, 2),
+        "cash_usd": round(equity - deployed, 2),
+    }
+
+
 def _chat_context() -> dict:
     """Allowlisted read-only engine snapshot for the chat endpoint.
 
@@ -340,6 +457,10 @@ def _chat_context() -> dict:
     ctx["open_meme_position"] = _open_meme_position(st)
     ctx["open_listing_paper_positions"] = _open_listing_paper_positions()
     ctx["open_futures_paper_positions"] = _open_futures_paper_positions()
+    # Spot paper funds incl. realized meme PnL minus open stakes, so
+    # chat answers "what's my balance" with cash that actually moved.
+    ctx["paper_portfolio"] = _paper_portfolio(st, ctx["open_meme_position"])
+    ctx["wallet_balance_usd"] = ctx["paper_portfolio"]["equity_usd"]
     try:
         prof = settings.get_risk_profile()
         ctx["risk_profile"] = {k: prof.get(k) for k in (
@@ -514,6 +635,13 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
             payload["meme_position"] = _open_meme_position(state)
             payload["listing_paper_positions"] = _open_listing_paper_positions()
             payload["futures_paper_positions"] = _open_futures_paper_positions()
+            # Derived spot paper funds (owner bugfix): wallet_balance
+            # becomes at-cost equity incl. realized meme PnL, and
+            # paper_portfolio carries the cash that deducts open
+            # stakes. The stored state file is never rewritten here.
+            payload["paper_portfolio"] = _paper_portfolio(
+                state, payload.get("meme_position"))
+            payload["wallet_balance"] = payload["paper_portfolio"]["equity_usd"]
             self._set_headers(200)
             self.wfile.write(json.dumps(payload).encode("utf-8"))
 
@@ -1246,10 +1374,15 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                     self._set_headers(400)
                     self.wfile.write(json.dumps({"status": "error", "message": prep.get("reason"), "report": prep.get("report"), **_mode_echo()}).encode("utf-8"))
                     return
-                approval = create_meme_approval(address, amount_usd)
+                # The executor caps fills at the $10 micro-risk ceiling;
+                # the approval token/response/journal must name the
+                # amount that will actually fill, never the requested
+                # figure (owner bugfix: $50 promised, $10 filled).
+                approved_amount = float(prep.get("amount_usd") or amount_usd)
+                approval = create_meme_approval(address, approved_amount)
                 journal.log("MEME_APPROVAL_GRANTED", {
                     "address": address,
-                    "amount_usd": round(amount_usd, 2),
+                    "amount_usd": round(approved_amount, 2),
                     "expires_in_seconds": MEME_APPROVAL_TTL_SECONDS,
                     "source": "USER_APPROVAL_ENDPOINT",
                     "trade_type": "meme",
@@ -1260,8 +1393,9 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                     "status": "success",
                     "approval_token": approval["token"],
                     "address": address,
-                    "amount_usd": round(amount_usd, 2),
+                    "amount_usd": round(approved_amount, 2),
                     "expires_in_seconds": MEME_APPROVAL_TTL_SECONDS,
+                    "requested_amount_usd": round(amount_usd, 2),
                     # Phase 2: governed lane warns (never blocks) —
                     # dashboard shows these reasons at the approval gate.
                     "eligibility": prep.get("eligibility"),
@@ -1359,7 +1493,7 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                     save_engine_state(_fresh)
                     journal.log("MOONBAG_SNIPE_OPENED", {
                         "address": address,
-                        "amount_usd": amount_usd,
+                        "amount_usd": round(float(getattr(pos, "initial_amount_usd", amount_usd) or amount_usd), 2),
                         "status": getattr(pos, "status", None),
                         "source": "SNIPER_EXECUTE",
                         "approval_source": "USER_APPROVAL_TOKEN",

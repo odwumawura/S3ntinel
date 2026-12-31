@@ -134,7 +134,7 @@ raises them on evidence; Mem3rade untouched; one PR per slice.
 |---|---|---|---|
 | Contract safety audit | Sell-sim/honeypot, authorities, dangerous extensions | Jupiter sell-sim (unknown/unverified penalized +70), mint & freeze authority, Token-2022 danger, exit price-impact — scored 0–100 → SAFE ≤25 / CAUTION ≤50 / RISKY ≤75 / CRITICAL_RUG | **Have** |
 | Selectivity | Enter ~5–10% of evaluated | Hunter gates (honeypot out, risk ≤35, liq ≥$8k) + SAFE-only display/auto (risk ≤25, liq ≥$10k); prepare blocks high rug risk | **Have** (+ $2M MC ceiling, Phase 2) |
-| Candidate sourcing | Creation/early-stage screening | DexScreener boosted + latest profiles (already promoted) | **Partial** → Phase 3 |
+| Candidate sourcing | Creation/early-stage screening | DexScreener boosted + latest profiles, plus Phase 3 pump.fun creation feed (minutes-early polling, not slot-0) | **Have** (Phase 3); shadow evidence accumulating |
 | Holder/bundle screening | Distribution checks; avoid insider-concentrated launches | top10-holder % and creator holdings probed into risk score; Phase 2 adds >30% hard gate (auto) + governed warning; no bundle-clustering probe yet | **Have** (auto gate, Phase 2); bundle proxy deferred → Phase 3 |
 | Entry timing | First hours, narrative inflection | Bonding-curve/migration detectors exist (fail-closed, shadow sleeves; MC floor $50k, liq floor $20k, 5m buy/vol floors, −15% 1h falling-knife guard); governed entries still post-boost | **Partial** → Phase 3 |
 | Momentum confirmation | Volume/buy-pressure surge | `compute_momentum` (1h/6h/24h trend, volume pace, buy pressure) ranks the profit hunt; detectors gate 5m flow in shadow; Phase 2 requires ≥0 for auto-entry | **Have** (auto confirmation, Phase 2) |
@@ -193,27 +193,46 @@ Built:
 
 Deferred within Phase 2: **bundle-proxy scoring** — true bundle
 detection needs holder-graph/cluster data the scanner does not
-probe today; it rides Phase 3's creation-feed work instead of an
-invented proxy. Threshold tuning follows the shadow-evidence
-loop: refusal/entry outcomes are journaled for exactly this.
+probe today. Phase 3's creation feed does not carry it either
+(no holder graph in creation payloads), so it remains deferred
+until a holder-graph probe exists — no invented proxy.
+Threshold tuning follows the shadow-evidence loop:
+refusal/entry outcomes are journaled for exactly this.
 
-### Phase 3 — Early detection widening
+### Phase 3 — Early detection widening ✅ Built (feed + shadow wiring)
 
 **Goal:** see coins at creation/graduation inflection, not after
-paid promotion (today's DexScreener boosted/latest sources are
+paid promotion (DexScreener boosted/latest sources are
 already-late by construction).
 
-Build list:
-- Creation-feed candidates from bonding-curve venues (the
-  detectors' `BONDING_VENUES` set) + pair-age-aware ranking.
-- Wire the existing bonding-curve/migration detector verdicts
-  into the governed candidate feed, behind Phase-2 eligibility.
-- Honest latency framing: retail polling is not 50ms slot-0
-  infrastructure; the edge claimed is filters + exits, not speed.
+Built:
+- **Creation feed**: newest pump.fun creations (still on the
+  bonding curve) join the profit-hunt audit pool — top-6 boosted
+  + up to 6 creations, deduped — behind the same safety gates,
+  with a lower creation liquidity floor ($2,500: bonding curves
+  start near zero; micro-size exits stay feasible).
+- **Research wiring**: `hunt_early_candidates` audits up to 6
+  more creations (excluding addresses already audited as governed
+  gems this cycle) and feeds them — with the governed gems —
+  into the bonding-curve/migration shadow detectors every
+  research pass. Honeypots excluded; governed lane never
+  consumes the early list directly.
+- **Latency honesty (recorded, not marketed)**: this is polling
+  plus DexScreener indexing lag — minutes-early, *not* slot-0
+  sniping. The audit still decides; most brand-new coins fail it.
+  The claimed edge remains filters + exits, not speed.
+- Dashboard hunt rows chip pairs younger than 1h as `new · Nm`.
 
-Evidence gate: shadow sleeves on early candidates vs the
-boosted-sourced control lane (expectancy after the C2 fill-cost
-model).
+Evidence gate (in progress by design): shadow sleeves now
+accumulate bonding/migration expectancy on early-sourced
+candidates vs the boosted-sourced control lane (after the C2
+fill-cost model); promotion decisions follow that data.
+
+Still deferred: **bundle-proxy scoring** — the creation payload
+carries no holder graph, and the scanner's RugCheck probes are
+unchanged, so no honest bundle signal exists yet. Revisit when
+a holder-graph source is probed (Phase 4 wallet work may
+provide it).
 
 ### Phase 4 — Smart-money shadow evidence
 

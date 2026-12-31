@@ -10,7 +10,7 @@ from pathlib import Path
 # Add package root to sys.path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
-from s3ntinel.api import get_engine_state, save_engine_state
+from s3ntinel.api import _paper_portfolio, get_engine_state, save_engine_state
 from s3ntinel.config import settings
 from s3ntinel.core.collectors import collect_all_evidence
 from s3ntinel.core.radar import classify_regime, compute_signals, find_contradictions
@@ -79,9 +79,18 @@ class InteractiveTelegramBot:
             active_list = st.get("active_positions", [])
             pos_count = len(active_list) if active_list else (1 if active_pos else 0)
 
+            try:
+                _pf = _paper_portfolio(st)
+                _bankroll = (
+                    f"• <b>Paper cash:</b> ${_pf['cash_usd']:.2f} "
+                    f"(${_pf['deployed_usd']:.2f} in open spot trades, "
+                    f"equity ${_pf['equity_usd']:.2f})\n"
+                )
+            except Exception:
+                _bankroll = f"• <b>Bankroll:</b> ${float(st.get('wallet_balance', 100.0) or 100.0):.2f}\n"
             msg = (
                 "📊 <b>S3NTINEL ENGINE STATUS</b>\n\n"
-                f"• <b>Bankroll:</b> ${st.get('wallet_balance', 100.0):.2f}\n"
+                f"{_bankroll}"
                 f"• <b>Kill-Switch:</b> {'🔴 ACTIVE (LOCKED IN USDT)' if st.get('kill_switch') else '🟢 ARMED (NORMAL)'}\n"
                 f"• <b>Active Positions:</b> {pos_count} / {settings.max_open_positions} Slots\n"
                 f"• <b>Risk Sizing:</b> {settings.risk_per_trade_pct}% per trade (1R)\n"
