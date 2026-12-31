@@ -265,13 +265,20 @@ def _open_meme_position(state=None):
             return None
         if str(mb.get("status") or "").upper() not in _MOONBAG_OPEN_STATUSES:
             return None
-        return {k: mb.get(k) for k in (
+        out = {k: mb.get(k) for k in (
             "symbol", "name", "token_address", "status",
             "entry_price_usd", "current_price_usd", "initial_amount_usd",
             "tokens_total", "tokens_remaining", "capital_recovered",
             "trailing_stop_usd", "entry_time", "recovered_usd",
             "entry_slippage_pct", "entry_fee_pct",
             "time_stop_shadow_fired", "time_stop_shadow_at")}
+        # Legacy stored positions predate Phase 5: surface the same
+        # defaults the dataclass migrates to, not None.
+        if out["time_stop_shadow_fired"] is None:
+            out["time_stop_shadow_fired"] = False
+        if out["time_stop_shadow_at"] is None:
+            out["time_stop_shadow_at"] = ""
+        return out
     except Exception:
         return None
 

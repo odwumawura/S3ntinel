@@ -1509,3 +1509,27 @@ Persisted `time_stop_shadow_fired` / `time_stop_shadow_at` fields,
 status exposure, Journal labelling/grouping, and the moonbag card
 note make the shadow state visible without implying a real exit.
 `test_time_stop_shadow.py` (6). Suite 649 OK.
+
+### Phase 5 hardening: fail-closed shadow trigger + state-first journal (2026-12-31)
+
+Reproduce-first audit of the Phase 5 diff (script-confirmed, all
+clear after): (1) invalid highest prices (negative/NaN/zero/below
+entry) defaulted to entry and could fire — highest must now be
+finite and >= entry; (2) NaN/inf initial/recovered amounts poisoned
+hypothetical PnL and oversized ints overflowed float conversion —
+trigger validates a sanitized accounting snapshot (initial > 0,
+recovered >= 0, 0 < remaining <= total) and suppresses non-finite
+hypothetical totals; (3) a position with rungs fired / proceeds
+banked could fire if its highest price was corrupt-low — now
+blocked; (4) date-only entry timestamps aged from midnight — now
+unknown-age, never fires; (5) negative 5m volume was recorded as
+evidence — sanitizes to unknown; (6) one-shot flags flipped before
+journal.log succeeded — now flip only after the write (direct path)
+or after the worker's state save (production path, via
+defer_shadow_journal + pending event, so a failed save retries
+without duplicating rows); (7) the worker accepted NaN/inf scan
+prices (NaN would sell ladder rungs at a NaN price) — finite-only
+guard, and update_moonbag itself no-ops bad prices. API surfaces
+legacy shadow defaults (False/"") instead of None. +11 tests
+(time-stop hardening, worker save-ordering/finite-price, status
+defaults). Suite 660 OK.

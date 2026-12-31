@@ -294,6 +294,17 @@ is a later evidence-gated decision: compare hypothetical shadow
 exits with eventual real exits before promoting the time stop.
 Owner confirmed the 2→3→4→5 order on 2026-12-31.
 
+Hardening (post-build audit): the trigger fails closed on corrupt
+state — non-finite/below-entry highest price, invalid initial /
+recovered / token amounts, remaining > total, any fired rung or
+banked proceeds, and date-only entry timestamps never fire. The
+hypothetical math uses a sanitized numeric snapshot and suppresses
+non-finite totals; negative volume evidence sanitizes to unknown.
+The worker ignores non-finite scan prices and journals the shadow
+row only after the state save (one-shot flags flip only after a
+successful journal write on the direct path), so a failed save
+retries cleanly instead of duplicating evidence.
+
 ---
 
 ## 4. Owner decisions (recorded 2026-12-31, in chat)

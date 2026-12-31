@@ -1,6 +1,7 @@
 from __future__ import annotations
 import html
 import json
+import math
 import os
 import time
 import urllib.parse
@@ -877,6 +878,7 @@ def _update_active_moonbag(dispatcher=None) -> None:
     """
     try:
         from s3ntinel.api import get_engine_state, save_engine_state
+        from s3ntinel.modes.sniper import executor as moonbag_executor_mod
         from s3ntinel.modes.sniper.executor import MoonbagPosition, MoonbagSniperExecutor
 
         st = get_engine_state()
@@ -888,14 +890,19 @@ def _update_active_moonbag(dispatcher=None) -> None:
             return
         report = scan_onchain_token(address)
         price = float(getattr(report, "price_usd", 0) or 0)
-        if price <= 0:
+        # Finite-only (Phase 5 hardening): NaN/inf prices must skip the
+        # cycle. NaN comparisons would otherwise let the ladder sell
+        # rungs at a NaN price and poison recovered_usd/state JSON.
+        if price <= 0 or not math.isfinite(price):
             return
         fields = {k: raw[k] for k in MoonbagPosition.__dataclass_fields__ if k in raw}
         pos = MoonbagPosition(**fields)
-        pos, event = MoonbagSniperExecutor().update_moonbag(
+        moonbag_executor = MoonbagSniperExecutor()
+        pos, event = moonbag_executor.update_moonbag(
             pos, price,
             momentum_score=getattr(report, "momentum_score", None),
-            volume_5m_usd=getattr(report, "volume_5m_usd", None))
+            volume_5m_usd=getattr(report, "volume_5m_usd", None),
+            defer_shadow_journal=True)
         # C4 advisory: polled against the UPDATED position (a Moonbag
         # exit this cycle still leaves state saved before notify).
         # Isolated try: an advisory-path failure must never abort
@@ -908,6 +915,21 @@ def _update_active_moonbag(dispatcher=None) -> None:
             sells = []
         st["active_moonbag"] = pos.to_dict()
         save_engine_state(st)
+        # Phase 5 shadow evidence is journalled only AFTER the state
+        # save above (state-first, journal-after-success): if the save
+        # raised, we never get here and the stored position still
+        # reads not-fired, so the next cycle re-evaluates instead of
+        # duplicating MOONBAG_TIME_STOP_SHADOW rows. A journal failure
+        # here loses only the informational row — isolated so it can
+        # never abort the advisory/print path below.
+        pending_shadow = getattr(moonbag_executor, "_pending_shadow_event", None)
+        if pending_shadow is not None:
+            try:
+                moonbag_executor_mod.journal.log(
+                    "MOONBAG_TIME_STOP_SHADOW", pending_shadow)
+            except Exception as e:
+                print(f"[worker moonbag] shadow journal failed "
+                      f"(state already saved): {type(e).__name__}: {e}")
         if sells:
             _fire_dev_sell_advisory(pos, sells, price, dispatcher)
         if event:

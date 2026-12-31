@@ -102,6 +102,10 @@ class TestChatContextPositions(unittest.TestCase):
         self.assertEqual(meme["status"], "ACTIVE")
         self.assertEqual(meme["token_address"], MOONBAG["token_address"])
         self.assertEqual(meme["initial_amount_usd"], 10.0)
+        # Legacy fixture predates Phase 5: shadow fields surface the
+        # dataclass defaults, never None.
+        self.assertIs(meme["time_stop_shadow_fired"], False)
+        self.assertEqual(meme["time_stop_shadow_at"], "")
         # Allowlist only: worker-internal fields must not leak.
         self.assertNotIn("watch_wallet", meme)
         self.assertEqual(ctx["open_positions"], [])

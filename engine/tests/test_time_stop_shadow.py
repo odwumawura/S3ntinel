@@ -112,5 +112,114 @@ class TestTimeStopShadow(unittest.TestCase):
         self.assertEqual(pos.time_stop_shadow_at, "")
 
 
+class _FailingJournal:
+    def log(self, event, data):
+        raise OSError("disk full (simulated)")
+
+
+class TestPhase5Hardening(unittest.TestCase):
+    def setUp(self):
+        self.journal = _FakeJournal()
+        patcher = mock.patch.object(ex_mod, "journal", self.journal)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.ex = MoonbagSniperExecutor()
+
+    def _shadow_rows(self):
+        return [r for r in self.journal.rows
+                if r[0] == "MOONBAG_TIME_STOP_SHADOW"]
+
+    def test_invalid_highest_never_fires(self):
+        # Highest is seeded at entry and only ratchets up: missing /
+        # non-finite / non-positive / below-entry values are corrupt
+        # state, not evidence the coin never progressed.
+        for bad in (-5.0, float("nan"), float("inf"), 0.0, 0.5):
+            with self.subTest(highest=bad):
+                self.journal.rows.clear()
+                pos = _pos(_stamp(5), highest_price_usd=bad)
+                pos, ev = self.ex.update_moonbag(pos, 0.9)
+                self.assertFalse(pos.time_stop_shadow_fired)
+                self.assertEqual(self._shadow_rows(), [])
+
+    def test_invalid_accounting_never_fires(self):
+        cases = [
+            {"initial_amount_usd": float("nan")},
+            {"initial_amount_usd": float("inf")},
+            {"initial_amount_usd": 0.0},
+            {"initial_amount_usd": 10 ** 400},
+            {"recovered_usd": float("nan")},
+            {"recovered_usd": float("inf")},
+            {"recovered_usd": -1.0},
+            {"recovered_usd": 1.0},  # banked proceeds but no rung: inconsistent
+            {"tokens_remaining": 11.0},  # more than ever held
+            {"tokens_total": 0.0},
+            {"tokens_total": float("nan")},
+            {"tokens_remaining": float("inf")},
+        ]
+        for over in cases:
+            with self.subTest(over=over):
+                self.journal.rows.clear()
+                pos = _pos(_stamp(5), **over)
+                pos, ev = self.ex.update_moonbag(pos, 0.9)
+                self.assertFalse(pos.time_stop_shadow_fired)
+                self.assertEqual(self._shadow_rows(), [])
+
+    def test_rung_fired_never_fires_even_if_highest_corrupt_low(self):
+        pos = _pos(_stamp(6), highest_price_usd=1.1, rungs_fired=[2.0],
+                   tokens_remaining=5.0, recovered_usd=9.0)
+        pos, ev = self.ex.update_moonbag(pos, 0.9)
+        self.assertFalse(pos.time_stop_shadow_fired)
+        self.assertEqual(self._shadow_rows(), [])
+
+    def test_date_only_entry_time_never_fires(self):
+        # A bare date carries no time-of-day; assuming midnight could
+        # overstate age by up to 24h and fire hours early.
+        day = (datetime.now(timezone.utc) - timedelta(days=2)).strftime("%Y-%m-%d")
+        pos = _pos(day)
+        pos, ev = self.ex.update_moonbag(pos, 0.9)
+        self.assertFalse(pos.time_stop_shadow_fired)
+        self.assertEqual(self._shadow_rows(), [])
+
+    def test_evidence_sanitizes_negative_volume_and_huge_ints(self):
+        pos = _pos(_stamp(5))
+        pos, ev = self.ex.update_moonbag(
+            pos, 0.9, momentum_score=10 ** 400, volume_5m_usd=-123.0)
+        self.assertEqual(ev["action"], "TIME_STOP_SHADOW")
+        self.assertIsNone(ev["momentum_score"])
+        self.assertIsNone(ev["volume_5m_usd"])
+
+    def test_journal_failure_does_not_set_fired_flags(self):
+        pos = _pos(_stamp(5))
+        with mock.patch.object(ex_mod, "journal", _FailingJournal()):
+            with self.assertRaises(OSError):
+                self.ex.update_moonbag(pos, 0.9)
+        self.assertFalse(pos.time_stop_shadow_fired)
+        self.assertEqual(pos.time_stop_shadow_at, "")
+
+    def test_deferred_shadow_journal_parks_event_without_logging(self):
+        pos = _pos(_stamp(5))
+        pos, ev = self.ex.update_moonbag(pos, 0.9, defer_shadow_journal=True)
+        self.assertEqual(ev["action"], "TIME_STOP_SHADOW")
+        self.assertEqual(self._shadow_rows(), [])
+        self.assertIs(self.ex._pending_shadow_event, ev)
+        self.assertTrue(pos.time_stop_shadow_fired)
+
+    def test_bad_current_price_is_noop(self):
+        # NaN comparisons must never reach the ladder (they read as
+        # "not below the rung" and would sell tranches at NaN).
+        for bad in (float("nan"), float("inf"), 0.0, -1.0, True, "abc"):
+            with self.subTest(price=bad):
+                self.journal.rows.clear()
+                pos = _pos(_stamp(5))
+                out, ev = self.ex.update_moonbag(pos, bad)
+                self.assertIsNone(ev)
+                self.assertEqual(out.current_price_usd, 1.0)
+                self.assertEqual(out.highest_price_usd, 1.0)
+                self.assertEqual(out.recovered_usd, 0.0)
+                self.assertEqual(out.status, "ACTIVE")
+                self.assertFalse(out.time_stop_shadow_fired)
+                self.assertEqual(self.journal.rows, [])
+
+
 if __name__ == "__main__":
     unittest.main()
