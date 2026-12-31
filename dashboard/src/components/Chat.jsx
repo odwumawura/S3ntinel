@@ -81,6 +81,40 @@ export default function AutoChat({ go, notify, isStarred, toggleStar, lastSync, 
   const [typing, setTyping] = useState(false);
   const scrollRef = useRef(null);
   const seeded = useRef(false);
+  const [cardH, setCardH] = useState(null);
+  useEffect(() => {
+    /* Size the card from measured on-device chrome (sticky header +
+       bottom nav + main top padding) instead of viewport-unit
+       arithmetic — owner screenshots showed the CSS calc still
+       leaving dead space on device. Desktop has no bottom nav
+       (offsetHeight 0) and keeps the CSS lg: height. */
+    const measure = () => {
+      const header = document.querySelector('header');
+      const nav = document.querySelector('nav[aria-label="Main"]');
+      const main = document.getElementById('main-content');
+      if (!header || !main) return;
+      const navH = nav ? nav.offsetHeight : 0;
+      if (!navH) { setCardH(null); return; }
+      const padTop = parseFloat(getComputedStyle(main).paddingTop) || 16;
+      const vvH = window.visualViewport?.height ?? window.innerHeight;
+      const h = Math.round(vvH - header.offsetHeight - navH - padTop - 12);
+      if (h > 280) setCardH(h);
+    };
+    measure();
+    const vv = window.visualViewport;
+    window.addEventListener('resize', measure);
+    window.addEventListener('orientationchange', measure);
+    vv?.addEventListener('resize', measure);
+    const header = document.querySelector('header');
+    const ro = header ? new ResizeObserver(measure) : null;
+    if (header && ro) ro.observe(header);
+    return () => {
+      window.removeEventListener('resize', measure);
+      window.removeEventListener('orientationchange', measure);
+      vv?.removeEventListener('resize', measure);
+      ro?.disconnect();
+    };
+  }, []);
 
   const pending = U.pending;
   const wallet = U.wallet;
@@ -227,7 +261,7 @@ export default function AutoChat({ go, notify, isStarred, toggleStar, lastSync, 
 
   return (
     <div className="w-full grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_340px] gap-6 items-start">
-      <div className={`${card} !p-0 overflow-hidden flex flex-col h-[calc(100dvh-var(--hdr-h,140px)-90px-env(safe-area-inset-bottom))] sm:h-[calc(100dvh-var(--hdr-h,140px)-98px-env(safe-area-inset-bottom))] lg:h-[calc(100vh-168px)] min-h-[400px]`}>
+      <div style={cardH ? { height: cardH } : undefined} className={`${card} !p-0 overflow-hidden flex flex-col h-[calc(100dvh-var(--hdr-h,140px)-90px-env(safe-area-inset-bottom))] sm:h-[calc(100dvh-var(--hdr-h,140px)-98px-env(safe-area-inset-bottom))] lg:h-[calc(100vh-168px)] min-h-[300px]`}>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 sm:px-5 py-3 border-b border-slate-800 bg-slate-950/60 shrink-0">
           <span className="w-10 h-10 rounded-full bg-gradient-to-br from-violet-500 to-cyan-400 flex items-center justify-center shrink-0"><Bot className="w-5 h-5 text-white" /></span>
           <div className="min-w-0 flex-1 basis-40">

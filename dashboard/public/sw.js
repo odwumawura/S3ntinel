@@ -9,8 +9,10 @@
  * Bump CACHE when the caching strategy changes.
  * v2 (2026-12-31): purge v1 shells so a stale pre-fix app shell can
  * never shadow a deployed UI fix on installed PWAs.
+ * v3 (2026-12-31): purge again — owner still saw a stale/short chat
+ * layout after v2; every UI fix ships with a cache purge.
  */
-const CACHE = 's3ntinel-app-v2';
+const CACHE = 's3ntinel-app-v3';
 
 self.addEventListener('install', () => {
   self.skipWaiting();

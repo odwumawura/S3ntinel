@@ -13,6 +13,8 @@ createRoot(document.getElementById('root')).render(
  * (see public/sw.js). Registration failure is non-fatal by design. */
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch(() => {});
+    navigator.serviceWorker.register('/sw.js')
+      .then((r) => r.update())
+      .catch(() => {});
   });
 }

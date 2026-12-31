@@ -1174,3 +1174,28 @@ hidden scrollbar) instead of a two-row stack eating message
 space; they wrap as before at lg. Desktop card sizing unchanged.
 Verified in built CSS (base/sm height rules with var()+env(),
 lg rule untouched). Suite unchanged 548 OK (no engine changes).
+
+### Chat card: JS-measured height + header mode pill removed (2026-12-31 night)
+
+Owner screenshot after the previous slice: footer/disclaimer gone
+and chips in one row (that part landed), but the chat card still
+stopped short with dead space above the bottom nav and the page
+scrolled — the CSS `calc(100dvh − var(--hdr-h) …)` sizing did not
+produce a full-height card on device, despite being correctly
+formed in the built stylesheet. Lesson recorded: stylesheet
+inspection is not on-device verification (no browser exists in
+the sandbox; this keeps being the owner's only visual check).
+Structural fix, no viewport-unit arithmetic left in the path:
+the card height is now measured in JS from the real DOM chrome
+(sticky header offsetHeight + bottom-nav offsetHeight + main
+top padding + visualViewport height, re-measured on resize/
+orientation/visualViewport/header changes) and set as an explicit
+pixel height; the CSS calc remains only as the pre-JS fallback,
+and desktop (no bottom nav) keeps its existing lg: height. Per
+the owner's fallback suggestion, the Autonomous/Co-Pilot/Expert
+mode pill is removed from the header entirely (it forced the
+second header row at tablet widths): mode is chosen in Settings,
+still labelled in the home views and ⌘K palette. Header measure
+switched to useLayoutEffect (no wrong-height first paint). SW
+cache v3 + registration.update() so stale shells purge. Suite
+unchanged 548 OK (no engine changes).
