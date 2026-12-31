@@ -260,6 +260,88 @@ class TestWorkerMoonbagWiring(unittest.TestCase):
             self.worker._update_active_moonbag()  # must not raise
         self.assertEqual(self._state()["active_moonbag"]["status"], "ACTIVE")
 
+    def _seed_stagnant_moonbag(self):
+        from s3ntinel.modes.sniper.executor import MoonbagPosition
+        opened = (datetime.now(timezone.utc) - timedelta(hours=5)).strftime(
+            "%Y-%m-%d %H:%M:%S UTC")
+        pos = MoonbagPosition(
+            token_address="MintA", name="Gate Token", symbol="GATE",
+            entry_price_usd=2.0, current_price_usd=2.0, initial_amount_usd=10.0,
+            tokens_total=5.0, tokens_remaining=5.0, capital_recovered=False,
+            highest_price_usd=2.0, trailing_stop_usd=1.5,
+            entry_time=opened, status="ACTIVE",
+        )
+        self.state_file.write_text(json.dumps({
+            "kill_switch": False, "wallet_balance": 100.0,
+            "active_moonbag": pos.to_dict(),
+        }), encoding="utf-8")
+        return pos
+
+    @staticmethod
+    def _fake_journal():
+        class FakeJournal:
+            def __init__(self):
+                self.rows = []
+
+            def log(self, event, data):
+                self.rows.append((event, data))
+        return FakeJournal()
+
+    def test_shadow_journalled_after_state_save(self):
+        from s3ntinel.modes.sniper import executor as ex_mod
+        self._seed_stagnant_moonbag()
+        fake_journal = self._fake_journal()
+        report = SimpleNamespace(price_usd=1.8, momentum_score=-3.0,
+                                 volume_5m_usd=42.0)
+        with mock.patch.object(ex_mod, "journal", fake_journal), \
+             mock.patch.object(self.worker, "scan_onchain_token",
+                               return_value=report):
+            self.worker._update_active_moonbag()
+        updated = self._state()["active_moonbag"]
+        self.assertTrue(updated["time_stop_shadow_fired"])
+        shadow = [r for r in fake_journal.rows
+                  if r[0] == "MOONBAG_TIME_STOP_SHADOW"]
+        self.assertEqual(len(shadow), 1)
+        self.assertEqual(shadow[0][1]["momentum_score"], -3.0)
+        self.assertEqual(shadow[0][1]["volume_5m_usd"], 42.0)
+
+    def test_shadow_not_journalled_when_state_save_fails(self):
+        # State-first ordering: a failed save must leave the stored
+        # position not-fired and write NO shadow row, so the next
+        # cycle retries cleanly instead of duplicating evidence.
+        from s3ntinel.modes.sniper import executor as ex_mod
+        self._seed_stagnant_moonbag()
+        fake_journal = self._fake_journal()
+        report = SimpleNamespace(price_usd=1.8, momentum_score=-3.0,
+                                 volume_5m_usd=42.0)
+        with mock.patch.object(ex_mod, "journal", fake_journal), \
+             mock.patch.object(self.worker, "scan_onchain_token",
+                               return_value=report), \
+             mock.patch.object(self.api, "save_engine_state",
+                               side_effect=RuntimeError("disk full")):
+            self.worker._update_active_moonbag()  # must not raise
+        self.assertEqual(fake_journal.rows, [])
+        self.assertFalse(
+            self._state()["active_moonbag"]["time_stop_shadow_fired"])
+
+    def test_nonfinite_scan_price_skips_cycle(self):
+        from s3ntinel.modes.sniper import executor as ex_mod
+        for bad in (float("nan"), float("inf")):
+            with self.subTest(price=bad):
+                self._seed_stagnant_moonbag()
+                fake_journal = self._fake_journal()
+                report = SimpleNamespace(price_usd=bad, momentum_score=1.0,
+                                         volume_5m_usd=10.0)
+                with mock.patch.object(ex_mod, "journal", fake_journal), \
+                     mock.patch.object(self.worker, "scan_onchain_token",
+                                       return_value=report):
+                    self.worker._update_active_moonbag()
+                updated = self._state()["active_moonbag"]
+                self.assertEqual(updated["status"], "ACTIVE")
+                self.assertEqual(updated["recovered_usd"], 0.0)
+                self.assertFalse(updated["time_stop_shadow_fired"])
+                self.assertEqual(fake_journal.rows, [])
+
 
 if __name__ == "__main__":
     unittest.main()

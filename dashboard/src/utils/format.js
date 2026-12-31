@@ -95,6 +95,7 @@ const EVENT_LABELS = {
   MEME_APPROVAL_GRANTED: 'Meme approval granted (you)',
   MOONBAG_SNIPE_OPENED: 'Meme paper trade opened (approved)',
   MOONBAG_CAPITAL_RECOVERED: 'Moonbag: stake recovered at 2×',
+  MOONBAG_TIME_STOP_SHADOW: 'Moonbag time-stop shadow (would have exited — evidence only)',
   MOONBAG_EXITED: 'Meme paper trade closed',
   LISTING_CANDIDATE_DETECTED: 'New listing announcement detected',
   LISTING_DETECTED: 'Listing confirmed on exchange',
@@ -107,7 +108,7 @@ export const eventLabel = (e) =>
 
 export const EVENT_GROUPS = {
   Decisions: ['SIGNAL_DISMISSED', 'SIGNAL_EXPIRED', 'AUTO_EXEC_REFUSED_MODE',
-    'MEME_AUTO_REFUSED_ELIGIBILITY',
+    'MEME_AUTO_REFUSED_ELIGIBILITY', 'MOONBAG_TIME_STOP_SHADOW',
     'OPERATING_MODE_CHANGED', 'TYPE_SETTINGS_CHANGED', 'RISK_PROFILE_UPDATED',
     'MEME_APPROVAL_GRANTED'],
   Trades: ['POSITION_OPENED', 'POSITION_CLOSED', 'MOONBAG_SNIPE_OPENED',

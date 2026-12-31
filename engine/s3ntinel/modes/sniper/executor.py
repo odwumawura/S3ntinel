@@ -19,6 +19,16 @@ journal = ExecutionJournal()
 # evidence after it, and analyses must slice on this boundary.
 SLIPPAGE_MODEL = "c2-liquidity-aware"
 
+# Phase 5 time-stop (shadow-evaluated first, per research practice):
+# a moonbag that is underwater after 4h and never progressed past
+# 1.5x is stagnant capital. Until shadow evidence accumulates
+# (MOONBAG_TIME_STOP_SHADOW rows with hypothetical proceeds vs the
+# eventual real exit), the trigger only journals — governed exits
+# stay price-driven (ladder + stops). Thresholds mirror the
+# research sleeve's 4h max-hold convention.
+TIME_STOP_SHADOW_AFTER_SECONDS = 4 * 3600
+TIME_STOP_SHADOW_MAX_HIGHEST_MULTIPLE = 1.5
+
 
 def _env_float(name: str, default: float) -> float:
     """Env var as float; malformed values degrade to the default
@@ -41,6 +51,100 @@ def _clean_pct(value, fallback: float, *, hi: float | None = None) -> float:
     if not math.isfinite(f) or f < 0 or (hi is not None and f >= hi):
         return fallback
     return f
+
+
+def _finite_or_none(value) -> float | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        f = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return f if math.isfinite(f) else None
+
+
+def _parse_entry_time(value) -> datetime | None:
+    """Stored entry_time ('%Y-%m-%d %H:%M:%S UTC' or ISO) -> aware dt."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip()
+    try:
+        parsed = datetime.strptime(text, "%Y-%m-%d %H:%M:%S UTC")
+        return parsed.replace(tzinfo=timezone.utc)
+    except ValueError:
+        pass
+    # A bare date has no time-of-day: treating it as midnight could
+    # age a position by up to 24h. Unknown age must never trigger.
+    if "T" not in text and " " not in text:
+        return None
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def _time_stop_shadow_trigger(pos, current_price_usd: float) -> dict | None:
+    """Phase 5 stagnation test (pure): aged >= threshold, currently
+    underwater, and never progressed past the highest-multiple cap.
+    Unknown or internally inconsistent age/entry/price/highest/
+    accounting state never triggers. The returned snapshot carries
+    sanitized numerics so the caller never re-reads raw stored
+    fields (which may be NaN/inf/oversized/corrupt) into the
+    hypothetical-PnL math or the journal row."""
+    entry = _finite_or_none(getattr(pos, "entry_price_usd", None))
+    current = _finite_or_none(current_price_usd)
+    highest = _finite_or_none(getattr(pos, "highest_price_usd", None))
+    tokens_remaining = _finite_or_none(getattr(pos, "tokens_remaining", None))
+    tokens_total = _finite_or_none(getattr(pos, "tokens_total", None))
+    initial_amount = _finite_or_none(getattr(pos, "initial_amount_usd", None))
+    recovered = _finite_or_none(getattr(pos, "recovered_usd", 0.0))
+    if (entry is None or entry <= 0 or current is None or current <= 0
+            or highest is None or tokens_remaining is None
+            or tokens_total is None or initial_amount is None
+            or recovered is None):
+        return None
+    if (tokens_total <= 0 or tokens_remaining <= 0
+            or tokens_remaining > tokens_total or initial_amount <= 0
+            or recovered < 0):
+        return None
+    status = str(getattr(pos, "status", "") or "").upper()
+    if status not in ("ACTIVE", "FREE_MOONBAG"):
+        return None
+    if getattr(pos, "capital_recovered", False):
+        return None
+    # A fired rung or any banked proceeds means the position already
+    # progressed/sold — never stagnation, even if the stored highest
+    # price is corrupt-low. (update_moonbag self-migrates legacy
+    # partial sales into rungs_fired before this test runs.)
+    if getattr(pos, "rungs_fired", None) or recovered > 0:
+        return None
+    # Highest is seeded at entry on open and only ratchets up, so a
+    # value below entry (or a missing/non-finite stand-in) is corrupt
+    # state, not evidence the coin never progressed.
+    if highest < entry or highest >= entry * TIME_STOP_SHADOW_MAX_HIGHEST_MULTIPLE:
+        return None
+    if current >= entry:
+        return None
+    opened = _parse_entry_time(getattr(pos, "entry_time", ""))
+    if opened is None:
+        return None
+    now = datetime.now(timezone.utc)
+    age_seconds = (now - opened).total_seconds()
+    if age_seconds < TIME_STOP_SHADOW_AFTER_SECONDS:
+        return None
+    return {
+        "at": now.strftime("%Y-%m-%d %H:%M:%S UTC"),
+        "age_seconds": round(age_seconds, 1),
+        "multiple": round(current / entry, 4),
+        "highest_multiple": round(highest / entry, 4),
+        "entry_price_usd": entry,
+        "current_price_usd": current,
+        "tokens_remaining": tokens_remaining,
+        "tokens_total": tokens_total,
+        "initial_amount_usd": initial_amount,
+        "recovered_usd": recovered,
+    }
 
 
 @dataclass
@@ -83,6 +187,10 @@ class MoonbagPosition:
     watch_reason: str = ""
     watch_since_ts: float | None = None
     dev_sell_seen: list[str] = field(default_factory=list)
+    # Phase 5 time-stop shadow evidence (one-shot per position;
+    # legacy stored positions default to not-fired on migration).
+    time_stop_shadow_fired: bool = False
+    time_stop_shadow_at: str = ""
 
     def to_dict(self):
         return asdict(self)
@@ -130,6 +238,13 @@ class MoonbagSniperExecutor:
         self.use_real_quotes = (os.getenv("MEME_PAPER_REAL_QUOTES", "1").strip().lower() not in ("0", "false", "no", "off", "disabled")) if real_quotes is None else bool(real_quotes)
         # Injectable for tests; None means probes.quote_buy_impact_pct.
         self._quote_fn = quote_fn
+        # Phase 5 hardening: when update_moonbag is called with
+        # defer_shadow_journal=True (the worker), the shadow event is
+        # parked here instead of being journalled inside the update,
+        # so the worker can persist state FIRST and journal after —
+        # a failed save then retries cleanly instead of duplicating
+        # the evidence row on the next cycle.
+        self._pending_shadow_event: dict | None = None
 
     def _resolve_fill_costs(self, report, allocated_usd: float) -> tuple[float, float, str]:
         """(slippage_pct, fee_pct, source) for one paper fill.
@@ -329,12 +444,30 @@ class MoonbagSniperExecutor:
         })
         return pos
 
-    def update_moonbag(self, pos: MoonbagPosition, current_price_usd: float) -> tuple[MoonbagPosition, dict | None]:
+    def update_moonbag(self, pos: MoonbagPosition, current_price_usd: float,
+                       *, momentum_score=None, volume_5m_usd=None,
+                       defer_shadow_journal: bool = False) -> tuple[MoonbagPosition, dict | None]:
         """
         Evaluates current price against the Moonbag Exit Law (ladder v2):
         - Rungs at 2x/5x/10x sell their tranche (50%/10%/10% of original).
         - Trailing stop arms once the 2x rung fired; breach closes all.
+        Phase 5: a stagnant position (aged, underwater, never
+        progressed) journals a one-shot MOONBAG_TIME_STOP_SHADOW
+        evidence row with hypothetical exit proceeds. Shadow only —
+        governed exits are unchanged until evidence says otherwise.
+        `momentum_score`/`volume_5m_usd` ride along as evidence when
+        the worker's fresh scan supplies them; they never gate.
+        `defer_shadow_journal=True` parks the shadow event on
+        `self._pending_shadow_event` instead of logging it here, so
+        the production worker can save state before journalling.
+        A missing/non-finite/non-positive price is a no-op (never
+        guess a price, never let NaN comparisons fire the ladder).
         """
+        self._pending_shadow_event = None
+        clean_current = _finite_or_none(current_price_usd)
+        if clean_current is None or clean_current <= 0:
+            return pos, None
+        current_price_usd = clean_current
         pos.current_price_usd = current_price_usd
         pos.highest_price_usd = max(pos.highest_price_usd, current_price_usd)
         event = None
@@ -444,5 +577,69 @@ class MoonbagSniperExecutor:
                 "slippage_model": SLIPPAGE_MODEL,
             }
             journal.log("MOONBAG_EXITED", event)
+
+        # Phase 5 shadow evaluation (after real exits, only while
+        # still open): journal hypothetical time-stop proceeds once
+        # per position so enforcement can later be decided on
+        # evidence — hypothetical vs eventual real PnL per token.
+        # All money math uses the trigger's sanitized snapshot, never
+        # raw stored fields; a non-finite hypothetical (overflow from
+        # corrupt magnitudes) suppresses the row instead of writing
+        # invalid JSON numbers into the journal.
+        if pos.status != "CLOSED" and not pos.time_stop_shadow_fired:
+            trigger = _time_stop_shadow_trigger(pos, current_price_usd)
+            if trigger is not None:
+                remaining_val = (trigger["tokens_remaining"]
+                                 * trigger["current_price_usd"] * haircut)
+                hypothetical_total = trigger["recovered_usd"] + remaining_val
+                hypothetical_net = hypothetical_total - trigger["initial_amount_usd"]
+                if (math.isfinite(hypothetical_total)
+                        and math.isfinite(hypothetical_net)):
+                    volume_evidence = _finite_or_none(volume_5m_usd)
+                    if volume_evidence is not None and volume_evidence < 0:
+                        volume_evidence = None
+                    shadow_event = {
+                        "action": "TIME_STOP_SHADOW",
+                        "symbol": pos.symbol, "token": pos.symbol,
+                        "address": pos.token_address,
+                        "entry_price_usd": trigger["entry_price_usd"],
+                        "exit_price_usd": trigger["current_price_usd"],
+                        "age_seconds": trigger["age_seconds"],
+                        "multiple": trigger["multiple"],
+                        "highest_multiple": trigger["highest_multiple"],
+                        "momentum_score": _finite_or_none(momentum_score),
+                        "volume_5m_usd": volume_evidence,
+                        "hypothetical_proceeds_usd": round(hypothetical_total, 4),
+                        "hypothetical_net_profit_usd": round(hypothetical_net, 4),
+                        "initial_amount_usd": trigger["initial_amount_usd"],
+                        "paper_slippage_pct": slip_pct,
+                        "paper_fee_pct": fee_pct,
+                        "slippage_source": getattr(pos, "slippage_source", "fallback"),
+                        "slippage_model": SLIPPAGE_MODEL,
+                        "message": (
+                            f"Time-stop shadow for {pos.symbol}: aged "
+                            f"{trigger['age_seconds'] / 3600:.1f}h at "
+                            f"{trigger['multiple']:.2f}x (highest "
+                            f"{trigger['highest_multiple']:.2f}x) — hypothetical "
+                            f"net ${hypothetical_net:+.2f}. "
+                            f"Shadow evidence only; ladder/stop still govern."),
+                    }
+                    if defer_shadow_journal:
+                        # Worker journals after it persists state; if
+                        # that save fails, the stored position still
+                        # reads not-fired and the next cycle retries
+                        # instead of duplicating the row.
+                        self._pending_shadow_event = shadow_event
+                        pos.time_stop_shadow_fired = True
+                        pos.time_stop_shadow_at = trigger["at"]
+                    else:
+                        # Flags flip only AFTER the row is durably
+                        # journalled: a failed log must not strand a
+                        # fired flag with no evidence behind it.
+                        journal.log("MOONBAG_TIME_STOP_SHADOW", shadow_event)
+                        pos.time_stop_shadow_fired = True
+                        pos.time_stop_shadow_at = trigger["at"]
+                    if event is None:
+                        event = shadow_event
 
         return pos, event
