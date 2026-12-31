@@ -269,8 +269,12 @@ _SOL_PRICE_CACHE: dict[str, Any] = {"ts": 0.0, "px": None}
 
 def sol_price_usd(*, timeout: float = 6) -> float | None:
     """Live SOL/USD from DexScreener's SOL-mint pairs, 60s cache
-    (mirrors the donor). Returns the last cached value when a refresh
-    fails, else None. Never raises."""
+    (mirrors the donor). Only pairs whose BASE token is SOL itself
+    qualify — DexScreener's priceUsd prices the base token, so a
+    meme/SOL pair would otherwise report the memecoin's price as
+    "SOL/USD" and corrupt lamport conversions downstream. Returns
+    the last cached value when a refresh fails, else None. Never
+    raises."""
     now = time.time()
     cached = _SOL_PRICE_CACHE.get("px")
     if isinstance(cached, float) and cached > 0 \
@@ -284,12 +288,16 @@ def sol_price_usd(*, timeout: float = 6) -> float | None:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         for pair in (data.get("pairs") or []):
-            if isinstance(pair, dict):
-                px = _float_or(pair.get("priceUsd"))
-                if px and px > 0:
-                    _SOL_PRICE_CACHE["px"] = px
-                    _SOL_PRICE_CACHE["ts"] = now
-                    return px
+            if not isinstance(pair, dict):
+                continue
+            base = pair.get("baseToken") or {}
+            if str(base.get("address") or "") != SOL_MINT:
+                continue  # priceUsd would price some other token
+            px = _float_or(pair.get("priceUsd"))
+            if px and px > 0:
+                _SOL_PRICE_CACHE["px"] = px
+                _SOL_PRICE_CACHE["ts"] = now
+                return px
     except Exception:
         pass  # stale cache below is better than no price at all
     return cached if (isinstance(cached, float) and cached > 0) else None

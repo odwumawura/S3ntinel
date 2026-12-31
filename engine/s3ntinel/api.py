@@ -428,6 +428,25 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                 self.wfile.write(json.dumps(
                     {"available": False, "error_type": type(e).__name__}).encode("utf-8"))
 
+        elif self.path == "/api/research/status":
+            # Research Plane (C3): hypothesis ledger + Explorer
+            # shadow-sleeve stats computed on read from the journal.
+            # Fail-soft like /api/season/status.
+            try:
+                from s3ntinel.execution.research import research_status
+                from s3ntinel.modes.sniper.gate import read_journal_entries
+                _entries, _corrupt = read_journal_entries()
+                self._set_headers(200)
+                self.wfile.write(json.dumps({
+                    "available": True,
+                    "research": research_status(_entries),
+                    **_mode_echo(),
+                }).encode("utf-8"))
+            except Exception as e:
+                self._set_headers(200)
+                self.wfile.write(json.dumps(
+                    {"available": False, "error_type": type(e).__name__}).encode("utf-8"))
+
         elif self.path == "/api/risk/config":
             try:
                 self._set_headers(200)
@@ -1153,6 +1172,67 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                                                "sleeve": _verdicts["sleeve"]})
                 self._set_headers(200)
                 self.wfile.write(json.dumps({"status": "success", "season": _season, "verdicts": _verdicts, **_mode_echo()}).encode("utf-8"))
+
+        elif self.path == "/api/research/hypothesis":
+            # Research Plane ledger (C3): owner adds a hypothesis
+            # (status proposed). Creation starts nothing — running a
+            # shadow sleeve is the separate, gated transition below.
+            _length = _clamped_content_length(self.headers)
+            try:
+                _body = json.loads(self.rfile.read(_length).decode("utf-8")) if _length > 0 else {}
+            except Exception:
+                self._set_headers(400)
+                self.wfile.write(json.dumps({"status": "error", "error": "invalid_json", **_mode_echo()}).encode("utf-8"))
+                return
+            if not isinstance(_body, dict):
+                _body = {}
+            with _STATE_MUTATION_LOCK:
+                try:
+                    from s3ntinel.execution.research import create_hypothesis
+                    _hyp = create_hypothesis(str(_body.get("statement") or ""),
+                                             str(_body.get("detector") or ""))
+                except ValueError as ve:
+                    self._set_headers(409)
+                    self.wfile.write(json.dumps({"status": "error", "error": str(ve), **_mode_echo()}).encode("utf-8"))
+                    return
+                except Exception as e:
+                    self._set_headers(500)
+                    self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+                    return
+                self._set_headers(200)
+                self.wfile.write(json.dumps({"status": "success", "hypothesis": _hyp, **_mode_echo()}).encode("utf-8"))
+
+        elif self.path == "/api/research/hypothesis/transition":
+            # M8 proposal queue (C3): owner start_shadow / pause /
+            # adopt / reject / kill. Refusals (invalid transition,
+            # detector_not_available, sleeve busy/killed) are 409
+            # with the machine-readable reason. Adoption records the
+            # owner's decision ONLY — governed lanes are never
+            # mutated here (no-self-apply law, §9).
+            _length = _clamped_content_length(self.headers)
+            try:
+                _body = json.loads(self.rfile.read(_length).decode("utf-8")) if _length > 0 else {}
+            except Exception:
+                self._set_headers(400)
+                self.wfile.write(json.dumps({"status": "error", "error": "invalid_json", **_mode_echo()}).encode("utf-8"))
+                return
+            if not isinstance(_body, dict):
+                _body = {}
+            with _STATE_MUTATION_LOCK:
+                try:
+                    from s3ntinel.execution.research import transition_hypothesis
+                    _hyp = transition_hypothesis(str(_body.get("id") or ""),
+                                                 str(_body.get("action") or ""))
+                except ValueError as ve:
+                    self._set_headers(409)
+                    self.wfile.write(json.dumps({"status": "error", "error": str(ve), **_mode_echo()}).encode("utf-8"))
+                    return
+                except Exception as e:
+                    self._set_headers(500)
+                    self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+                    return
+                self._set_headers(200)
+                self.wfile.write(json.dumps({"status": "success", "hypothesis": _hyp, **_mode_echo()}).encode("utf-8"))
 
         elif self.path == "/api/copilot/instruct":
             # Phase B1 two-way Copilot (TRADING_AI_VISION §1): human-

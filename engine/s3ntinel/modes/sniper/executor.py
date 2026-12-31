@@ -18,6 +18,29 @@ journal = ExecutionJournal()
 SLIPPAGE_MODEL = "c2-liquidity-aware"
 
 
+def _env_float(name: str, default: float) -> float:
+    """Env var as float; malformed values degrade to the default
+    instead of crashing executor construction (api/worker paths)."""
+    try:
+        return float(os.getenv(name, str(default)))
+    except (TypeError, ValueError):
+        return default
+
+
+def _clean_pct(value, fallback: float, *, hi: float | None = None) -> float:
+    """A finite, non-negative percent, or the fallback when the value
+    is missing/unparseable/non-finite/out of range. `hi` is an
+    exclusive upper bound (fee must stay < 100 or token estimates go
+    negative). NaN never propagates into fill math or JSON."""
+    try:
+        f = float(value)
+    except (TypeError, ValueError):
+        return fallback
+    if not math.isfinite(f) or f < 0 or (hi is not None and f >= hi):
+        return fallback
+    return f
+
+
 @dataclass
 class MoonbagPosition:
     token_address: str
@@ -70,11 +93,22 @@ class MoonbagSniperExecutor:
         # MEME_PAPER_SLIPPAGE_OVERHEAD_PCT (default 0.3),
         # MEME_PAPER_IMPACT_MULTIPLIER (default 1.5),
         # MEME_PAPER_REAL_QUOTES (default on).
-        self.default_slippage_pct = float(os.getenv("MEME_PAPER_SLIPPAGE_PCT", "2.5")) if default_slippage_pct is None else default_slippage_pct
-        self.default_fee_pct = float(os.getenv("MEME_PAPER_FEE_PCT", "1.0")) if default_fee_pct is None else default_fee_pct
-        self.slippage_overhead_pct = float(os.getenv("MEME_PAPER_SLIPPAGE_OVERHEAD_PCT", "0.3")) if overhead_pct is None else float(overhead_pct)
-        self.slippage_impact_multiplier = float(os.getenv("MEME_PAPER_IMPACT_MULTIPLIER", "1.5")) if impact_multiplier is None else float(impact_multiplier)
-        self.use_real_quotes = (os.getenv("MEME_PAPER_REAL_QUOTES", "1").strip().lower() not in ("0", "false", "no")) if real_quotes is None else bool(real_quotes)
+        # All knobs sanitized: malformed env/params (non-numeric, NaN,
+        # negative, fee >= 100%) degrade to the documented defaults
+        # rather than poisoning fill math downstream.
+        self.default_slippage_pct = _clean_pct(
+            default_slippage_pct if default_slippage_pct is not None
+            else _env_float("MEME_PAPER_SLIPPAGE_PCT", 2.5), 2.5)
+        self.default_fee_pct = _clean_pct(
+            default_fee_pct if default_fee_pct is not None
+            else _env_float("MEME_PAPER_FEE_PCT", 1.0), 1.0, hi=100.0)
+        self.slippage_overhead_pct = _clean_pct(
+            overhead_pct if overhead_pct is not None
+            else _env_float("MEME_PAPER_SLIPPAGE_OVERHEAD_PCT", 0.3), 0.3)
+        self.slippage_impact_multiplier = _clean_pct(
+            impact_multiplier if impact_multiplier is not None
+            else _env_float("MEME_PAPER_IMPACT_MULTIPLIER", 1.5), 1.5)
+        self.use_real_quotes = (os.getenv("MEME_PAPER_REAL_QUOTES", "1").strip().lower() not in ("0", "false", "no", "off", "disabled")) if real_quotes is None else bool(real_quotes)
         # Injectable for tests; None means probes.quote_buy_impact_pct.
         self._quote_fn = quote_fn
 
@@ -119,15 +153,19 @@ class MoonbagSniperExecutor:
         """(slippage_pct, fee_pct) charged on this position's exits —
         the costs it was opened under, so a position always exits
         under the same model it entered (legacy positions default to
-        the old flat 2.5% / 1%)."""
-        def _clean(value, fallback):
+        the old flat 2.5% / 1%). Stored values are clamped to
+        [0, 100]: a poisoned/hand-edited cost can zero the proceeds
+        (conservative) but never make the haircut negative."""
+        def _clamp(value, fallback):
             try:
                 f = float(value)
             except (TypeError, ValueError):
                 return fallback
-            return f if math.isfinite(f) and f >= 0 else fallback
-        slip = _clean(getattr(pos, "entry_slippage_pct", None), self.default_slippage_pct)
-        fee = _clean(getattr(pos, "entry_fee_pct", None), self.default_fee_pct)
+            if not math.isfinite(f) or f < 0:
+                return fallback
+            return min(f, 100.0)
+        slip = _clamp(getattr(pos, "entry_slippage_pct", None), self.default_slippage_pct)
+        fee = _clamp(getattr(pos, "entry_fee_pct", None), self.default_fee_pct)
         return slip, fee
 
     def prepare_snipe(self, token_address: str, amount_usd: float) -> dict:
@@ -155,6 +193,23 @@ class MoonbagSniperExecutor:
         slip_pct, fee_pct, slip_source = self._resolve_fill_costs(report, allocated_usd)
         effective_price = price * (1.0 + slip_pct / 100.0)
         est_tokens = (allocated_usd * (1.0 - fee_pct / 100.0)) / effective_price
+        if not (math.isfinite(est_tokens) and est_tokens > 0):
+            # Zero/negative/non-finite sizing (e.g. a $0 prepare) must
+            # never open a degenerate position.
+            return {
+                "approved": False,
+                "reason": "DEX Snipe BLOCKED: invalid fill sizing (zero or non-finite token estimate).",
+                "report": report.to_dict(),
+            }
+        # Liquidity rides along for transparency/journal evidence —
+        # finite-filtered so a NaN from upstream JSON can never leak
+        # an invalid NaN token into API responses.
+        try:
+            liq_f = float(getattr(report, "liquidity_usd", None))
+        except (TypeError, ValueError):
+            liq_f = None
+        liquidity_out = liq_f if (liq_f is not None and math.isfinite(liq_f)
+                                  and liq_f >= 0) else None
 
         return {
             "approved": True,
@@ -169,7 +224,7 @@ class MoonbagSniperExecutor:
             "fee_pct": fee_pct,
             "slippage_source": slip_source,
             "slippage_model": SLIPPAGE_MODEL,
-            "liquidity_usd": getattr(report, "liquidity_usd", None),
+            "liquidity_usd": liquidity_out,
             "effective_entry_price_usd": effective_price,
             "report": report.to_dict(),
         }
@@ -199,9 +254,11 @@ class MoonbagSniperExecutor:
             trailing_stop_usd=initial_stop,
             entry_time=now_str,
             status="ACTIVE",
-            entry_slippage_pct=float(p.get("slippage_pct", self.default_slippage_pct)),
-            entry_fee_pct=float(p.get("fee_pct", self.default_fee_pct)),
-            slippage_source=str(p.get("slippage_source", "fallback")),
+            # Sanitized coercion: a prep carrying None/garbage costs
+            # degrades to this executor's defaults, never raises.
+            entry_slippage_pct=_clean_pct(p.get("slippage_pct"), self.default_slippage_pct),
+            entry_fee_pct=_clean_pct(p.get("fee_pct"), self.default_fee_pct, hi=100.0),
+            slippage_source=str(p.get("slippage_source") or "fallback"),
         )
 
         journal.log("MEME_SNIPE_ENTERED", {

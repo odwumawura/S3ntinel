@@ -1,5 +1,7 @@
 from __future__ import annotations
 import json
+import math
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, asdict
@@ -41,6 +43,19 @@ class TokenAuditReport:
     top10_holder_pct: float | None = None
     creator_address: str | None = None
     creator_holdings_pct: float | None = None
+    # C3 detector inputs (DexScreener pair micro-data): 5m trade
+    # counts/volume, 1h price change, pair age. None = the pair
+    # payload carried no such field (unknown, never guessed);
+    # detectors treat unknown inputs as ineligible.
+    buys_5m: int | None = None
+    sells_5m: int | None = None
+    volume_5m_usd: float | None = None
+    price_change_1h_pct: float | None = None
+    pair_age_seconds: float | None = None
+    # Circulating market cap (DexScreener marketCap) — the donor
+    # detectors gate on market cap, not fdv. None when absent;
+    # the detector adapter falls back to fdv_usd.
+    market_cap_usd: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -115,6 +130,22 @@ def scan_onchain_token(token_address: str) -> TokenAuditReport:
     liquidity_usd = _float_or((best_pair.get("liquidity") or {}).get("usd"))
     fdv_usd = _float_or(best_pair.get("fdv"))
     volume_24h = _float_or((best_pair.get("volume") or {}).get("h24"))
+    # C3 detector micro-data (optional in DexScreener payloads).
+    def _opt_float(v):
+        f = _float_or(v, default=None)
+        return f if (f is not None and math.isfinite(f)) else None
+    _txns5 = (best_pair.get("txns") or {}).get("h5") or {}
+    _buys5 = _opt_float(_txns5.get("buys"))
+    _sells5 = _opt_float(_txns5.get("sells"))
+    buys_5m = int(_buys5) if _buys5 is not None else None
+    sells_5m = int(_sells5) if _sells5 is not None else None
+    volume_5m_usd = _opt_float((best_pair.get("volume") or {}).get("h5"))
+    price_change_1h_pct = _opt_float((best_pair.get("priceChange") or {}).get("h1"))
+    market_cap_usd = _opt_float(best_pair.get("marketCap"))
+    pair_age_seconds = None
+    _created_ms = _opt_float(best_pair.get("pairCreatedAt"))
+    if _created_ms is not None and _created_ms > 0:
+        pair_age_seconds = max(0.0, time.time() - _created_ms / 1000.0)
     pair_address = _str_or(best_pair.get("pairAddress"), "")
     dex_id = _str_or(best_pair.get("dexId"), "raydium" if chain == "solana" else "uniswap")
 
@@ -312,4 +343,10 @@ def scan_onchain_token(token_address: str) -> TokenAuditReport:
         top10_holder_pct=probe_info["top10_holder_pct"],
         creator_address=probe_info["creator_address"],
         creator_holdings_pct=probe_info["creator_holdings_pct"],
+        buys_5m=buys_5m,
+        sells_5m=sells_5m,
+        volume_5m_usd=volume_5m_usd,
+        price_change_1h_pct=price_change_1h_pct,
+        pair_age_seconds=pair_age_seconds,
+        market_cap_usd=market_cap_usd,
     )

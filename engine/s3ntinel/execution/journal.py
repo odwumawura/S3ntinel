@@ -15,15 +15,17 @@ def summarize_journal(entries: list[dict[str, Any]]) -> dict[str, Any]:
     Pure function over parsed journal rows. Win rate is reported but never
     headlined: expectancy (mean pnl/trade) and asymmetric avg win/loss are
     the decision metrics (USER_INTENT §2.18). Season-stamped rows
-    (Training Season evidence, B2) are excluded — see season.py.
+    (Training Season evidence, B2) and shadow-stamped rows
+    (Research Plane evidence, C3) are excluded — see season.py /
+    research.py.
     Drawdown is reported in USD
     peak-to-trough on the cumulative-pnl curve — no invented % base.
     """
     pnls: list[float] = []
     pnl_rs: list[float] = []
     for e in entries:
-        if e.get("season"):
-            continue  # season evidence never pollutes trading stats
+        if e.get("season") or e.get("shadow_sleeve"):
+            continue  # season/shadow evidence never pollutes trading stats
         if e.get("event") != "POSITION_CLOSED":
             continue
         data = e.get("data") or {}
@@ -86,8 +88,8 @@ def merge_journal_summary(base: dict[str, Any], entries: list[dict[str, Any]]) -
     for e in entries:
         if not isinstance(e, dict):
             continue
-        if e.get("season"):
-            continue  # season evidence excluded from wallet/gate stats
+        if e.get("season") or e.get("shadow_sleeve"):
+            continue  # season/shadow evidence excluded from wallet/gate stats
         ev = e.get("event")
         data = e.get("data") or {}
         if ev == "POSITION_CLOSED" and isinstance(data.get("pnl_usd"), (int, float)):
@@ -137,6 +139,12 @@ class ExecutionJournal:
             "operating_mode": operating_mode,
             "season": bool(_stamp.get("season")),
             "season_day": _stamp.get("season_day"),
+            # Research Plane stamp (C3): hoisted top-level like
+            # `season` so wallet/gate/Reflection exclusions stay
+            # one-key checks. Shadow evidence never counts as
+            # governed-lane performance.
+            "shadow_sleeve": (data.get("shadow_sleeve")
+                              if isinstance(data, dict) else None),
             "data": data,
         }
         with open(self.path, "a", encoding="utf-8") as f:

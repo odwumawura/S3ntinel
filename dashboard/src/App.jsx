@@ -1,6 +1,6 @@
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Bell, Bot, Check, ChevronRight, Command, Flame, Gauge, LayoutDashboard,
+  Bell, Bot, Check, ChevronRight, Command, FlaskConical, Flame, Gauge, LayoutDashboard,
   MoreHorizontal, PauseCircle, Radar, RefreshCw, ScrollText, Settings as GearIcon, Shield, ShieldAlert,
   Siren, Sparkles, Star, UserCheck, Wallet, WifiOff, X,
 } from 'lucide-react';
@@ -17,6 +17,7 @@ const ListingPage = lazy(() => import('./pages/Listing'));
 const JournalPage = lazy(() => import('./pages/Journal'));
 const WatchlistPage = lazy(() => import('./pages/Watchlist'));
 const SettingsPage = lazy(() => import('./pages/Settings'));
+const ResearchPage = lazy(() => import('./pages/Research'));
 import { chip } from './components/ui';
 
 const MODE_META = {
@@ -442,6 +443,7 @@ export default function App() {
     ['memes', Flame, 'Memes'],
     ['listing', Radar, 'Listings'],
     ['journal', ScrollText, 'Journal'],
+    ['research', FlaskConical, 'Research'],
     ['watchlist', Star, 'Watchlist'],
   ];
 
@@ -450,6 +452,7 @@ export default function App() {
     { label: 'Go to Memes', icon: Flame, hint: 'page', action: () => go('memes') },
     { label: 'Go to Listings', icon: Radar, hint: 'page', action: () => go('listing') },
     { label: 'Go to Journal', icon: ScrollText, hint: 'page', action: () => go('journal') },
+    { label: 'Go to Research', icon: FlaskConical, hint: 'shadow sleeves', action: () => go('research') },
     { label: 'Go to Watchlist', icon: Star, hint: `${starCount} starred`, action: () => go('watchlist') },
     { label: 'Go to Settings', icon: GearIcon, hint: 'page', action: () => go('settings') },
     ...MODE_IDS.filter(id => id !== mode).map(id => ({
@@ -644,6 +647,9 @@ export default function App() {
               )}
               {page === 'journal' && (
                 <JournalPage U={U} lastSync={lastSync} now={now} onRefresh={refreshAll} refreshAll={refreshAll} notify={notify} />
+              )}
+              {page === 'research' && (
+                <ResearchPage notify={notify} />
               )}
               {page === 'watchlist' && (
                 <WatchlistPage items={items} toggleStar={toggleStar} go={go} notify={notify} refreshAll={refreshAll} alerts={data.alerts || []} />

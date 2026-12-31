@@ -475,6 +475,54 @@ market speed from day one.
   slice on the stamp. Listing and majors paper lanes unchanged.
   23 new tests (estimator math/clamps, quote resolution, stored-
   cost exits, legacy compat); suite 389 OK.
+- **2026-12-31 (night):** **C2 post-task hardening** (owner:
+  "harden it") — adversarial review of the C2 diff before moving
+  on. Fixes: SOL price now only reads pairs whose base token is
+  SOL itself (DexScreener `priceUsd` prices the base token; the
+  donor's any-pair read could return a memecoin price as SOL/USD);
+  all `MEME_PAPER_*` knobs sanitized at construction (malformed
+  env, NaN, negative, fee ≥100% degrade to defaults instead of
+  crashing or poisoning fill math); `execute_snipe` tolerates
+  garbage prep costs; stored exit costs clamp to [0, 100] so a
+  poisoned value zeroes proceeds instead of inverting the
+  haircut; zero/non-finite token estimates now block at prepare;
+  NaN liquidity filtered from the API prep payload. +7 tests;
+  suite 396 OK.
+- **2026-12-31 (night):** owner says go for the next slice. **C3
+  hypothesis ledger + dual engines shipped** (§13.3/§9/§14):
+  `execution/research.py` — seeded ledger (bonding-curve,
+  migration, momentum, copy-trade) with owner adopt/reject/pause/
+  kill transitions, journal changelog, no-self-apply (adoption
+  never touches governed lanes; test-pinned); Explorer Engine B
+  shadow sleeves ($1,000 virtual, $10/trade, TP +100%/SL −30%/4h,
+  CPMM costs both ways) with slice-set kill rules (−25% peak
+  drawdown, −$250, ≥20 trades expectancy ≤ 0) and graduate
+  candidates at ≥50 trades expectancy > 0. Mem3rade's
+  bonding-curve/migration detectors ported pure in
+  `modes/sniper/detectors.py` (unknown inputs ineligible) fed by
+  new scanner micro-data (5m buys/sells/volume, 1h change, pair
+  age). Momentum assessed-not-ported (existing discovery already
+  covers it — would double-count); copy-trade blocked (no wallet
+  feed, Phase E probe-gated) — both recorded as ledger hypotheses
+  with `start_shadow` refused. Worker research pass (60s throttle,
+  log-only) rides the discovery cycle; shadow rows stamped
+  `shadow_sleeve` and excluded from wallet/gate/Reflection exactly
+  like season rows. Research dashboard page + status/create/
+  transition endpoints live. 42 new tests; suite 438 OK.
+- **2026-12-31 (night):** **C3 post-task hardening** (owner:
+  "harden first") — adversarial review of the C3 diff before
+  advancing. Fixes: worker research pass restructured to
+  state-first apply-then-journal via locked reload-and-recheck
+  apply points (a mid-pass crash or journal failure can no longer
+  duplicate an exit or clobber an owner transition made mid-pass);
+  sleeve kill/graduate accounting now merges journal rows with a
+  checkpointed prior so the rules stay correct after the journal's
+  rolling read window scrolls old exits away; research state
+  load normalizes corrupt shapes/statuses/numbers instead of
+  wedging (unknown status recovers to proposed); module RLock
+  serializes API vs worker state writes; scanner gains true
+  `marketCap` (adapter prefers it over the fdv proxy); unpersisted
+  seed timestamps are honest `None`. +10 tests; suite 448 OK.
 
 This doc is the living Trading-AI plan until the owner declares it
 frozen and green-lights build slices (§8 order, §9 sequencing).
