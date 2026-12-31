@@ -301,7 +301,7 @@ def run_daemon_tick(auto_exec: bool = False) -> dict:
         candidates = [s for s in snapshots if s.signal != 0 and s.symbol not in open_symbols and s.confirmed]
         for s in snapshots:
             if s.signal != 0 and not s.confirmed and s.symbol not in open_symbols:
-                print(f"[daemon] Signal withheld (unconfirmed): {s.symbol} sources={s.data_sources} deviation_pct={s.price_deviation_pct}")
+                print(f"[daemon] Signal withheld (unconfirmed): {s.symbol} sources={s.data_sources} deviation_pct={s.price_deviation_pct} halt={getattr(s, 'halt_reason', None)}")
 
         if candidates:
             prime = candidates[0]

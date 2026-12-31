@@ -111,6 +111,55 @@ class TestConfirmedCandles(unittest.TestCase):
         with self.assertRaises(MarketDataUnavailable):
             self._run(_down, _down)
 
+    # --- F1 manipulation defences ---
+    def test_confirmed_pair_carries_no_halt_reason(self):
+        fixture = make_candle_fixture(n=120)
+        _df, meta = self._run(lambda **kw: fixture, lambda **kw: fixture)
+        self.assertTrue(meta["confirmed"])
+        self.assertIsNone(meta["halt_reason"])
+        self.assertTrue(meta["fresh"])
+        self.assertFalse(meta["outlier"])
+
+    def test_stale_bars_halt_even_when_venues_agree(self):
+        stale = make_candle_fixture(n=120).copy()
+        stale["timestamp"] = stale["timestamp"] - 9 * 3600 * 1000
+        _df, meta = self._run(lambda **kw: stale, lambda **kw: stale)
+        self.assertFalse(meta["confirmed"])
+        self.assertEqual(meta["halt_reason"], "stale_bar")
+        self.assertFalse(meta["fresh"])
+        self.assertGreater(meta["bar_age_ms"], 2 * 3600 * 1000)
+
+    def test_outlier_bar_halts_even_when_venues_agree(self):
+        wild = make_candle_fixture(n=120).copy()
+        wild.loc[wild.index[-1], "close"] = float(wild["close"].iloc[-1]) * 1.40
+        _df, meta = self._run(lambda **kw: wild, lambda **kw: wild)
+        self.assertFalse(meta["confirmed"])
+        self.assertEqual(meta["halt_reason"], "outlier_bar")
+        self.assertTrue(meta["outlier"])
+
+    def test_nan_close_halts_as_outlier(self):
+        bad = make_candle_fixture(n=120).copy()
+        bad.loc[bad.index[-1], "close"] = float("nan")
+        _df, meta = self._run(lambda **kw: bad, lambda **kw: bad)
+        self.assertFalse(meta["confirmed"])
+        self.assertEqual(meta["halt_reason"], "outlier_bar")
+
+    def test_empty_frame_is_single_source_not_crash(self):
+        empty = make_candle_fixture(n=120).iloc[0:0]
+        fixture = make_candle_fixture(n=120)
+        df, meta = self._run(lambda **kw: empty, lambda **kw: fixture)
+        self.assertFalse(meta["confirmed"])
+        self.assertEqual(meta["halt_reason"], "single_source")
+        self.assertEqual(meta["sources_ok"], ["okx"])
+        self.assertGreater(len(df), 0)
+
+    def test_disagreement_halt_reason_named(self):
+        fixture = make_candle_fixture(n=120)
+        skewed = fixture.copy()
+        skewed.loc[skewed.index[-1], "close"] = float(skewed["close"].iloc[-1]) * 1.05
+        _df, meta = self._run(lambda **kw: fixture, lambda **kw: skewed)
+        self.assertEqual(meta["halt_reason"], "disagreement")
+
 
 class _FakeResp(io.BytesIO):
     def __enter__(self):
