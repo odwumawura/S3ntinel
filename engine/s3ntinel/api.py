@@ -532,6 +532,12 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
             try:
                 from s3ntinel.modes.sniper.hunter import hunt_safe_memecoins
                 safe = hunt_safe_memecoins()
+                # Owner: show only proper (SAFE) coins in the hunt —
+                # CAUTION/RISKY/CRITICAL_RUG filtered out here so the
+                # dashboard top 5 is never diluted. (Telegram radar
+                # uses the hunter module directly, unaffected.)
+                safe = [t for t in safe
+                        if str(getattr(t, "risk_level", "")).upper() == "SAFE"]
                 self._set_headers(200)
                 self.wfile.write(json.dumps({"hunted_tokens": [t.to_dict() for t in safe]}).encode("utf-8"))
             except Exception as e:

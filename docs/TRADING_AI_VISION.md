@@ -1269,3 +1269,16 @@ wording on the new open-trade card. Replacement copy is plain
 user language; safety honesty kept ("nothing is pre-approved",
 approval-first). Verified in built chunk: revealing strings
 absent, top-5 slice present. No engine changes.
+
+### Hunt shows SAFE coins only (2026-12-31 night)
+
+Owner: the auto-loaded trending hunt mixed CAUTION tokens in with
+SAFE ones ("show only proper coins"). `/api/sniper/hunt` now
+filters to risk_level SAFE before responding (case-insensitive;
+missing level excluded), so the dashboard top-5 is never diluted;
+the dashboard re-filters display-side (covering the backup hunt
+source) and says so honestly when a round yields only cautious
+tokens ("none are shown — tap Hunt to try a fresh round") rather
+than claiming nothing passed. Telegram radar uses the hunter
+module directly and is unaffected. Regression tests pin the
+endpoint filter incl. lowercase/missing levels. Suite 568 OK.
