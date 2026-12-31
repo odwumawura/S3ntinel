@@ -1262,6 +1262,9 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                     "address": address,
                     "amount_usd": round(amount_usd, 2),
                     "expires_in_seconds": MEME_APPROVAL_TTL_SECONDS,
+                    # Phase 2: governed lane warns (never blocks) —
+                    # dashboard shows these reasons at the approval gate.
+                    "eligibility": prep.get("eligibility"),
                     **_mode_echo(),
                 }).encode("utf-8"))
             except Exception as e:

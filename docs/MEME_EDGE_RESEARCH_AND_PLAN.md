@@ -133,11 +133,11 @@ raises them on evidence; Mem3rade untouched; one PR per slice.
 | Playbook element | Documented practice | S3ntinel today | Status |
 |---|---|---|---|
 | Contract safety audit | Sell-sim/honeypot, authorities, dangerous extensions | Jupiter sell-sim (unknown/unverified penalized +70), mint & freeze authority, Token-2022 danger, exit price-impact — scored 0–100 → SAFE ≤25 / CAUTION ≤50 / RISKY ≤75 / CRITICAL_RUG | **Have** |
-| Selectivity | Enter ~5–10% of evaluated | Hunter gates (honeypot out, risk ≤35, liq ≥$8k) + SAFE-only display/auto (risk ≤25, liq ≥$10k); prepare blocks high rug risk | **Have** (no MC ceiling — see Phase 2) |
+| Selectivity | Enter ~5–10% of evaluated | Hunter gates (honeypot out, risk ≤35, liq ≥$8k) + SAFE-only display/auto (risk ≤25, liq ≥$10k); prepare blocks high rug risk | **Have** (+ $2M MC ceiling, Phase 2) |
 | Candidate sourcing | Creation/early-stage screening | DexScreener boosted + latest profiles (already promoted) | **Partial** → Phase 3 |
-| Holder/bundle screening | Distribution checks; avoid insider-concentrated launches | top10-holder % and creator holdings probed into risk score; no bundle-clustering probe, no hard governed holder gate | **Partial** → Phase 2 |
+| Holder/bundle screening | Distribution checks; avoid insider-concentrated launches | top10-holder % and creator holdings probed into risk score; Phase 2 adds >30% hard gate (auto) + governed warning; no bundle-clustering probe yet | **Have** (auto gate, Phase 2); bundle proxy deferred → Phase 3 |
 | Entry timing | First hours, narrative inflection | Bonding-curve/migration detectors exist (fail-closed, shadow sleeves; MC floor $50k, liq floor $20k, 5m buy/vol floors, −15% 1h falling-knife guard); governed entries still post-boost | **Partial** → Phase 3 |
-| Momentum confirmation | Volume/buy-pressure surge | `compute_momentum` (1h/6h/24h trend, volume pace, buy pressure) ranks the profit hunt; detectors gate 5m flow in shadow | **Partial** → Phase 2 (auto-lane confirmation) |
+| Momentum confirmation | Volume/buy-pressure surge | `compute_momentum` (1h/6h/24h trend, volume pace, buy pressure) ranks the profit hunt; detectors gate 5m flow in shadow; Phase 2 requires ≥0 for auto-entry | **Have** (auto confirmation, Phase 2) |
 | Sizing & daily limits | 0.25–1% per shot, daily loss stop | Autonomous hard caps (≤$10/trade, ≤3/day, $30 day exposure, $20 realized-loss cap, one open); governed stakes human-chosen | **Have** (autonomous), partial (governed) |
 | Laddered exits | 2× principal → scale 3–10× → trail | Ladder v2 (Phase 1): 50% @2×, 10% @5×, 10% @10×, final 30% trails 20% band; −25% hard stop pre-arm | **Have** (Phase 1) |
 | Time stop | Exit stagnant/decaying coins | None — exits are price-driven only | **Missing** → Phase 5 candidate |
@@ -167,34 +167,35 @@ Trailing now arms when the 2× rung fires.
   `MOONBAG_TRANCHE_SOLD`) + notification; entry rows stamp
   `exit_law: moonbag-ladder-v2`; legacy open positions migrate.
 
-### Phase 2 — Entry eligibility v2 (next)
+### Phase 2 — Entry eligibility v2 ✅ Built (bounds + governed warnings)
 
 **Goal:** governed + autonomous entries only take coins in the
 documented sweet spot — smaller, earlier, less manipulated.
+Owner decisions recorded (§4): order 2→3→4→5, $2M ceiling,
+>30% holder gate, governed warns / autonomous blocks, PR #39
+approval split unchanged.
 
-Build list:
-- **Market-cap ceiling** for the autonomous lane (proposal:
-  ≤$2M — beyond that a 10× is structurally unlikely; owner to
-  confirm value). Governed lane: warning chip, not a block,
-  unless owner decides otherwise.
-- **Holder-concentration hard gate** for autonomous entries
-  (top-10 % above a provisional threshold → refuse auto-entry;
-  human may still approve governed with the warning shown).
-  Threshold starts conservative and is tuned *only* by paper
-  evidence, never by vibes.
-- **Bundle-proxy scoring**: early-holder clustering signals added
-  to the audit score first (measure), hard gate only after the
-  shadow evidence justifies it.
-- **Momentum confirmation** for autonomous entries
-  (`momentum_score ≥ 0`: never auto-enter a dumping token).
+Built:
+- **Market-cap ceiling $2M** on the autonomous lane (hard
+  refuse → human card); governed lane shows the reason as a
+  warning at the approval gate.
+- **Holder-concentration hard gate**: top-10 >30% refuses
+  autonomous entries (governed warns). Unknown MC / holder /
+  momentum also refuse autonomous (fail-closed, detector ethos).
+- **Momentum confirmation**: autonomous entries require
+  `momentum_score ≥ 0` — never auto-enter a dumping token.
+- Refusals journal `MEME_AUTO_REFUSED_ELIGIBILITY` (reasons +
+  measured checks) so thresholds tune on recorded evidence;
+  entry rows stamp `eligibility_eligible`.
+- Implementation: pure `assess_eligibility` shared by the worker
+  (auto lane) and `prepare_snipe` (governed warnings); dashboard
+  approval card renders the warnings.
 
-Process (standing §12 shadow-first rule): implement inside
-research-plane shadow sleeves first; promote to governed
-auto-gates only when the sleeve's expectancy beats the control
-lane over the agreed sample. Evidence gate before promotion.
-
-Owner decisions needed: MC ceiling value; governed lane
-warn-vs-block; holder threshold starting point.
+Deferred within Phase 2: **bundle-proxy scoring** — true bundle
+detection needs holder-graph/cluster data the scanner does not
+probe today; it rides Phase 3's creation-feed work instead of an
+invented proxy. Threshold tuning follows the shadow-evidence
+loop: refusal/entry outcomes are journaled for exactly this.
 
 ### Phase 3 — Early detection widening
 
@@ -235,14 +236,35 @@ practice [8]. Owner to confirm priority vs Phase 3.
 
 ---
 
-## 4. Open questions for the owner
+## 4. Owner decisions (recorded 2026-12-31, in chat)
 
-1. Phase order 2 → 3 → 4 as proposed, or reprioritize?
-2. Autonomous MC ceiling: $2M starting proposal — agree or set
-   another value?
-3. Governed lane on eligibility failure (MC/holder): warn or
-   block?
-4. Include the time-stop (Phase 5) before early detection?
+1. **Phase order: 2 → 3 → 4 → 5** (eligibility → detection →
+   smart-money → time-stop).
+2. **Autonomous MC ceiling: $2M** (hard refuse above; governed
+   lane unaffected except warnings).
+3. **Governed lane: warn, human decides** (recommended option).
+   Autonomous approval split unchanged (PR #39 caps): the auto
+   lane already enters paper memes with no wait inside caps, and
+   Phase 2 adds refusals-not-waits to it. Widening auto scope
+   (higher caps/broader shapes) is revisited only with Phase 2
+   shadow evidence — owner chose "keep split, revisit with
+   evidence" over widen-now and over tighten-everything.
+4. **Holder gate: top-10 >30% refuses autonomous entries**
+   (governed warns). Unknown concentration/momentum/MC also
+   refuses autonomous (fail-closed); governed warns.
+5. Time-stop stays Phase 5 per the order in (1).
+
+## 5. Parked threads — do not lose (owner directive 2026-12-31)
+
+- **Phase D2 — futures UI panels + unattended daemon-tick mark
+  wiring**: parked after D1 (PR #44) "after current slices";
+  resumes when owner directs. Futures paper engine + APIs are
+  live; the dashboard panels and hands-free mark loop are not.
+- **C5 / Mem3rade**: parked by owner ("we will come to it
+  later") — do not retire, alter, or depend on it.
+- **PR #50 chat height**: merged; owner full-screen visual
+  confirmation on device still pending (JS-measured card height;
+  check when next on phone).
 
 ---
 

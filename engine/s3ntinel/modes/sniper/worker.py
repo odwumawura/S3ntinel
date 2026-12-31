@@ -381,6 +381,30 @@ def _attempt_autonomous_auto_entry(record, gem, registry, dispatcher, neon,
         liquidity = float(getattr(gem, "liquidity_usd"))
     except (TypeError, ValueError):
         liquidity = None
+    # Phase 2 eligibility (owner decisions 2026-12-31): MC ceiling
+    # $2M, top-10 holders <=30%, momentum confirmed (>=0). Failure
+    # falls through to the human card exactly like a caps refusal
+    # (warn-decide) — never a silent skip — and is journaled so the
+    # thresholds can be tuned on evidence, not vibes.
+    from s3ntinel.modes.sniper.eligibility import assess_eligibility
+    eligibility = assess_eligibility(gem)
+    if not eligibility["eligible"]:
+        print(f"[worker auto-meme] {getattr(gem, 'symbol', '?')} held for human "
+              f"approval — eligibility: {'; '.join(eligibility['reasons'])}.")
+        try:
+            from s3ntinel.modes.sniper.executor import journal as _journal
+            _journal.log("MEME_AUTO_REFUSED_ELIGIBILITY", {
+                "address": str(getattr(gem, "address", "") or ""),
+                "symbol": getattr(gem, "symbol", None),
+                "reasons": eligibility["reasons"],
+                "checks": eligibility["checks"],
+                "approval_source": "SEASON_AUTO" if season_active else "AUTO_LIMITED",
+                "trade_type": "meme",
+                "operating_mode": op_mode,
+            })
+        except Exception as journal_err:
+            print(f"[worker auto-meme] eligibility refusal journal failed: {journal_err}")
+        return False
     decision = meme_auto_entry_decision(
         operating_mode=op_mode,
         effective_mode=execution_mode,

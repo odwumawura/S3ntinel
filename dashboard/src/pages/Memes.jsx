@@ -105,7 +105,7 @@ export default function MemesPage({ U, items, toggleStar, notify, online, refres
     setBusy(true);
     try {
       const body = await api.sniperApprove(report.address || address.trim(), Number(stake) || 10);
-      setApproval({ token: body.approval_token, expires: body.expires_in_seconds, address: body.address, amount: body.amount_usd });
+      setApproval({ token: body.approval_token, expires: body.expires_in_seconds, address: body.address, amount: body.amount_usd, eligibility: body.eligibility || null });
       notify(`Approved ${money(body.amount_usd, 2)} paper snipe — executes only when you confirm.`);
     } catch (e) {
       notify(`Engine refused approval: ${errText(e)}`);
@@ -265,6 +265,11 @@ export default function MemesPage({ U, items, toggleStar, notify, online, refres
                 <p className="text-sm font-bold text-amber-200 num">
                   Approved {money(approval.amount, 2)} — token expires in {approval.expires ?? '—'}s. Nothing is bought until you execute.
                 </p>
+                {approval.eligibility && !approval.eligibility.eligible && (
+                  <p className="mt-1.5 text-xs text-amber-300 leading-relaxed">
+                    Eligibility warnings: {(approval.eligibility.reasons || []).join(' · ')}. You can still execute — your call.
+                  </p>
+                )}
                 <button onClick={execute} disabled={busy || !online} className={`${btnPrimary} mt-2.5 ${busy || !online ? 'opacity-50 cursor-not-allowed' : ''}`}>
                   {busy ? 'Executing…' : `Execute paper snipe (${money(approval.amount, 2)})`}
                 </button>
