@@ -140,7 +140,7 @@ raises them on evidence; Mem3rade untouched; one PR per slice.
 | Momentum confirmation | Volume/buy-pressure surge | `compute_momentum` (1h/6h/24h trend, volume pace, buy pressure) ranks the profit hunt; detectors gate 5m flow in shadow; Phase 2 requires ≥0 for auto-entry | **Have** (auto confirmation, Phase 2) |
 | Sizing & daily limits | 0.25–1% per shot, daily loss stop | Autonomous hard caps (≤$10/trade, ≤3/day, $30 day exposure, $20 realized-loss cap, one open); governed stakes human-chosen | **Have** (autonomous), partial (governed) |
 | Laddered exits | 2× principal → scale 3–10× → trail | Ladder v2 (Phase 1): 50% @2×, 10% @5×, 10% @10×, final 30% trails 20% band; −25% hard stop pre-arm | **Have** (Phase 1) |
-| Time stop | Exit stagnant/decaying coins | None — exits are price-driven only | **Missing** → Phase 5 candidate |
+| Time stop | Exit stagnant/decaying coins | Phase 5 shadow trigger (≥4h, underwater, never past 1.5×) journals hypothetical proceeds; governed exits unchanged | **Have** (shadow evidence accumulating) |
 | Dev-dump defense | Watch creator/insider sells | C4 watch-wallet advisory (Telegram + journal, never auto-exit) | **Have** (advisory) |
 | Smart-money signals | Follow persistent winners | Phase 4 tracker: scored owner watchlist (dead-bag-adjusted expectancy), candidate buys mirrored into copy_trade shadow sleeve | **Have** (shadow evidence accumulating); auto-harvest deferred |
 | Evidence loop | Measure expectancy after costs | Meme gate report (expectancy-first), research-plane shadow sleeves, journaled law stamps | **Have** |
@@ -270,11 +270,29 @@ a harvest slice would need that probe first. Helius payload
 shapes are parsed defensively from the same fields devwatch
 already relies on; live-key verification happens on Render.
 
-### Phase 5 (candidate) — Time stop
+### Phase 5 — Time-stop shadow evaluation ✅ Built (shadow only)
 
-Executor/worker exit for stagnant positions (age + decayed
-momentum/volume → exit), shadow-evaluated first per research
-practice [8]. Owner to confirm priority vs Phase 3.
+**Goal:** identify stagnant moonbags without changing governed
+exits until evidence supports enforcement.
+
+Built (`MoonbagSniperExecutor.update_moonbag`): after ladder /
+trailing evaluation, an open position journals a one-shot
+`MOONBAG_TIME_STOP_SHADOW` row when it is at least 4h old,
+currently underwater, still has remaining tokens, has not
+recovered capital, and never progressed to 1.5× entry. The row
+records age, current/highest multiples, hypothetical proceeds
+and net PnL after the modelled exit haircut, plus fresh-scan
+momentum/volume when available. Momentum/volume are evidence
+only in this slice and never gate the trigger; unknown age,
+entry, or price never fires.
+
+The position remains open and the ladder/stop law still governs
+the real exit. Persisted `time_stop_shadow_fired` /
+`time_stop_shadow_at` make the evidence one-shot per position,
+including legacy positions defaulting to not-fired. Enforcement
+is a later evidence-gated decision: compare hypothetical shadow
+exits with eventual real exits before promoting the time stop.
+Owner confirmed the 2→3→4→5 order on 2026-12-31.
 
 ---
 

@@ -892,7 +892,10 @@ def _update_active_moonbag(dispatcher=None) -> None:
             return
         fields = {k: raw[k] for k in MoonbagPosition.__dataclass_fields__ if k in raw}
         pos = MoonbagPosition(**fields)
-        pos, event = MoonbagSniperExecutor().update_moonbag(pos, price)
+        pos, event = MoonbagSniperExecutor().update_moonbag(
+            pos, price,
+            momentum_score=getattr(report, "momentum_score", None),
+            volume_5m_usd=getattr(report, "volume_5m_usd", None))
         # C4 advisory: polled against the UPDATED position (a Moonbag
         # exit this cycle still leaves state saved before notify).
         # Isolated try: an advisory-path failure must never abort

@@ -270,7 +270,8 @@ def _open_meme_position(state=None):
             "entry_price_usd", "current_price_usd", "initial_amount_usd",
             "tokens_total", "tokens_remaining", "capital_recovered",
             "trailing_stop_usd", "entry_time", "recovered_usd",
-            "entry_slippage_pct", "entry_fee_pct")}
+            "entry_slippage_pct", "entry_fee_pct",
+            "time_stop_shadow_fired", "time_stop_shadow_at")}
     except Exception:
         return None
 

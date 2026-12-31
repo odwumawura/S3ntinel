@@ -1494,3 +1494,18 @@ Plus: signals only fetched when the copy sleeve is active (not
 paused/killed), duplicate wallet adds journal once, stored scores
 sanitized on load (unknown tier / non-numeric expectancy reads as
 no score), detector bool-expectancy guard. Suite 643 OK.
+
+### Meme Phase 5 built: time-stop shadow evaluation (2026-12-31)
+
+Executor now journals one-shot `MOONBAG_TIME_STOP_SHADOW` evidence
+for stagnant moonbags: aged >=4h, currently underwater, still has
+tokens, capital not recovered, and highest price never reached
+1.5x entry. The row records age, current/highest multiples, and
+hypothetical proceeds/net after the modelled exit haircut, plus
+sanitized momentum/volume evidence from the worker's fresh scan.
+Momentum/volume do not gate this slice; unknown age/entry/price
+never fires. Governed ladder/trailing/stop exits are unchanged.
+Persisted `time_stop_shadow_fired` / `time_stop_shadow_at` fields,
+status exposure, Journal labelling/grouping, and the moonbag card
+note make the shadow state visible without implying a real exit.
+`test_time_stop_shadow.py` (6). Suite 649 OK.

@@ -445,6 +445,7 @@ export default function MemesPage({ U, items, toggleStar, notify, go, online, re
               {mpRemainingAfterCosts != null && <p className="flex justify-between text-xs"><span className="text-slate-400">Remaining tokens worth ≈</span><span className="text-slate-200 num">{money(mpRemainingAfterCosts, 2)}</span></p>}
               {mpApproxResult != null && <p className="flex justify-between text-xs"><span className="text-slate-400">Approx result if exited now</span><span className={`font-bold num ${mpApproxResult >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>{signedMoney(mpApproxResult)} <span className="text-[10px] text-slate-500 font-normal">(after modelled exit costs)</span></span></p>}
               {U.memePosition.capital_recovered && <p className="text-xs text-emerald-300 font-bold">Stake recovered at 2× — the rest rides free under the trailing stop.</p>}
+              {U.memePosition.time_stop_shadow_fired && <p className="text-xs text-amber-300">Time-stop shadow fired{U.memePosition.time_stop_shadow_at ? ` ${U.memePosition.time_stop_shadow_at}` : ''} — this trade went stale; the shadow exit is evidence only, the ladder/stop still govern the real exit.</p>}
               {U.memePosition.entry_time && <p className="text-[11px] text-slate-500">Opened {ago(U.memePosition.entry_time, Date.now())}. Exits follow the moonbag rule — sell half at 2×, trail the rest — and are recorded in your Journal.</p>}
             </div>
           </section>
