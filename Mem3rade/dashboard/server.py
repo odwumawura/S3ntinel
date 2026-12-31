@@ -26,8 +26,8 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.config import load_config, normalize_entry_mode  # noqa: E402
-from src.db import (DEFAULT_DB, get_risk, get_llm_state,  # noqa: E402
-                    active_mode)
+from src.db import (get_risk, get_llm_state,  # noqa: E402
+                    active_mode, get_conn)
 from src.log import logger  # noqa: E402
 from src.stats import compute as compute_stats  # noqa: E402
 
@@ -305,7 +305,7 @@ class Handler(BaseHTTPRequestHandler):
             self._handle_setup()
             return
         if path == "/api/scan":
-            conn = sqlite3.connect(DB_PATH)
+            conn = get_conn()      # dispatches: Turso when keys present
             conn.row_factory = sqlite3.Row
             conn.execute(
                 "INSERT OR REPLACE INTO risk_state (key,value,updated_at) "
@@ -349,7 +349,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         u = urlparse(self.path)
         path, qs = u.path, parse_qs(u.query)
-        conn = sqlite3.connect(DB_PATH)
+        conn = get_conn()          # dispatches: Turso when keys present
         conn.row_factory = sqlite3.Row
         try:
             if path == "/":
