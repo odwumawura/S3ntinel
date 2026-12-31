@@ -262,6 +262,13 @@ def collect_sentiment_and_derivatives() -> list[Evidence]:
     except Exception:
         out.append(_ev("derivative.funding", "BTC perp funding rate", None, "unavailable", "okx", "derivative", confidence="low"))
 
+    # E2 derivatives depth: open interest + liquidations (evidence
+    # only -- probe-gated, never wired into signal/risk law here).
+    try:
+        out.extend(_derivatives_depth_evidence())
+    except Exception:
+        pass
+
     # Polymarket Prediction Odds
     try:
         ms = _get("https://gamma-api.polymarket.com/markets?closed=false&limit=100&order=volumeNum&ascending=false")
@@ -282,6 +289,112 @@ def collect_sentiment_and_derivatives() -> list[Evidence]:
     except Exception:
         pass
 
+    return out
+
+
+# ---------------------------------------------------------------- Derivatives Depth (E2)
+def _fmt_usd(v: Any) -> str:
+    if not isinstance(v, (int, float)) or isinstance(v, bool):
+        return "—"
+    if abs(v) >= 1e9:
+        return f"${v / 1e9:.2f}B"
+    if abs(v) >= 1e6:
+        return f"${v / 1e6:.1f}M"
+    return f"${v:,.0f}"
+
+
+def _depth_oi_evidence(base: str):
+    from s3ntinel.execution.venues import (
+        INSTRUMENTS, parse_bitget_v3_open_interest, parse_okx_last,
+        parse_okx_open_interest)
+    key = f"derivative.open_interest_{base.lower()}"
+    label = f"{base} open interest"
+    okx_usd = bitget_usd = None
+    inst = INSTRUMENTS[base]
+    try:
+        okx_usd = parse_okx_open_interest(_get(
+            "https://www.okx.com/api/v5/rubik/stat/contracts/open-interest"
+            f"?instId={inst['okx_perp']}"))
+    except Exception:
+        okx_usd = None
+    try:
+        base_oi = parse_bitget_v3_open_interest(_get(
+            "https://api.bitget.com/api/v3/market/open-interest"
+            f"?category=USDT-FUTURES&symbol={inst['bitget']}"))
+        if base_oi is not None:
+            px = parse_okx_last(_get(
+                "https://www.okx.com/api/v5/market/ticker"
+                f"?instId={inst['okx_perp']}"))
+            if px is not None and px > 0:
+                bitget_usd = round(base_oi * px, 2)
+    except Exception:
+        bitget_usd = None
+    if okx_usd is None and bitget_usd is None:
+        return _ev(key, label, None, "unavailable", "okx+bitget", "derivative",
+                   note="open interest unparseable on both venues", confidence="low")
+    value = {"okx_usd": okx_usd, "bitget_usd": bitget_usd,
+             "unit": "USD notional, per venue (not summed)"}
+    display = f"OKX {_fmt_usd(okx_usd)} · Bitget {_fmt_usd(bitget_usd)}"
+    return _ev(key, label, value, display, "okx+bitget", "derivative",
+               note="Per-venue OI (venues differ); Bitget base-coin OI "
+                    "converted at OKX perp last",
+               confidence="high" if (okx_usd is not None and bitget_usd is not None) else "medium")
+
+
+def _depth_liquidations_evidence(base: str):
+    from s3ntinel.execution.venues import (
+        INSTRUMENTS, aggregate_liquidations, parse_bitget_v3_liquidations,
+        parse_okx_ctval, parse_okx_liquidations)
+    key = f"derivative.liquidations_{base.lower()}"
+    label = f"{base} liquidations (24h sampled)"
+    inst = INSTRUMENTS[base]
+    bitget_agg = okx_agg = None
+    try:
+        rows, ok = parse_bitget_v3_liquidations(_get(
+            "https://api.bitget.com/api/v3/market/liquidations"
+            f"?category=USDT-FUTURES&symbol={inst['bitget']}&limit=100"))
+        if ok:
+            bitget_agg = aggregate_liquidations(rows)
+    except Exception:
+        bitget_agg = None
+    try:
+        ctval = parse_okx_ctval(_get(
+            "https://www.okx.com/api/v5/public/instruments"
+            f"?instType=SWAP&instId={inst['okx_perp']}"), inst["okx_perp"])
+        rows, ok = parse_okx_liquidations(_get(
+            "https://www.okx.com/api/v5/public/liquidation-orders"
+            f"?instType=SWAP&instId={inst['okx_perp']}&limit=100"), ctval)
+        if ok:
+            okx_agg = aggregate_liquidations(rows)
+    except Exception:
+        okx_agg = None
+    if bitget_agg is None and okx_agg is None:
+        return _ev(key, label, None, "unavailable", "bitget+okx", "derivative",
+                   note="liquidations unparseable on both venues", confidence="low")
+    value = {"window_hours": 24, "bitget": bitget_agg, "okx": okx_agg,
+             "side_semantics": "Bitget side=position (buy=long liq, docs); "
+                               "OKX side=forced order (sell=long liq)"}
+    primary_name, primary = (("Bitget", bitget_agg) if bitget_agg is not None
+                             else ("OKX", okx_agg))
+    display = (f"{primary_name} {_fmt_usd(primary['total_usd'])} sampled 24h "
+               f"(L {_fmt_usd(primary['long_usd'])} / S {_fmt_usd(primary['short_usd'])}, "
+               f"{primary['count']} events)")
+    return _ev(key, label, value, display, "bitget+okx", "derivative",
+               note="Sampled newest-first window anchored at newest event; "
+                    "cascade signature input, evidence only",
+               confidence="high" if bitget_agg is not None else "medium")
+
+
+def _derivatives_depth_evidence() -> list[Evidence]:
+    out: list[Evidence] = []
+    for base in ("BTC", "ETH"):
+        for helper in (_depth_oi_evidence, _depth_liquidations_evidence):
+            try:
+                out.append(helper(base))
+            except Exception as e:
+                out.append(_ev(f"derivative.depth_{base.lower()}", f"{base} derivatives depth",
+                               None, "unavailable", "okx+bitget", "derivative",
+                               note=type(e).__name__, confidence="low"))
     return out
 
 
