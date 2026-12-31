@@ -1,12 +1,21 @@
 from __future__ import annotations
 from dataclasses import dataclass, asdict
 from datetime import datetime, timezone
+import math
 import os
 from s3ntinel.config import settings
 from s3ntinel.execution.journal import ExecutionJournal
+from s3ntinel.modes.sniper.probes import estimate_slippage_pct, quote_buy_impact_pct
 from s3ntinel.modes.sniper.scanner import TokenAuditReport, scan_onchain_token
 
 journal = ExecutionJournal()
+
+# C2 slippage realism (vision §13.2): paper meme fills are priced by
+# the liquidity-aware model below instead of the flat 2.5% + 1%
+# haircut. The tag is stamped on every entry/exit journal row: gate
+# evidence recorded before it (flat costs) is not like-for-like with
+# evidence after it, and analyses must slice on this boundary.
+SLIPPAGE_MODEL = "c2-liquidity-aware"
 
 
 @dataclass
@@ -25,6 +34,15 @@ class MoonbagPosition:
     entry_time: str
     status: str  # ACTIVE | FREE_MOONBAG | CLOSED
     recovered_usd: float = 0.0  # actual haircut proceeds banked at the 2x sale (M3)
+    # C2 slippage realism: the fill costs this position was actually
+    # opened under (percent, one-way). Exits reuse them (donor
+    # symmetry approximation — the worker also constructs fresh
+    # executors, so costs must travel with the position, not the
+    # executor). Defaults preserve the legacy flat model for
+    # positions stored before C2.
+    entry_slippage_pct: float = 2.5
+    entry_fee_pct: float = 1.0
+    slippage_source: str = "fallback"  # jupiter-quote | cpmm-model | fallback
 
     def to_dict(self):
         return asdict(self)
@@ -39,13 +57,78 @@ class MoonbagSniperExecutor:
     3. Emergency rug-dump stop at -25%.
     """
 
-    def __init__(self, max_micro_risk_usd: float = 10.0, default_slippage_pct: float | None = None, default_fee_pct: float | None = None):
+    def __init__(self, max_micro_risk_usd: float = 10.0, default_slippage_pct: float | None = None, default_fee_pct: float | None = None, overhead_pct: float | None = None, impact_multiplier: float | None = None, real_quotes: bool | None = None, quote_fn=None):
         self.max_micro_risk_usd = max_micro_risk_usd
-        # Paper haircut assumptions (M3): conservative slippage + fee so
-        # paper fills approximate real DEX execution, not screen quotes.
-        # Env overrides: MEME_PAPER_SLIPPAGE_PCT (default 2.5), MEME_PAPER_FEE_PCT (default 1.0).
+        # C2 fill-cost model (vision §13.2, donor: Mem3rade paper broker).
+        # Per fill, _resolve_fill_costs picks: (1) Jupiter's real route
+        # impact for the exact amount (Solana; fee inside the route, so
+        # fee_pct is NOT charged again), else (2) the liquidity-aware
+        # CPMM estimate from the scan's pool liquidity (+ fee), else
+        # (3) the legacy flat fallback below. Env knobs:
+        # MEME_PAPER_SLIPPAGE_PCT (fallback %, default 2.5),
+        # MEME_PAPER_FEE_PCT (default 1.0),
+        # MEME_PAPER_SLIPPAGE_OVERHEAD_PCT (default 0.3),
+        # MEME_PAPER_IMPACT_MULTIPLIER (default 1.5),
+        # MEME_PAPER_REAL_QUOTES (default on).
         self.default_slippage_pct = float(os.getenv("MEME_PAPER_SLIPPAGE_PCT", "2.5")) if default_slippage_pct is None else default_slippage_pct
         self.default_fee_pct = float(os.getenv("MEME_PAPER_FEE_PCT", "1.0")) if default_fee_pct is None else default_fee_pct
+        self.slippage_overhead_pct = float(os.getenv("MEME_PAPER_SLIPPAGE_OVERHEAD_PCT", "0.3")) if overhead_pct is None else float(overhead_pct)
+        self.slippage_impact_multiplier = float(os.getenv("MEME_PAPER_IMPACT_MULTIPLIER", "1.5")) if impact_multiplier is None else float(impact_multiplier)
+        self.use_real_quotes = (os.getenv("MEME_PAPER_REAL_QUOTES", "1").strip().lower() not in ("0", "false", "no")) if real_quotes is None else bool(real_quotes)
+        # Injectable for tests; None means probes.quote_buy_impact_pct.
+        self._quote_fn = quote_fn
+
+    def _resolve_fill_costs(self, report, allocated_usd: float) -> tuple[float, float, str]:
+        """(slippage_pct, fee_pct, source) for one paper fill.
+
+        Solana with real quotes on: Jupiter's actual buy-route impact
+        for this exact amount (fee = 0 — pool fees are inside the
+        route). Otherwise the liquidity-aware CPMM estimate against
+        the scan's pool liquidity, with the configured fee; unknown
+        liquidity degrades to the flat fallback inside the estimator.
+        Never raises.
+        """
+        chain = str(getattr(report, "chain", "") or "").lower()
+        if self.use_real_quotes and chain == "solana":
+            impact = None
+            try:
+                fn = self._quote_fn or quote_buy_impact_pct
+                impact = fn(report.address, allocated_usd)
+            except Exception:
+                impact = None  # degrade to the CPMM model below
+            if impact is not None:
+                try:
+                    impact_f = float(impact)
+                except (TypeError, ValueError):
+                    impact_f = None
+                if impact_f is not None and math.isfinite(impact_f) and impact_f >= 0:
+                    return max(impact_f, 0.05), 0.0, "jupiter-quote"
+        liquidity = getattr(report, "liquidity_usd", 0.0)
+        slip = estimate_slippage_pct(
+            allocated_usd, liquidity,
+            self.slippage_overhead_pct, self.slippage_impact_multiplier,
+            self.default_slippage_pct)
+        try:
+            liq_f = float(liquidity)
+        except (TypeError, ValueError):
+            liq_f = 0.0
+        source = "cpmm-model" if (math.isfinite(liq_f) and liq_f > 0) else "fallback"
+        return slip, self.default_fee_pct, source
+
+    def _exit_costs(self, pos: MoonbagPosition) -> tuple[float, float]:
+        """(slippage_pct, fee_pct) charged on this position's exits —
+        the costs it was opened under, so a position always exits
+        under the same model it entered (legacy positions default to
+        the old flat 2.5% / 1%)."""
+        def _clean(value, fallback):
+            try:
+                f = float(value)
+            except (TypeError, ValueError):
+                return fallback
+            return f if math.isfinite(f) and f >= 0 else fallback
+        slip = _clean(getattr(pos, "entry_slippage_pct", None), self.default_slippage_pct)
+        fee = _clean(getattr(pos, "entry_fee_pct", None), self.default_fee_pct)
+        return slip, fee
 
     def prepare_snipe(self, token_address: str, amount_usd: float) -> dict:
         """Runs security pre-flight check and prepares execution payload."""
@@ -63,11 +146,15 @@ class MoonbagSniperExecutor:
                 "report": report.to_dict(),
             }
 
-        # Calculate estimated tokens at the effective (haircut) entry price:
-        # paper fills must approximate real DEX execution, not screen quotes.
+        # Estimated tokens at the effective (haircut) entry price:
+        # paper fills must approximate real DEX execution, not screen
+        # quotes. C2: the haircut is liquidity-aware per fill (real
+        # Jupiter route impact when quotable, else CPMM estimate,
+        # else the flat fallback) — see _resolve_fill_costs.
         price = max(report.price_usd, 1e-12)
-        effective_price = price * (1.0 + self.default_slippage_pct / 100.0)
-        est_tokens = (allocated_usd * (1.0 - self.default_fee_pct / 100.0)) / effective_price
+        slip_pct, fee_pct, slip_source = self._resolve_fill_costs(report, allocated_usd)
+        effective_price = price * (1.0 + slip_pct / 100.0)
+        est_tokens = (allocated_usd * (1.0 - fee_pct / 100.0)) / effective_price
 
         return {
             "approved": True,
@@ -78,8 +165,11 @@ class MoonbagSniperExecutor:
             "amount_usd": allocated_usd,
             "estimated_tokens": est_tokens,
             "dex_id": report.dex_id,
-            "slippage_pct": self.default_slippage_pct,
-            "fee_pct": self.default_fee_pct,
+            "slippage_pct": slip_pct,
+            "fee_pct": fee_pct,
+            "slippage_source": slip_source,
+            "slippage_model": SLIPPAGE_MODEL,
+            "liquidity_usd": getattr(report, "liquidity_usd", None),
             "effective_entry_price_usd": effective_price,
             "report": report.to_dict(),
         }
@@ -109,6 +199,9 @@ class MoonbagSniperExecutor:
             trailing_stop_usd=initial_stop,
             entry_time=now_str,
             status="ACTIVE",
+            entry_slippage_pct=float(p.get("slippage_pct", self.default_slippage_pct)),
+            entry_fee_pct=float(p.get("fee_pct", self.default_fee_pct)),
+            slippage_source=str(p.get("slippage_source", "fallback")),
         )
 
         journal.log("MEME_SNIPE_ENTERED", {
@@ -118,8 +211,13 @@ class MoonbagSniperExecutor:
             "entry_price": pos.entry_price_usd,
             "hard_stop": pos.trailing_stop_usd,
             "law": "Sell 50% at 2x (+100%), trail remaining with 20% band",
-            "paper_slippage_pct": self.default_slippage_pct,
-            "paper_fee_pct": self.default_fee_pct,
+            # Effective per-fill costs actually charged (C2) — the
+            # model tag marks the evidence epoch boundary (§13.2).
+            "paper_slippage_pct": pos.entry_slippage_pct,
+            "paper_fee_pct": pos.entry_fee_pct,
+            "slippage_source": pos.slippage_source,
+            "slippage_model": SLIPPAGE_MODEL,
+            "liquidity_usd": p.get("liquidity_usd"),
             "time": now_str,
         })
         return pos
@@ -133,9 +231,14 @@ class MoonbagSniperExecutor:
         pos.current_price_usd = current_price_usd
         pos.highest_price_usd = max(pos.highest_price_usd, current_price_usd)
         event = None
+        # Exits charge the costs this position entered under (C2) —
+        # never the constructing executor's current defaults, which
+        # the worker recreates fresh each cycle.
+        slip_pct, fee_pct = self._exit_costs(pos)
+        haircut = (1.0 - slip_pct / 100.0) * (1.0 - fee_pct / 100.0)
 
         # Level 1: The 2x Capital Extraction Law (once only).
-        # Proceeds are haircut by paper slippage+fees (M3): at exactly 2x the
+        # Proceeds are haircut by paper slippage+fees: at exactly 2x the
         # banked cash is slightly UNDER the initial amount, and the position
         # is only labelled capital-recovered when proceeds actually cover it.
         if (
@@ -145,7 +248,6 @@ class MoonbagSniperExecutor:
         ):
             sold_tokens = pos.tokens_total * 0.5
             pos.tokens_remaining -= sold_tokens
-            haircut = (1.0 - self.default_slippage_pct / 100.0) * (1.0 - self.default_fee_pct / 100.0)
             proceeds = sold_tokens * current_price_usd * haircut
             pos.recovered_usd = proceeds
             pos.capital_recovered = proceeds >= pos.initial_amount_usd
@@ -156,9 +258,13 @@ class MoonbagSniperExecutor:
 
             event = {
                 "action": "CAPITAL_RECOVERED_AT_2X",
-                "message": f"2x Hit! Sold 50% of {pos.symbol}. Recovered ${proceeds:.2f} after paper slippage/fees (initial ${pos.initial_amount_usd:.2f}). Remaining {pos.tokens_remaining:,.0f} tokens now trail the Moonbag stop.",
+                "message": f"2x Hit! Sold 50% of {pos.symbol}. Recovered ${proceeds:.2f} after {slip_pct:.2f}% slippage + {fee_pct:.2f}% fees (initial ${pos.initial_amount_usd:.2f}). Remaining {pos.tokens_remaining:,.0f} tokens now trail the Moonbag stop.",
                 "recovered_usd": round(proceeds, 2),
                 "capital_fully_recovered": pos.capital_recovered,
+                "paper_slippage_pct": slip_pct,
+                "paper_fee_pct": fee_pct,
+                "slippage_source": getattr(pos, "slippage_source", "fallback"),
+                "slippage_model": SLIPPAGE_MODEL,
             }
             journal.log("MOONBAG_CAPITAL_RECOVERED", event)
 
@@ -170,15 +276,18 @@ class MoonbagSniperExecutor:
         # Level 3: Stop Breach Check
         if current_price_usd <= pos.trailing_stop_usd:
             pos.status = "CLOSED"
-            haircut = (1.0 - self.default_slippage_pct / 100.0) * (1.0 - self.default_fee_pct / 100.0)
             remaining_val = pos.tokens_remaining * current_price_usd * haircut
             total_realized_usd = pos.recovered_usd + remaining_val
             net_profit_usd = total_realized_usd - pos.initial_amount_usd
 
             event = {
                 "action": "MOONBAG_EXITED",
-                "message": f"Trailing stop triggered for {pos.symbol} @ ${current_price_usd:.8f}. Net profit: ${net_profit_usd:+.2f}",
+                "message": f"Trailing stop triggered for {pos.symbol} @ ${current_price_usd:.8f}. Net profit: ${net_profit_usd:+.2f} (after {slip_pct:.2f}% slippage + {fee_pct:.2f}% fees)",
                 "net_profit_usd": net_profit_usd,
+                "paper_slippage_pct": slip_pct,
+                "paper_fee_pct": fee_pct,
+                "slippage_source": getattr(pos, "slippage_source", "fallback"),
+                "slippage_model": SLIPPAGE_MODEL,
             }
             journal.log("MOONBAG_EXITED", event)
 

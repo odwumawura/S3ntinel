@@ -682,6 +682,29 @@ def build_meme_card(gem, execution_mode: str, kind: str = "new", reasons: list[s
     else:
         header = "🚀 <b>S3NTINEL MEME RADAR: GEM DISCOVERED</b>"
         why = ""
+    # C1 safety probes (getattr-guarded: older gem shapes omit them).
+    probe_lines = ""
+    _sim = str(getattr(gem, "sell_sim_status", "") or "").lower()
+    if _sim == "pass":
+        _rt = getattr(gem, "sell_sim_roundtrip_pct", None)
+        probe_lines += (f"<b>Sell-sim:</b> PASS — round trip returns {_rt:.0f}%\n"
+                        if isinstance(_rt, (int, float)) else "<b>Sell-sim:</b> PASS\n")
+    elif _sim == "fail":
+        probe_lines += "<b>Sell-sim:</b> FAIL — exit looks blocked\n"
+    elif _sim == "unknown":
+        probe_lines += "<b>Sell-sim:</b> UNKNOWN — exit unverified\n"
+    if getattr(gem, "token_2022_danger", None) is True:
+        probe_lines += "<b>Token-2022:</b> DANGEROUS extension detected\n"
+    _t10 = getattr(gem, "top10_holder_pct", None)
+    _ch = getattr(gem, "creator_holdings_pct", None)
+    _holder_bits = []
+    if isinstance(_t10, (int, float)):
+        _holder_bits.append(f"top-10 {_t10:.0f}%")
+    if isinstance(_ch, (int, float)):
+        _holder_bits.append(f"creator {_ch:.1f}%")
+    if _holder_bits:
+        probe_lines += "<b>Holders:</b> " + " · ".join(_holder_bits) + "\n"
+
     tg_text = (
         f"{header}\n\n"
         f"<b>Token:</b> {name} (<code>${symbol}</code>)\n"
@@ -691,6 +714,7 @@ def build_meme_card(gem, execution_mode: str, kind: str = "new", reasons: list[s
         f"<b>DEX:</b> {dex_id}\n"
         f"<b>Price:</b> ${_as_float(getattr(gem, 'price_usd', None)) or 0.0:.8f}\n"
         f"{mode_line}"
+        f"{probe_lines}"
         f"{why}"
         f"{checks_block}"
         f"<i>⭐ Star to track 2x/3x/5x/10x, -50%, and rug-death. "

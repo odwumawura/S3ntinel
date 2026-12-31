@@ -668,11 +668,27 @@ def _run_tracking_pass(registry, dispatcher, execution_mode: str, now: float) ->
             if record.last_seen_at and (now - record.last_seen_at) < STARRED_REAUDIT_SECONDS:
                 continue
             fresh = scan_onchain_token(record.address)
-            events = detect_milestones(
-                record, fresh.price_usd, fresh.liquidity_usd,
-                fresh.risk_score, fresh.is_honeypot,
+            # C1 hardening: a probe-blind re-audit (sell-sim unknown
+            # or authorities unverified — transient provider outage)
+            # inflates risk_score/honeypot from MISSING data. That
+            # must not manufacture rug-death or overwrite the stored
+            # audit. Price/liquidity milestones still evaluate on
+            # DexScreener data; score/honeypot death inputs are
+            # withheld while blind. Throttle stamp only.
+            _blind = (
+                str(getattr(fresh, "sell_sim_status", "") or "").lower() == "unknown"
+                or not getattr(fresh, "authorities_verified", False)
             )
-            record.touch_from_report(fresh, now=now)
+            if _blind:
+                events = detect_milestones(
+                    record, fresh.price_usd, fresh.liquidity_usd, None, False)
+                record.last_seen_at = now
+            else:
+                events = detect_milestones(
+                    record, fresh.price_usd, fresh.liquidity_usd,
+                    fresh.risk_score, fresh.is_honeypot,
+                )
+                record.touch_from_report(fresh, now=now)
             if events and "death" in events:
                 text, keyboard = build_tracking_card(record, "death", fresh.price_usd)
                 if _telegram_ok(dispatcher, text, keyboard):

@@ -65,8 +65,15 @@ def _moonbag_recovered(d: dict):
 
 
 def _moonbag_exited(d: dict):
+    # C2: costs are per-position (liquidity-aware model); older
+    # journal rows predate the stamps and keep the legacy wording.
+    slip, fee = d.get("paper_slippage_pct"), d.get("paper_fee_pct")
+    try:
+        costs = f"after {float(slip):.2f}% slippage + {float(fee):.2f}% fees"
+    except (TypeError, ValueError):
+        costs = "after paper slippage + fees"
     return ("Meme trade closed",
-            f"Net PnL {_signed(d.get('net_profit_usd'))} (after 2.5% slippage + 1% fees).",
+            f"Net PnL {_signed(d.get('net_profit_usd'))} ({costs}).",
             "journal")
 
 

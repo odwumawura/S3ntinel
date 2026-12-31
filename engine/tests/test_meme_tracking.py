@@ -56,6 +56,10 @@ def _report(**overrides):
         is_honeypot=False,
         green_flags=["Mint Authority Renounced"],
         red_flags=[],
+        # C1: sighted modern report by default (probe-blind guard in
+        # the tracking pass treats missing fields as blind).
+        sell_sim_status="pass",
+        authorities_verified=True,
     )
     rep.to_dict = lambda: {"address": rep.address, "symbol": rep.symbol}
     for k, v in overrides.items():
