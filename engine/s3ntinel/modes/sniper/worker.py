@@ -9,6 +9,7 @@ from s3ntinel.alerts.dispatcher import AlertDispatcher
 from s3ntinel.config import settings
 from s3ntinel.db.neon import get_neon_client
 from s3ntinel.execution.mode import get_effective_mode
+from s3ntinel.execution.operating_mode import get_operating_mode
 from s3ntinel.modes.sniper.hunter import hunt_safe_memecoins
 from s3ntinel.modes.sniper.scanner import scan_onchain_token
 from s3ntinel.modes.sniper.tracking import (
@@ -88,6 +89,35 @@ def parse_discovery_alerts_per_hour(raw: str | None) -> int:
     except (TypeError, ValueError):
         value = DEFAULT_DISCOVERY_ALERTS_PER_HOUR
     return max(1, min(MAX_DISCOVERY_ALERTS_PER_HOUR, value))
+
+
+# Autonomous fast-seek profile (owner, 2026-12-31): in Autonomous mode a
+# qualifying gem reaches the human's approval card sooner — memes decay
+# in minutes, so the discovery throttle tightens dynamically. Human
+# approval remains the gate (this changes alert speed only, never
+# auto-entry). Env/base values stay the reference: autonomous can only
+# tighten (smaller cooldown/retry, larger hourly cap), never loosen.
+AUTONOMOUS_DISCOVERY_COOLDOWN_SECONDS = 60
+AUTONOMOUS_DISCOVERY_ALERTS_PER_HOUR = 20
+AUTONOMOUS_PENDING_ALERT_RETRY_SECONDS = 60
+
+
+def effective_discovery_throttle(operating_mode, cooldown: int, per_hour: int):
+    """(cooldown, per_hour) actually applied this cycle. Autonomous
+    tightens the base values; every other/unknown mode uses them
+    unchanged — fail-closed to today's behaviour."""
+    if str(operating_mode or "").strip().lower() == "autonomous":
+        return (min(cooldown, AUTONOMOUS_DISCOVERY_COOLDOWN_SECONDS),
+                max(per_hour, AUTONOMOUS_DISCOVERY_ALERTS_PER_HOUR))
+    return (cooldown, per_hour)
+
+
+def effective_pending_retry_seconds(operating_mode) -> int:
+    """Pending-card retry delay this cycle (Autonomous seeks sooner)."""
+    if str(operating_mode or "").strip().lower() == "autonomous":
+        return min(PENDING_ALERT_RETRY_SECONDS,
+                   AUTONOMOUS_PENDING_ALERT_RETRY_SECONDS)
+    return PENDING_ALERT_RETRY_SECONDS
 
 
 def _discovery_gate_open(alert_times: list[float], now: float, cooldown: int, max_per_hour: int) -> bool:
@@ -579,6 +609,13 @@ def run_continuous_meme_worker(
 
         try:
             execution_mode = get_effective_mode()
+            try:
+                _op_mode = get_operating_mode()
+            except Exception:
+                _op_mode = "copilot"
+            eff_cooldown, eff_per_hour = effective_discovery_throttle(
+                _op_mode, discovery_cooldown, discovery_per_hour)
+            pending_retry_seconds = effective_pending_retry_seconds(_op_mode)
             # ⭐/⏭ button presses first, so decisions apply this cycle.
             _drain_telegram_callbacks(dispatcher, registry, offset_box)
 
@@ -627,8 +664,8 @@ def run_continuous_meme_worker(
                                 last_attempt_f = float(record.last_realert_attempt_at) if record.last_realert_attempt_at else None
                             except (TypeError, ValueError):
                                 last_attempt_f = None
-                            due = last_attempt_f is None or (now_epoch - last_attempt_f) >= PENDING_ALERT_RETRY_SECONDS
-                            if due and _discovery_gate_open(discovery_alert_times, now_epoch, discovery_cooldown, discovery_per_hour):
+                            due = last_attempt_f is None or (now_epoch - last_attempt_f) >= pending_retry_seconds
+                            if due and _discovery_gate_open(discovery_alert_times, now_epoch, eff_cooldown, eff_per_hour):
                                 if _attempt_discovery_delivery(record, gem, registry, dispatcher, neon, execution_mode, now_epoch, persist_audit=False):
                                     discovery_alert_times.append(now_epoch)
                                     print(f"[worker alert] [{now_str}] Pending gem delivered: {gem.name} (${gem.symbol})")
@@ -656,10 +693,10 @@ def run_continuous_meme_worker(
                     record.alert_count = 0
                     record.last_alert_at = None
                     record.last_realert_attempt_at = now_epoch
-                    if not _discovery_gate_open(discovery_alert_times, now_epoch, discovery_cooldown, discovery_per_hour):
+                    if not _discovery_gate_open(discovery_alert_times, now_epoch, eff_cooldown, eff_per_hour):
                         registry.upsert(record)
                         print(f"[worker suppress] {gem.symbol} ({address}) held pending — discovery throttle "
-                              f"active (max {discovery_per_hour}/hour, min gap {discovery_cooldown}s).")
+                              f"active (max {eff_per_hour}/hour, min gap {eff_cooldown}s).")
                         continue
                     if _attempt_discovery_delivery(record, gem, registry, dispatcher, neon, execution_mode, now_epoch, persist_audit=True):
                         discovery_alert_times.append(now_epoch)

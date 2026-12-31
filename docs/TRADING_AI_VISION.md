@@ -403,6 +403,15 @@ market speed from day one.
   (instruct lives on its own endpoint reusing the same server-side
   gates). Memes stay on the human-approved sniper lane; SHORT/futures
   are later slices. 8 new tests; suite 308 OK.
+- **2026-12-31:** owner answers all five §12 open decisions (roster
+  approved as-is; shadow-eval-first routing; BYOK slots-now/open-M10;
+  veto only after S1 evidence; meme Reviewer advisory-only) —
+  recorded DECIDED in §12. Owner adds: memes seek human approval
+  faster in Autonomous mode → sniper worker discovery throttle now
+  tightens dynamically in Autonomous (60s cooldown · 20/hr · 60s
+  pending retry vs 300s/6/300s base), re-read per cycle so mode
+  flips apply live; env can still tighten further; human approval
+  remains the meme gate. Unit-tested via the pure throttle helpers.
 
 This doc is the living Trading-AI plan until the owner declares it
 frozen and green-lights build slices (§8 order, §9 sequencing).
@@ -529,20 +538,23 @@ and the meme lane is human-gated regardless); prompt injection via
 untrusted news/text evidence (evidence is data, never instructions;
 structured extraction and sanitisation at the Scout boundary).
 
-### Open decisions
+### Decisions (owner, 2026-12-31 — all five answered)
 
-Owner answers recorded OPEN 2026-12-30 (agent recommendations in
-brackets):
-
-1. Roster as tabled, or trim Strategist/Reporter? (Approve as-is;
-   both are separable later if cost bites.)
-2. Routing: shadow-eval-first, then measured assignment
-   (recommended) vs day-one multi-model routing.
-3. BYOK: design slots now, open to users at M10 — confirm?
-4. Enforcement bar: Reviewer veto only after S1 shadow evidence
-   (recommended) vs trusted sooner?
-5. Meme lane: Reviewer advisory-only, human approval remains the
-   gate — confirm?
+1. **Roster approved as tabled** (Strategist/Reporter included;
+   both separable later if cost bites).
+2. **Shadow-eval-first routing** (agent recommendation adopted):
+   shadow evaluation first, then measured role→model assignment —
+   not day-one multi-model routing.
+3. **BYOK confirmed:** slots designed now, opened to users at M10.
+4. **Enforcement bar confirmed:** Reviewer veto only after S1
+   shadow evidence proves out.
+5. **Meme lane confirmed:** Reviewer advisory-only; human approval
+   remains the gate. Owner adds (2026-12-31): in Autonomous mode
+   memes should seek human approval *faster* — implemented same
+   day as a tightened discovery-alert throttle (60s cooldown, 20/hr
+   cap, 60s pending retry; env values remain the base and can only
+   be tightened further). Alert speed only — the human-approval
+   gate itself is unchanged.
 
 ---
 

@@ -298,6 +298,29 @@ class TestIntervalParsing(unittest.TestCase):
         self.assertEqual(worker.parse_discovery_alerts_per_hour("999999"), 10000)
         self.assertEqual(worker.parse_discovery_alerts_per_hour("3"), 3)
 
+    def test_autonomous_fast_seek_throttle(self):
+        # Owner 2026-12-31: in Autonomous mode memes seek human approval
+        # faster — tighter cooldown/retry, higher hourly cap. Human
+        # approval remains the gate; only alert speed changes.
+        eff = worker.effective_discovery_throttle
+        self.assertEqual(eff("autonomous", 300, 6), (60, 20))
+        self.assertEqual(eff("AUTONOMOUS", 300, 6), (60, 20))
+        # Env tighter than the fast-seek profile is respected (autonomous
+        # can tighten the base, never loosen past env).
+        self.assertEqual(eff("autonomous", 30, 100), (30, 100))
+        self.assertEqual(eff("autonomous", 0, 6), (0, 20))
+        # Every other / unknown mode: today's behaviour, unchanged.
+        self.assertEqual(eff("copilot", 300, 6), (300, 6))
+        self.assertEqual(eff("expert", 300, 6), (300, 6))
+        self.assertEqual(eff(None, 300, 6), (300, 6))
+        self.assertEqual(eff("garbage", 300, 6), (300, 6))
+        self.assertEqual(
+            worker.effective_pending_retry_seconds("autonomous"), 60)
+        self.assertEqual(
+            worker.effective_pending_retry_seconds("copilot"), 300)
+        self.assertEqual(
+            worker.effective_pending_retry_seconds(None), 300)
+
 
 class _FakeThread:
     def __init__(self, alive):
