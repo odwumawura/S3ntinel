@@ -923,12 +923,21 @@ changes build order only, no safety law.
   locked — panels drive the D1 paper endpoints only.
 
 **Phase E — Feed gap-fillers (§4 answer 6; probe-gated)**
-- E1. News comprehension + source-trust scoring.
+- E1. News comprehension + source-trust scoring. ✅ Built:
+  title+description parsing, boundary-aware topics, 72h freshness,
+  cross-feed dedupe/corroboration, editorial trust priors (labelled
+  as priors); all-feeds-down = unavailable, never "quiet".
 - E2. Derivatives depth: open interest / liquidations (free,
-  verified sources).
+  verified sources). ✅ Built (evidence only): OI BTC/ETH per venue
+  + sampled 24h liquidations aggregates (Bitget v3 live-verified
+  2026-12-31; OKX defensive, probe row arbitrates live). Probe rows
+  added to `probe_feeds.py`; no signal/risk wiring until they pass.
 - E3. Majors-side whale signals where a reliable free source
-  verifies. Rule: no feed influences a signal until its probe
-  passes fail-closed tests.
+  verifies. ✅ Built as honesty fix: free mempool data has no entity
+  labels, so direction/sentiment are now honestly UNKNOWN (the old
+  size-guessed bullish/bearish labels are gone). Display only until
+  a labelled free source passes the probe. Rule stands: no feed
+  influences a signal until its probe passes fail-closed tests.
 
 **Phase F — Hardening & sharing (M9/M10)**
 - F1. M9: API authentication, manipulation defences (stale /
@@ -1579,3 +1588,59 @@ journal failure (liquidation state stays applied, failure counted),
 state-load failure, and mark failure all remain fail-soft with no
 raise into the tick. Futures page load now guards setState after
 unmount. +5 tests. Suite 671 OK.
+
+### Phase E built: feed gap-fillers E1–E3 (2026-12-31)
+
+One branch, three slice commits (roadmap order E1→E2→E3), all
+probe-gated: evidence/display only, nothing new wires into
+`compute_signals` or risk law. **E1 news** (`collectors.py`):
+RSS title+description+pubDate comprehension with boundary-aware
+topic/asset regexes (the old substring match flagged "second" as
+SEC regulation and never read descriptions), 72h freshness window
+with stale/future-dated exclusion, cross-feed dedupe by link/title
+with corroboration counts, per-feed trust priors explicitly labelled
+editorial (not measured accuracy) — corroboration is the measured
+part. All-feeds-down is now `value=None`/low ("unavailable") instead
+of medium-confidence "quiet flow". `news.headlines` evidence carries
+the scored top-8; `news.summary` keeps its count shape. **E2
+derivatives depth**: Bitget v3 open-interest (base coin) and
+liquidations shapes live-verified by probe on 2026-12-31 (real
+payloads fetched); OKX liquidation-orders defensive and labelled
+unverified-live (OKX blocks the sandbox probe — the Render feed
+probe arbitrates). `aggregate_liquidations` sums notionals per side
+over a window anchored at the newest sampled event. New evidence:
+`derivative.open_interest_{btc,eth}` (per-venue USD, never summed)
+and `derivative.liquidations_{btc,eth}` (side semantics labelled:
+Bitget buy = long-liquidated per docs vs OKX sell = long-liquidated
+forced order). Four new `probe_feeds.py` rows fail closed until
+live shapes parse. Bitget venue OI now prefers the verified v3 path.
+**E3 whales**: the radar invented direction from size alone
+(>2,000 BTC "bullish cold storage", else "bearish exchange deposit")
+with no entity labels in the free feed — removed. Alerts are now
+`LARGE_TRANSFER_UNKNOWN_DIRECTION`/NEUTRAL with unlabeled addresses
+(impact stays size-based); malformed/NaN payloads yield no alerts.
+A labelled free whale source still has to pass the probe before any
+majors signal may consume whale direction. Tests: news 7, derivatives
+8, whale +3. Live trading remains locked.
+
+### Phase E hardening: hostile-payload hygiene (2026-12-31)
+
+Reproduce-first audit of the Phase E diff (script-confirmed, all
+clear after): (1) `venues._f` crashed with `OverflowError` on
+huge-int payload numbers (`10**400`) — a malformed venue field took
+down parsers instead of degrading to None; (2) OKX liquidations
+returned `shape_ok=True` for a non-empty payload with no `details`
+anywhere, masking a shape change as real zero liquidations — now
+fails closed (genuinely empty list stays a valid quiet sample);
+(3) amount×price could overflow to an `inf` notional row — skipped;
+liquidation `limit` params sanitized/clamped; (4) news `now_ts=NaN`
+leaked NaN age/score into evidence values (strict-JSON illegal) —
+invalid clocks now fall back to wall time (D2 lesson), and feeds
+with DTD `<!ENTITY` definitions fail closed instead of expanding;
+symbol-only titles ("!!!") no longer merge into one phantom story;
+negative OKX open interest is unavailable, not data; (5) whale
+radar crashed on huge-int `value` (uncaught `OverflowError` killed
+`/api/whales`), accepted `inf` spot prices into `value_usd`, and a
+negative threshold alerted on zero-value transfers — all sanitized
+(finite checks, constructor threshold reset to the 1,000 BTC
+default, finite value products). +11 tests. Suite 699 OK.

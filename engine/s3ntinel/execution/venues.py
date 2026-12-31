@@ -53,12 +53,13 @@ INSTRUMENTS: dict[str, dict[str, str]] = {
 
 
 def _f(value: Any) -> float | None:
-    """Finite-float coercion for payload numbers; bool/NaN/inf → None."""
+    """Finite-float coercion for payload numbers; bool/NaN/inf → None.
+    Huge ints (10**400) raise OverflowError in float() -- also None."""
     if isinstance(value, bool):
         return None
     try:
         out = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return out if math.isfinite(out) else None
 
@@ -138,6 +139,162 @@ def parse_bitget_funding(payload: Any) -> float | None:
     return _f(row.get("fundingRate")) if row else None
 
 
+def parse_bitget_v3_open_interest(payload: Any) -> float | None:
+    """Bitget v3 open interest in BASE coin (E2). Shape live-verified
+    2026-12-31 via probe: GET /api/v3/market/open-interest?
+    category=USDT-FUTURES&symbol=BTCUSDT ->
+    {"data": {"list": [{"symbol": ..., "openInterest": "<base>"}],
+              "ts": ...}}. USD conversion is the caller's job."""
+    data = payload.get("data") if isinstance(payload, dict) else None
+    rows = data.get("list") if isinstance(data, dict) else None
+    if isinstance(rows, list):
+        for row in rows:
+            if isinstance(row, dict):
+                v = _f(row.get("openInterest"))
+                if v is not None and v > 0:
+                    return v
+    return None
+
+
+def parse_okx_ctval(payload: Any, inst_id: str) -> float | None:
+    """OKX instrument contract size (base coin per contract, linear).
+    Defensive: data[0].ctVal for the matching instId only."""
+    data = payload.get("data") if isinstance(payload, dict) else None
+    if isinstance(data, list):
+        for row in data:
+            if isinstance(row, dict) and row.get("instId") == inst_id:
+                v = _f(row.get("ctVal"))
+                return v if (v is not None and v > 0) else None
+    return None
+
+
+def parse_bitget_v3_liquidations(payload: Any) -> tuple[list[dict], bool]:
+    """Bitget v3 liquidations (E2). Shape live-verified 2026-12-31:
+    GET /api/v3/market/liquidations?category=USDT-FUTURES&symbol=...
+    -> data.list[{symbol, side, price, amount, ts}]; amount is base
+    coin, ts is ms. Side semantics per Bitget docs: buy = LONG
+    position liquidation, sell = SHORT position liquidation (position
+    direction -- the opposite convention to OKX's forced-order side).
+    Returns (rows, shape_ok); bad rows are skipped, never invented."""
+    data = payload.get("data") if isinstance(payload, dict) else None
+    rows_raw = data.get("list") if isinstance(data, dict) else None
+    if not isinstance(rows_raw, list):
+        return [], False
+    rows: list[dict] = []
+    for row in rows_raw:
+        if not isinstance(row, dict):
+            continue
+        side = row.get("side")
+        amount = _f(row.get("amount"))
+        price = _f(row.get("price"))
+        ts = _f(row.get("ts"))
+        if side not in ("buy", "sell") or amount is None or price is None \
+                or ts is None or amount <= 0 or price <= 0 or ts <= 0:
+            continue
+        notional = amount * price
+        if not math.isfinite(notional) or notional <= 0:
+            continue  # overflowed product is not a liquidation size
+        rows.append({
+            "position": "long" if side == "buy" else "short",
+            "amount_base": amount,
+            "price_usd": price,
+            "notional_usd": round(notional, 2),
+            "ts_ms": int(ts),
+        })
+    return rows, True
+
+
+def parse_okx_liquidations(payload: Any, ctval: float | None) -> tuple[list[dict], bool]:
+    """OKX liquidation orders (E2, shape UNVERIFIED live -- OKX blocks
+    this sandbox's probe; the Render feed probe is the arbiter).
+    Expected: data[{details: [{side, sz, px, ts}]}] where side is the
+    FORCED closing order (sell => a long was liquidated) and sz is in
+    contracts (base = sz * ctVal, linear). Missing ctVal/price means
+    the row cannot be priced honestly and is skipped."""
+    data = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(data, list):
+        return [], False
+    # Shape guard: a non-empty payload with NO details list anywhere
+    # is a shape change, not "zero liquidations" -- fail closed so
+    # aggregates never present invented zeros as a quiet market.
+    if data and not any(isinstance(e, dict) and isinstance(e.get("details"), list)
+                        for e in data):
+        return [], False
+    rows: list[dict] = []
+    for entry in data:
+        if not isinstance(entry, dict):
+            continue
+        details = entry.get("details")
+        if not isinstance(details, list):
+            continue
+        for det in details:
+            if not isinstance(det, dict):
+                continue
+            side = det.get("side")
+            sz = _f(det.get("sz"))
+            price = _f(det.get("px") or det.get("avgPx") or det.get("price"))
+            ts = _f(det.get("ts") or entry.get("ts"))
+            if side not in ("buy", "sell") or sz is None or price is None \
+                    or ts is None or sz <= 0 or price <= 0 or ts <= 0 \
+                    or ctval is None or ctval <= 0:
+                continue
+            amount = sz * ctval
+            notional = amount * price
+            if not math.isfinite(notional) or notional <= 0:
+                continue
+            rows.append({
+                "position": "long" if side == "sell" else "short",
+                "amount_base": amount,
+                "price_usd": price,
+                "notional_usd": round(notional, 2),
+                "ts_ms": int(ts),
+            })
+    return rows, True
+
+
+def _liq_limit(limit: Any) -> int:
+    """Sanitized page size for liquidation endpoints (never raises)."""
+    try:
+        n = int(limit)
+    except (TypeError, ValueError, OverflowError):
+        return 100
+    return max(1, min(500, n))
+
+
+def aggregate_liquidations(rows: list[dict], window_hours: float = 24) -> dict:
+    """Sum liquidation notionals per position side over a window
+    anchored at the NEWEST sampled row (sample-anchored, labelled --
+    wall-clock anchoring would silently shrink the window when the
+    newest event is old). Zero rows -> honest zeros with count 0."""
+    out = {"long_usd": 0.0, "short_usd": 0.0, "total_usd": 0.0,
+           "count": 0, "long_count": 0, "short_count": 0,
+           "largest_usd": 0.0, "window_hours": window_hours,
+           "covered_hours": 0.0}
+    clean = [r for r in rows if isinstance(r, dict)
+             and _f(r.get("ts_ms")) is not None and _f(r.get("notional_usd")) is not None]
+    if not clean:
+        return out
+    newest = max(int(r["ts_ms"]) for r in clean)
+    floor = newest - int(window_hours * 3600 * 1000)
+    kept = [r for r in clean if int(r["ts_ms"]) >= floor]
+    for r in kept:
+        notional = float(r["notional_usd"])
+        out["total_usd"] += notional
+        out["largest_usd"] = max(out["largest_usd"], notional)
+        out["count"] += 1
+        if r.get("position") == "long":
+            out["long_usd"] += notional
+            out["long_count"] += 1
+        elif r.get("position") == "short":
+            out["short_usd"] += notional
+            out["short_count"] += 1
+    oldest = min(int(r["ts_ms"]) for r in kept)
+    out["covered_hours"] = round((newest - oldest) / 3600_000.0, 2)
+    for k in ("long_usd", "short_usd", "total_usd", "largest_usd"):
+        out[k] = round(out[k], 2)
+    return out
+
+
 def parse_bitget_open_interest(payload: Any) -> float | None:
     """Defensive over the plausible v2 shapes; None on any mismatch
     (this field is explicitly shape-unverified until the feed probe
@@ -211,6 +368,18 @@ class OkxVenue(_VenueBase):
         v = parse_okx_open_interest(self._get(url))
         return v, (None if v is not None else "unavailable")
 
+    def liquidations(self, base, limit=100):
+        """(rows, shape_ok, err). Shape unverified live (see parser)."""
+        inst = INSTRUMENTS[base]["okx_perp"]
+        spec_url = ("https://www.okx.com/api/v5/public/instruments"
+                    "?instType=SWAP&instId=" + urllib.parse.quote(inst, safe=""))
+        ctval = parse_okx_ctval(self._get(spec_url), inst)
+        url = ("https://www.okx.com/api/v5/public/liquidation-orders"
+               "?instType=SWAP&instId=" + urllib.parse.quote(inst, safe="")
+               + f"&limit={_liq_limit(limit)}")
+        rows, ok = parse_okx_liquidations(self._get(url), ctval)
+        return rows, ok, (None if ok else "unavailable")
+
     def spot_price(self, base):
         inst = INSTRUMENTS[base]["okx_spot"]
         url = ("https://www.okx.com/api/v5/market/ticker?instId="
@@ -238,8 +407,28 @@ class BitgetVenue(_VenueBase):
         return (rate, None), (None if rate is not None else "unavailable")
 
     def open_interest(self, base):
+        # E2: Bitget v3 open-interest is live-verified (base coin);
+        # convert at this venue's own last price. Fall back to the
+        # defensive v2 USD parser only if v3 cannot be priced.
+        sym = INSTRUMENTS[base]["bitget"]
+        url = ("https://api.bitget.com/api/v3/market/open-interest"
+               "?category=USDT-FUTURES&symbol=" + urllib.parse.quote(sym, safe=""))
+        base_oi = parse_bitget_v3_open_interest(self._get(url))
+        if base_oi is not None:
+            px, _err = self.price(base)
+            if px is not None and px > 0:
+                return round(base_oi * px, 2), None
         v = parse_bitget_open_interest(self._mix(base, "open-interest"))
         return v, (None if v is not None else "unavailable")
+
+    def liquidations(self, base, limit=100):
+        """(rows, shape_ok, err). Bitget v3, live-verified shape."""
+        sym = INSTRUMENTS[base]["bitget"]
+        url = ("https://api.bitget.com/api/v3/market/liquidations"
+               "?category=USDT-FUTURES&symbol=" + urllib.parse.quote(sym, safe="")
+               + f"&limit={_liq_limit(limit)}")
+        rows, ok = parse_bitget_v3_liquidations(self._get(url))
+        return rows, ok, (None if ok else "unavailable")
 
     def spot_price(self, base):
         sym = INSTRUMENTS[base]["bitget"]

@@ -97,6 +97,54 @@ def build_probes() -> list[tuple[str, callable]]:
             "freeze_authority": getattr(rep, "freeze_authority", None),
         }
 
+    def derivatives_probe(kind):
+        # E2 probe-gated feeds: OK only when the production parser
+        # reads a live payload. A FAIL row keeps that venue's depth
+        # evidence unavailable (fail closed) until the shape is fixed.
+        def _probe():
+            from s3ntinel.core.collectors import _get
+            from s3ntinel.execution.venues import (
+                INSTRUMENTS, aggregate_liquidations,
+                parse_bitget_v3_liquidations, parse_bitget_v3_open_interest,
+                parse_okx_ctval, parse_okx_liquidations,
+                parse_okx_open_interest)
+            inst = INSTRUMENTS["BTC"]
+            if kind == "bitget_open_interest":
+                v = parse_bitget_v3_open_interest(_get(
+                    "https://api.bitget.com/api/v3/market/open-interest"
+                    f"?category=USDT-FUTURES&symbol={inst['bitget']}"))
+                if v is None or v <= 0:
+                    raise RuntimeError("bitget v3 OI unparseable")
+                return {"open_interest_base": v}
+            if kind == "okx_open_interest":
+                v = parse_okx_open_interest(_get(
+                    "https://www.okx.com/api/v5/rubik/stat/contracts/open-interest"
+                    f"?instId={inst['okx_perp']}"))
+                if v is None or v <= 0:
+                    raise RuntimeError("okx OI unparseable")
+                return {"open_interest_usd": v}
+            if kind == "bitget_liquidations":
+                rows, ok = parse_bitget_v3_liquidations(_get(
+                    "https://api.bitget.com/api/v3/market/liquidations"
+                    f"?category=USDT-FUTURES&symbol={inst['bitget']}&limit=100"))
+                if not ok:
+                    raise RuntimeError("bitget v3 liquidations shape unparseable")
+                return {"rows": len(rows), "aggregate_24h": aggregate_liquidations(rows)}
+            if kind == "okx_liquidations":
+                ctval = parse_okx_ctval(_get(
+                    "https://www.okx.com/api/v5/public/instruments"
+                    f"?instType=SWAP&instId={inst['okx_perp']}"), inst["okx_perp"])
+                if ctval is None:
+                    raise RuntimeError("okx ctVal unparseable")
+                rows, ok = parse_okx_liquidations(_get(
+                    "https://www.okx.com/api/v5/public/liquidation-orders"
+                    f"?instType=SWAP&instId={inst['okx_perp']}&limit=100"), ctval)
+                if not ok:
+                    raise RuntimeError("okx liquidation-orders shape unparseable")
+                return {"rows": len(rows), "aggregate_24h": aggregate_liquidations(rows)}
+            raise RuntimeError(f"unknown derivatives probe {kind}")
+        return _probe
+
     def announce_probe(venue):
         # M6.0 venue verification: OK only when an official-domain
         # endpoint returns a parseable announcement list. A FAIL row
@@ -118,6 +166,10 @@ def build_probes() -> list[tuple[str, callable]]:
         ("collectors.sentiment_derivatives", collector("collect_sentiment_and_derivatives")),
         ("collectors.macro", collector("collect_macro")),
         ("collectors.news_rss", collector("collect_news")),
+        ("derivatives.bitget_open_interest_btc", derivatives_probe("bitget_open_interest")),
+        ("derivatives.okx_open_interest_btc", derivatives_probe("okx_open_interest")),
+        ("derivatives.bitget_liquidations_btc", derivatives_probe("bitget_liquidations")),
+        ("derivatives.okx_liquidations_btc", derivatives_probe("okx_liquidations")),
         ("meme.dexscreener_trending", meme_trending),
         ("meme.rugcheck_report", meme_rugcheck),
     ]

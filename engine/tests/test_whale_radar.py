@@ -43,7 +43,57 @@ class TestWhaleNetflowRadar(unittest.TestCase):
         self.assertEqual(a.asset, "BTC")
         self.assertEqual(a.amount_btc, 2600.0)
         self.assertGreater(a.value_usd, 0.0)
-        self.assertIn(a.sentiment, ("BULLISH", "BEARISH", "NEUTRAL"))
+        # E3 honesty: free mempool data has no entity labels, so the
+        # engine must NOT invent direction/entities/sentiment from size.
+        self.assertEqual(a.movement_type, "LARGE_TRANSFER_UNKNOWN_DIRECTION")
+        self.assertEqual(a.sentiment, "NEUTRAL")
+        self.assertEqual(a.from_entity, "unlabeled address")
+        self.assertEqual(a.to_entity, "unlabeled address")
+
+    def test_malformed_payloads_yield_no_alerts(self):
+        for payload in ({"not": "a list"}, ["junk", {"value": "nan"}],
+                        [{"value": True}], [{"value": "inf"}],
+                        [{"txid": 7, "value": "also-bad"}]):
+            with mock.patch("s3ntinel.core.whale_radar.urllib.request.urlopen",
+                            return_value=_Resp(payload)):
+                alerts = WhaleNetflowRadar(1000.0).scan_whale_activity(spot_price=97412.0)
+            self.assertEqual(alerts, [], payload)
+
+    def test_missing_txid_alerts_get_unique_ids(self):
+        payload = [{"value": 1500 * 10**8}, {"value": 1600 * 10**8}]
+        with mock.patch("s3ntinel.core.whale_radar.urllib.request.urlopen",
+                        return_value=_Resp(payload)):
+            alerts = WhaleNetflowRadar(1000.0).scan_whale_activity(spot_price=None)
+        self.assertEqual(len(alerts), 2)
+        self.assertNotEqual(alerts[0].alert_id, alerts[1].alert_id)
+        self.assertIsNone(alerts[0].value_usd)
+
+    # --- hardening (reproduce-first audit of the E3 diff) ---
+    def test_huge_int_value_skipped_not_crash(self):
+        payload = [{"txid": "ab" * 32, "value": 10**400},
+                   {"txid": "cd" * 32, "value": 1500 * 10**8}]
+        with mock.patch("s3ntinel.core.whale_radar.urllib.request.urlopen",
+                        return_value=_Resp(payload)):
+            alerts = WhaleNetflowRadar(1000.0).scan_whale_activity(spot_price=97412.0)
+        self.assertEqual(len(alerts), 1)
+        self.assertEqual(alerts[0].amount_btc, 1500.0)
+
+    def test_nonfinite_spot_price_yields_unknown_value(self):
+        payload = [{"txid": "ab" * 32, "value": 1500 * 10**8}]
+        for bad in (float("inf"), float("nan"), -5, "97412"):
+            with mock.patch("s3ntinel.core.whale_radar.urllib.request.urlopen",
+                            return_value=_Resp(payload)):
+                alerts = WhaleNetflowRadar(1000.0).scan_whale_activity(spot_price=bad)
+            self.assertEqual(len(alerts), 1, bad)
+            self.assertIsNone(alerts[0].value_usd, bad)
+
+    def test_bad_threshold_sanitized_to_default(self):
+        payload = [{"txid": "ab" * 32, "value": 0}, {"txid": "cd" * 32, "value": 5 * 10**8}]
+        for bad in (-5, 0, float("nan"), float("inf"), True, "1000"):
+            with mock.patch("s3ntinel.core.whale_radar.urllib.request.urlopen",
+                            return_value=_Resp(payload)):
+                alerts = WhaleNetflowRadar(bad).scan_whale_activity(spot_price=1.0)
+            self.assertEqual(alerts, [], bad)
 
     def test_small_txs_return_empty_not_baseline(self):
         payload = [{"txid": "ef" * 32, "value": 5 * 10**8}]
