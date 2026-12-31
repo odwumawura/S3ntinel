@@ -90,6 +90,8 @@ export const api = {
   alerts: () => get('/api/alerts'),
   createAlert: (payload) => post('/api/alerts', payload),
   deleteAlert: (id) => request(`/api/alerts?id=${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  watchPrefs: () => get('/api/watch-prefs'),
+  setStar: (id, starred) => post('/api/watch-prefs/star', { id, starred }),
   notifications: () => get('/api/notifications?limit=30'),
   notificationsRead: (payload) => post('/api/notifications/read', payload),
   chat: (message, detail) => post('/api/chat', { message, detail }),

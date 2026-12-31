@@ -1109,3 +1109,30 @@ so `right-0` anchors inside the viewport on narrow screens.
 Regression tests: HTTP-level `/api/status` + `/api/system/health`
 payloads carry the live listing block incl. recent candidates;
 invalid-UTF-8 log tolerance. Suite 535 OK.
+
+### Notifications full-width mobile + engine-side stars (2026-12-31 night)
+
+Two owner-reported follow-ups to the PR #46 panel fix. (1) The
+notifications panel now uses the full mobile width: `w-[calc(100vw-32px)]`
+on small screens (anchored to the header cluster's right edge, 16px
+header padding → matching gutters), with `sm:` restoring the exact
+330px desktop dropdown — desktop layout unchanged; list grows to
+60vh on mobile. (2) Watchlist stars moved engine-side
+(`execution/watch_prefs.py`, `watch_prefs.json` beside
+`price_alerts.json`; GET `/api/watch-prefs`, POST
+`/api/watch-prefs/star`): stars no longer live only in per-device
+localStorage. Reads fail soft to the BTC/ETH starred defaults;
+explicit unstars persist; ids/values strictly validated; atomic
+unique-tmp writes under a lock. The dashboard treats the engine map
+as truth, keeps localStorage as offline cache, migrates pre-existing
+device stars up once (union of trues only), posts every toggle, and
+preserves in-flight toggles across poll adoption. Root cause of
+"starred 3, shows 2": starred ids whose source list moved on — a
+listing candidate aged out of the watcher's last-8 recent
+detections, a meme token starred from a scan but never tracked —
+silently vanished from the items the count reads. Starred ids now
+always render an item (placeholder rows included), so the count can
+never drop a persisted star. Telegram-tracked tokens keep their
+default-starred semantics (shared registry). The Expert page's
+device-local alert bell is unchanged (the Watchlist bell already
+uses engine price alerts). Suite 548 OK.

@@ -164,6 +164,12 @@ export default function App() {
   const [memesPrefill, setMemesPrefill] = useState(null);
   const [stars, setStars] = useState(() => loadPrefs('s3ntinel.stars', { BTCUSDT: true, ETHUSDT: true }));
   const [alerts, setAlerts] = useState(() => loadPrefs('s3ntinel.alerts', {}));
+  /* Stars are engine-side (survive devices/refreshes); localStorage is
+     only a cache + offline fallback. starsRef mirrors the latest map for
+     async poll adoption; pendingStarsRef holds ids whose POST is in
+     flight so a poll snapshot can't flip a just-toggled star back. */
+  const starsRef = useRef(null);
+  const pendingStarsRef = useRef(new Set());
   const toastTimer = useRef(null);
 
   const savePrefs = (key, v) => { try { localStorage.setItem(key, JSON.stringify(v)); } catch { /* ignore */ } };
@@ -198,8 +204,9 @@ export default function App() {
       api.riskConfig(),
       api.notifications(),
       api.alerts(),
+      api.watchPrefs(),
     ]);
-    const [statusR, snapR, trackedR, reportR, journalR, gateR, healthR, riskR, notifR, alertsR] = results;
+    const [statusR, snapR, trackedR, reportR, journalR, gateR, healthR, riskR, notifR, alertsR, prefsR] = results;
     if (statusR.status === 'fulfilled') {
       applyStatus(statusR.value);
       setOnline(true);
@@ -234,6 +241,47 @@ export default function App() {
     }
     if (alertsR.status === 'fulfilled') {
       setData(prev => ({ ...prev, alerts: alertsR.value.alerts || [] }));
+    }
+    if (prefsR.status === 'fulfilled') {
+      let serverStars = prefsR.value?.stars;
+      if (serverStars && typeof serverStars === 'object' && !Array.isArray(serverStars)) {
+        /* One-time per-device migration: stars set on this device before
+           they lived engine-side are pushed up once. Union of trues only
+           — migration never unstars anything another device starred. */
+        try {
+          if (!localStorage.getItem('s3ntinel.stars.migrated_v1')) {
+            const localStars = loadPrefs('s3ntinel.stars', {});
+            const missing = Object.keys(localStars)
+              .filter(k => localStars[k] === true && serverStars[k] !== true);
+            if (missing.length === 0) {
+              localStorage.setItem('s3ntinel.stars.migrated_v1', '1');
+            } else {
+              serverStars = { ...serverStars };
+              for (const k of missing) serverStars[k] = true;
+              Promise.allSettled(missing.map(k => api.setStar(k, true)))
+                .then(results => {
+                  if (results.every(r => r.status === 'fulfilled')) {
+                    try { localStorage.setItem('s3ntinel.stars.migrated_v1', '1'); } catch { /* ignore */ }
+                  }
+                })
+                .catch(() => { /* retried on the next poll */ });
+            }
+          }
+        } catch { /* storage unavailable — the server map is still adopted below */ }
+        /* Preserve toggles whose POST is still in flight: this poll's
+           snapshot may predate them landing on the engine. */
+        const pending = pendingStarsRef.current;
+        const current = starsRef.current || {};
+        if (pending.size > 0) {
+          serverStars = { ...serverStars };
+          for (const id of pending) {
+            if (id in current) serverStars[id] = current[id];
+          }
+        }
+        starsRef.current = serverStars;
+        setStars(serverStars);
+        savePrefs('s3ntinel.stars', serverStars);
+      }
     }
     setFirstLoadDone(true);
   }, [applyStatus]);
@@ -288,6 +336,8 @@ export default function App() {
         price: t.last_price ?? null,
         display: t.multiple != null ? `${num(t.multiple, 2)}×` : null,
         chg: null,
+        /* Tracked = starred in Telegram (shared registry), so the
+           dashboard default is starred until explicitly unstarred here. */
         star: stars[t.address] !== false,
         alert: !!alerts[t.address],
       });
@@ -302,6 +352,22 @@ export default function App() {
         star: !!stars[c.candidate_id], alert: !!alerts[c.candidate_id],
       });
     }
+    /* Starred ids whose source list has moved on — a listing candidate
+       aged out of the last-8 recent detections, a meme token starred
+       from a scan but never tracked — still get an item. Without this
+       the star silently vanishes from the count and the Watchlist page
+       even though it persisted (owner: "starred 3 but it shows 2"). */
+    for (const [id, starred] of Object.entries(stars || {})) {
+      if (!starred || seen.has(id)) continue;
+      seen.add(id);
+      out.push({
+        id,
+        name: PAIR_NAMES[id] || id.slice(0, 28),
+        kind: id.includes(':') ? 'listing' : 'token',
+        price: null, chg: null, display: null,
+        star: true, alert: !!alerts[id],
+      });
+    }
     return out;
   }, [data.watchlistSnap, data.tracked, data.listing, stars, alerts]);
 
@@ -312,11 +378,21 @@ export default function App() {
   }, [items, stars]);
 
   function toggleStar(id) {
-    setStars(prev => {
-      const next = { ...prev, [id]: !isStarred(id) };
-      savePrefs('s3ntinel.stars', next);
-      return next;
-    });
+    /* Effective star (items-aware: Telegram-tracked tokens default on),
+       optimistic locally, then persisted engine-side so it survives
+       devices and refreshes. localStorage stays as the offline cache. */
+    const nextValue = !isStarred(id);
+    const next = { ...(starsRef.current || stars), [id]: nextValue };
+    starsRef.current = next;
+    setStars(next);
+    savePrefs('s3ntinel.stars', next);
+    pendingStarsRef.current.add(id);
+    api.setStar(id, nextValue)
+      .then(() => { pendingStarsRef.current.delete(id); })
+      .catch(() => {
+        pendingStarsRef.current.delete(id);
+        notify(`Star ${nextValue ? 'on' : 'off'} for ${id} saved on this device only — engine unreachable.`);
+      });
   }
 
   function toggleAlert(id) {
@@ -541,12 +617,17 @@ export default function App() {
                 {notifs.unread > 0 && <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-extrabold inline-flex items-center justify-center num">{notifs.unread > 99 ? '99+' : notifs.unread}</span>}
               </button>
               {notifOpen && (
-                <span className="absolute right-0 top-full mt-2 z-40 w-[330px] max-w-[86vw] rounded-3xl border border-slate-700 bg-panel shadow-2xl block overflow-hidden">
+                /* Mobile: anchored to the header cluster's right edge
+                   (16px header padding), so calc(100vw-32px) spans the
+                   viewport edge-to-edge with matching gutters. From sm
+                   up the original 330px dropdown is restored unchanged —
+                   desktop layout is unaffected. */
+                <span className="absolute right-0 top-full mt-2 z-40 w-[calc(100vw-32px)] sm:w-[330px] sm:max-w-[86vw] rounded-3xl border border-slate-700 bg-panel shadow-2xl block overflow-hidden">
                   <span className="flex items-center justify-between px-4 py-3 border-b border-slate-800">
                     <span className="text-sm font-extrabold text-white">Notifications</span>
                     <button onClick={markAllNotifsRead} className="text-[11px] font-bold text-cyan-300 min-h-[36px]">Mark all read</button>
                   </span>
-                  <span className="block max-h-[50vh] overflow-y-auto">
+                  <span className="block max-h-[60vh] sm:max-h-[50vh] overflow-y-auto">
                     {notifs.items.length === 0 && <span className="block px-4 py-5 text-xs text-slate-500 text-center">Nothing yet — suggestions, fills, alerts and mode changes land here.</span>}
                     {notifs.items.map(n => (
                       <button key={n.id} onClick={() => { markNotifRead([n.id]); setNotifOpen(false); go(n.page || 'journal'); }}
