@@ -382,6 +382,27 @@ market speed from day one.
   Mem3rade absorption → D futures M7 → E feed gap-fillers → F
   hardening/sharing M9/M10; themes after rebrand on a parallel
   track. Slice A1 ("Why this suggestion?" panel) builds now.
+- **2026-12-30 (later):** owner requests agentic-mode planning now
+  (ahead of its Phase C slot) → §12 implementation plan (S0
+  inventory + role contracts → S1 shadow Reviewer → S2 split behind
+  flag → S3 evidence-gated veto enforcement → S4 Reflector
+  narration over A2 facts → S5 measured routing/BYOK slots);
+  mapping refreshed for shipped A2 postmortems; five owner
+  decisions recorded OPEN. Planning only — no build started,
+  §14 order unchanged.
+- **2026-12-31:** owner says "go" for Phase B. **B1 Two-way Copilot
+  instruct path shipped** (§1, §8.3, §14): `POST /api/copilot/instruct`
+  on the Copilot page — two-step assess → execute for paper spot LONG
+  on majors (BTC/ETH/SOL). Assess runs the daemon's identical chain
+  (evidence → contradictions → Brain review → risk law) and places
+  nothing; execute re-runs every check fresh server-side and opens
+  `UserInstructedEntry` only on a real-provider APPROVE with the risk
+  law satisfied. Fail-closed throughout: mock brain (no provider),
+  VETO, unavailable evidence, kill switch, and non-majors symbols all
+  block with reasons shown; the Expert manual-entry gate is untouched
+  (instruct lives on its own endpoint reusing the same server-side
+  gates). Memes stay on the human-approved sniper lane; SHORT/futures
+  are later slices. 8 new tests; suite 308 OK.
 
 This doc is the living Trading-AI plan until the owner declares it
 frozen and green-lights build slices (§8 order, §9 sequencing).
@@ -402,8 +423,10 @@ owner, via adoption gates).
 - **Skeptic** exists deterministically: the contradiction engine.
 - **Researcher + Reviewer are fused** into today's single brain-analyst
   prompt (evidence in → APPROVE/VETO + reasons out).
-- **Reflector v0** exists: the learner proposes lessons from closed
-  trades (no postmortem layer yet — §4).
+- **Reflector v0** exists: deterministic postmortems shipped (slice
+  A2, §14 Phase A) over journal facts; the learner still proposes
+  lessons for owner adoption. LLM narration over those facts is
+  future work (S4 below).
 - **Operator** exists read-only: dashboard chat over an allowlisted
   snapshot.
 - **Risk Officer** is and stays code, not AI ("THE LAW").
@@ -455,14 +478,71 @@ deterministic validators sit between roles; every LLM input/output is
 logged for audit; the Risk Officer and all accounting stay outside
 AI entirely.
 
+### Implementation plan (owner-requested planning, 2026-12-30)
+
+How the team gets built — shadow-first and evidence-gated, in the
+same discipline as every other slice. Slices S0–S5 slot into §14
+Phase C unless noted; S0/S1 are behaviour-neutral sidecars that may
+run earlier. Planning only — no build starts until its §14 slot.
+
+1. **Inventory the fused brain (S0).** Map today's single
+   brain-analyst prompt as code: exact evidence inputs, output
+   schema (decision / confidence / rationale), call sites in the
+   tick, and consumers (pending signal, Co-Pilot card, journal).
+   No redesign until this map exists.
+2. **Role contracts (S0).** Strict in/out per role: Researcher emits
+   a thesis {claim, cited evidence ids, counter-evidence,
+   confidence}; Reviewer receives evidence + claim only — never the
+   Researcher's reasoning (fresh context is what makes the skeptic
+   independent); Reflector narrates only over A2-computed facts;
+   Reporter drafts from computed numbers; Operator parses
+   instructions into structured drafts for the B1 confirm path and
+   never executes. Deterministic validators sit between roles: any
+   cited number that does not match its source record voids that
+   role's output.
+3. **Shadow first (S1).** The split Reviewer runs in shadow —
+   verdicts logged, zero behaviour change — on the same signals as
+   the fused brain. Judged later against outcomes: agreement rate,
+   and whether its vetoes catch trades the fused brain approved
+   that went on to lose. Enforcement is earned by this evidence.
+4. **Split behind a flag, enforce at a gate (S2–S3).** Advisory
+   Reviewer verdicts surface on Co-Pilot cards ("Reviewer:
+   skeptical — 2 contradictions"). Veto enforcement only in
+   Autonomous mode, only after S1 evidence, with kill criteria
+   (flag off ⇒ fused brain resumes). Fail-closed throughout:
+   Reviewer unavailable ⇒ no new signal, never fail-open. Meme
+   lane unchanged: human approval remains the gate; the Reviewer
+   is advisory to the human there.
+5. **Reflector narration (S4)** over A2 postmortems — labelled
+   commentary, numbers pinned to computed facts (§11), weekly
+   cadence (low volume ⇒ strong-model routing candidate later).
+6. **Routing by measurement (S5).** Offline eval set from recorded
+   evidence bundles and journals; role→model map in config, never
+   in code; BYOK slots designed now, opened at M10 (secrets only).
+
+**Risks named:** correlated error when Researcher and Reviewer
+share a model family (mitigated by fresh context, evidence-only
+inputs, deterministic validators; true independence improves if
+routing later assigns different families); cost/latency (Reviewer
+runs only on gate-passing signals — majors ticks are 30-minute,
+and the meme lane is human-gated regardless); prompt injection via
+untrusted news/text evidence (evidence is data, never instructions;
+structured extraction and sanitisation at the Scout boundary).
+
 ### Open decisions
 
-1. Approve the roster above (add/remove roles) — Strategist and
-   Reporter are separable later if cost bites.
-2. Routing tiers: start single-model (proposed) and add a strong
-   reviewer/reflector model when the first season's reflection cycle
-   runs — or route from day one.
-3. BYOK timing: design slots now (this section), open to users at M10.
+Owner answers recorded OPEN 2026-12-30 (agent recommendations in
+brackets):
+
+1. Roster as tabled, or trim Strategist/Reporter? (Approve as-is;
+   both are separable later if cost bites.)
+2. Routing: shadow-eval-first, then measured assignment
+   (recommended) vs day-one multi-model routing.
+3. BYOK: design slots now, open to users at M10 — confirm?
+4. Enforcement bar: Reviewer veto only after S1 shadow evidence
+   (recommended) vs trusted sooner?
+5. Meme lane: Reviewer advisory-only, human approval remains the
+   gate — confirm?
 
 ---
 

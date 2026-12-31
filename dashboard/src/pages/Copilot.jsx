@@ -13,6 +13,7 @@ const PAIRS = {
 
 export default function CopilotHome({ U, notify, go, isStarred, toggleStar, items, online, lastSync, now, onRefresh, refreshAll }) {
   const [pair, setPair] = useState('ETHUSDT');
+  const [ins, setIns] = useState({ phase: 'idle', assessing: false, executing: false, assessment: null, message: null, error: null });
   const [tf, setTf] = useState('1h');
   const [decided, setDecided] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -36,6 +37,26 @@ export default function CopilotHome({ U, notify, go, isStarred, toggleStar, item
       .catch(e => { if (alive) setChart({ loading: false, error: errText(e, 'Live candles unavailable right now.'), candles: null, source: null }); });
     return () => { alive = false; };
   }, [pair, tf]);
+
+  const instructAssess = async () => {
+    setIns((s) => ({ ...s, assessing: true, error: null, message: null }));
+    try {
+      const r = await api.instruct({ symbol: pair, side: 'LONG', action: 'assess' });
+      setIns((s) => ({ ...s, assessing: false, phase: 'assessed', assessment: r?.assessment ?? null }));
+    } catch (e) {
+      setIns((s) => ({ ...s, assessing: false, error: errText(e, 'Assessment failed — the engine could not run the checks.') }));
+    }
+  };
+
+  const instructExecute = async () => {
+    setIns((s) => ({ ...s, executing: true, error: null }));
+    try {
+      const r = await api.instruct({ symbol: pair, side: 'LONG', action: 'execute' });
+      setIns((s) => ({ ...s, executing: false, phase: 'done', assessment: r?.assessment ?? s.assessment, message: `Paper ${pair} LONG opened at $${Number(r?.position?.entry_price).toFixed(2)} — strategy UserInstructedEntry, stop $${Number(r?.position?.current_stop).toFixed(2)}.` }));
+    } catch (e) {
+      setIns((s) => ({ ...s, executing: false, error: errText(e, 'Execution blocked — see the assessment reasons below.') }));
+    }
+  };
 
   async function decide(d) {
     if (!online) { notify('Engine down — approvals paused.'); return; }
@@ -81,6 +102,42 @@ export default function CopilotHome({ U, notify, go, isStarred, toggleStar, item
 
   return (
     <div className="space-y-5">
+      <section className={card}>
+        <h3 className="text-base font-extrabold text-slate-100">{"\uD83E\uDD16"} Instruct the engine — {pair} LONG (paper)</h3>
+        <p className="mt-2 text-sm text-slate-300">
+          Two-step: <strong>Assess</strong> runs the same evidence, contradiction, Brain-review, and risk-law checks the engine runs on its own ideas — nothing is placed. <strong>Execute</strong> re-runs every check fresh and opens the paper LONG only on a real Brain APPROVE with the risk law satisfied. Memes stay human-approved on the Meme lane; this card is spot majors only.
+        </p>
+        <div className="mt-3 flex gap-2">
+          <button type="button" className={btnGhost} onClick={instructAssess} disabled={!online || ins.assessing || ins.executing}>
+            {ins.assessing ? 'Assessing…' : 'Assess request'}
+          </button>
+          <button type="button" className={`${btnPrimary} ${!ins.assessment?.executable || ins.executing || ins.assessing || !online || U.kill_switch ? 'opacity-50 cursor-not-allowed' : ''}`} onClick={instructExecute} disabled={!ins.assessment?.executable || ins.executing || ins.assessing || !online || U.kill_switch}>
+            {ins.executing ? 'Executing…' : 'Execute (re-checks first)'}
+          </button>
+        </div>
+        {ins.assessment && (
+          <dl className="mt-3 rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-2.5 space-y-1.5 text-xs">
+            {[
+              ['Brain verdict', `${ins.assessment.brain?.decision ?? '—'}${ins.assessment.brain?.review_available ? '' : ' (review unavailable)'}`],
+              ['Confidence / cross-checks', `${ins.assessment.brain?.confidence != null ? `${Math.round(ins.assessment.brain.confidence * 100)}%` : '—'} · ${ins.assessment.contradiction_status ?? '—'}`],
+              ['Regime', ins.assessment.regime ?? '—'],
+              ['Risk law', ins.assessment.risk?.approved ? `Approved · $${Number(ins.assessment.risk.size_usd).toFixed(2)} · stop $${Number(ins.assessment.risk.stop_price).toFixed(2)}` : `Refused — ${ins.assessment.risk?.reason ?? '—'}`],
+              ['Executable', ins.assessment.executable ? 'Yes' : 'No'],
+            ].map(([k, v]) => (
+              <div key={k} className="flex justify-between gap-3">
+                <dt className="text-slate-500 shrink-0">{k}</dt>
+                <dd className="font-bold text-slate-200 num text-right">{v}</dd>
+              </div>
+            ))}
+            {(ins.assessment.blocked_reasons || []).map((r) => (
+              <p key={r} className="text-[11px] text-rose-300">Blocked: {r}</p>
+            ))}
+            <p className="pt-1 text-[11px] leading-relaxed text-slate-400">{ins.assessment.brain?.rationale}</p>
+          </dl>
+        )}
+        {ins.message && <p className="mt-2 text-sm text-emerald-300">{ins.message}</p>}
+        {ins.error && <p className="mt-2 text-sm text-rose-300" role="alert">{ins.error}</p>}
+      </section>
       <div className="grid gap-5 lg:grid-cols-3">
         <section className={`${card} lg:col-span-2`}>
           <div className="flex flex-wrap items-center gap-2">
