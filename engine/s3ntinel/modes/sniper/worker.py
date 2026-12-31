@@ -1056,6 +1056,19 @@ def _run_research_pass(gems, now_epoch: float) -> None:
                                    for g in candidate_gems})
         except Exception:
             pass  # early feed is additive; governed gems still evaluated
+        # Phase 4 smart-money signals: refresh due wallet scores
+        # (900s cadence inside) and collect recent buys by
+        # candidate-tier wallets. Inert without a Helius key; any
+        # failure degrades to no signals (other sleeves unaffected).
+        smart_signals: dict = {}
+        if "copy_trade" in sleeves:
+            try:
+                from s3ntinel.modes.sniper.smartmoney import (
+                    recent_buy_signals, refresh_wallet_scores)
+                refresh_wallet_scores(now_epoch, journal_obj=journal)
+                smart_signals = recent_buy_signals(now_epoch)
+            except Exception:
+                smart_signals = {}
         for gem in candidate_gems:
             address = str(getattr(gem, "address", "") or "")
             if not address:
@@ -1071,6 +1084,10 @@ def _run_research_pass(gems, now_epoch: float) -> None:
             if getattr(gem, "is_honeypot", True) or risk >= 80:
                 continue
             candidate = DetectorCandidate.from_report(gem)
+            smart_sig = smart_signals.get(address)
+            if smart_sig:
+                candidate.smart_wallet_buy = True
+                candidate.smart_wallet_expectancy_sol = smart_sig.get("expectancy_sol")
             for detector, sleeve in list(sleeves.items()):
                 if sleeve.get("status") != "active":
                     continue
@@ -1108,6 +1125,9 @@ def _run_research_pass(gems, now_epoch: float) -> None:
                     "opened_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
                     "opened_ts": now_epoch,
                 }
+                if detector == "copy_trade" and smart_sig:
+                    pos["smart_wallet"] = smart_sig.get("wallet")
+                    pos["smart_wallet_expectancy_sol"] = smart_sig.get("expectancy_sol")
                 if not try_apply_shadow_entry(detector, address, pos):
                     continue
                 journal.log("SHADOW_ENTERED", {
@@ -1119,6 +1139,8 @@ def _run_research_pass(gems, now_epoch: float) -> None:
                     "paper_slippage_pct": round(slip, 4),
                     "paper_fee_pct": fee,
                     "slippage_source": "cpmm-model",
+                    "smart_wallet": pos.get("smart_wallet"),
+                    "smart_wallet_expectancy_sol": pos.get("smart_wallet_expectancy_sol"),
                 })
                 print(f"[worker research] shadow entry {detector} {getattr(gem, 'symbol', '')} "
                       f"${size_usd:.2f} slip {slip:.2f}%")

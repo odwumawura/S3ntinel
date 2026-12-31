@@ -73,11 +73,17 @@ class TestLedgerStateMachine(unittest.TestCase):
         self.assertEqual(st["sleeves"]["bonding_curve"]["positions"], {})
 
     def test_assessed_detectors_cannot_start_shadow(self):
-        for hid in ("momentum-trending", "copy-trade-smart-money"):
-            with self.assertRaises(ValueError) as ctx:
-                research.transition_hypothesis(hid, "start_shadow",
-                                               state_path=self.path)
-            self.assertEqual(str(ctx.exception), "detector_not_available")
+        # Momentum stays assessment-only (C3). copy_trade became
+        # detector-backed in Phase 4 (smartmoney.py signals), so its
+        # sleeve can now start — still shadow-only, still inert
+        # without a Helius key at the feed layer.
+        with self.assertRaises(ValueError) as ctx:
+            research.transition_hypothesis("momentum-trending", "start_shadow",
+                                           state_path=self.path)
+        self.assertEqual(str(ctx.exception), "detector_not_available")
+        hyp = research.transition_hypothesis("copy-trade-smart-money", "start_shadow",
+                                             state_path=self.path)
+        self.assertEqual(hyp["status"], "shadow_active")
 
     def test_second_hypothesis_same_detector_is_busy(self):
         research.transition_hypothesis("bonding-curve-solana", "start_shadow",
@@ -405,7 +411,7 @@ class TestResearchAPI(unittest.TestCase):
         ids = {h["id"] for h in body["research"]["hypotheses"]}
         self.assertIn("bonding-curve-solana", ids)
         self.assertEqual(body["research"]["available_detectors"],
-                         ["bonding_curve", "migration"])
+                         ["bonding_curve", "copy_trade", "migration"])
 
     def test_transition_flow_and_guards(self):
         code, body = self._request(

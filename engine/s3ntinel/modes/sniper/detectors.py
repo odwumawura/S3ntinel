@@ -16,9 +16,13 @@ the proven gates):
   with no independently measurable edge — double-counting, not
   discovery. Revisit if sleeve data ever shows a distinct
   momentum-shaped residue.
-- *copy_trade*: requires a wallet-activity feed (Helius/GMGN
-  keyed webhooks). No such feed is verified in S3ntinel; it stays
-  probe-gated under Phase E. Blocked, not ported.
+- *copy_trade* (Phase 4, ported after C3 assessment): a
+  candidate-tier smart-money wallet (smartmoney.py scoring —
+  realized expectancy after copy costs, dead bags as losses,
+  minimum round trips) bought this mint recently. The signal is
+  carried on the candidate (`smart_wallet_buy`); only the worker's
+  research pass sets it, from the key-gated Helius polling the
+  devwatch already uses. Inert without HELIUS_API_KEY.
 
 Detectors are pure functions over a DetectorCandidate. Unknown
 inputs (None / non-finite) make a candidate INELIGIBLE — the
@@ -45,6 +49,11 @@ class DetectorCandidate:
     sells_5m: int | None = None
     volume_5m_usd: float | None = None
     price_change_1h_pct: float | None = None
+    # Phase 4 copy-trade signal (set only by the worker research
+    # pass from smartmoney.recent_buy_signals — never from a scan
+    # report): a candidate-tier scored wallet bought this mint.
+    smart_wallet_buy: bool = False
+    smart_wallet_expectancy_sol: float | None = None
 
     @classmethod
     def from_report(cls, report) -> "DetectorCandidate":
@@ -162,12 +171,51 @@ def evaluate_migration(c: DetectorCandidate) -> tuple[bool, list[str], float]:
     return (len(r) == 0, r, fit)
 
 
+# Copy-trade (Phase 4): the wallet signal itself is the thesis —
+# a scored candidate wallet's recent buy — so the candidate gates
+# are the safety floor only (known size, micro-exitable pool, not
+# a falling knife). The learning question the sleeve answers is
+# whether *following scored wallets* beats costs, so the detector
+# deliberately does not re-impose bonding/migration shape gates.
+COPY_MIN_LIQUIDITY_USD = 2_500.0  # micro-exit floor (Phase 3 creations)
+
+
+def evaluate_copy_trade(c: DetectorCandidate) -> tuple[bool, list[str], float]:
+    """(eligible, reasons, fit 0..1) — Phase 4 smart-money mirror.
+
+    Eligible only with the worker-attached candidate-wallet buy
+    signal plus a known, micro-exitable market. Unknown inputs
+    make it ineligible (detector ethos): no signal, no entry.
+    """
+    if c.chain.lower() != "solana":
+        return False, ["not a Solana token"], 0.0
+    r: list[str] = []
+    if not c.smart_wallet_buy:
+        r.append("no candidate smart-wallet buy signal")
+    if _missing(r, {"market cap": c.market_cap_usd,
+                    "liquidity": c.liquidity_usd,
+                    "price_change_1h": c.price_change_1h_pct}):
+        return False, r, 0.0
+    if c.liquidity_usd < COPY_MIN_LIQUIDITY_USD:
+        r.append(f"liq ${c.liquidity_usd:,.0f} < min (micro-exit floor)")
+    if c.price_change_1h_pct < MAX_1H_DRAWDOWN_PCT:
+        r.append(f"1h {c.price_change_1h_pct:+.1f}% below {MAX_1H_DRAWDOWN_PCT:.0f}% "
+                 f"(falling knife)")
+    exp_sol = c.smart_wallet_expectancy_sol
+    if exp_sol is None or not math.isfinite(float(exp_sol)):
+        fit = 0.5
+    else:
+        fit = min(1.0, max(0.0, 0.5 + float(exp_sol) * 2.0))
+    return (len(r) == 0, r, fit)
+
+
 # Detector-backed sleeves the research plane can actually run.
-# Everything else (momentum, copy_trade — see module docstring) is
+# Everything else (momentum — see module docstring) is
 # ledger-recorded assessment only; start_shadow rejects it.
 DETECTORS: dict[str, Callable[[DetectorCandidate], tuple[bool, list[str], float]]] = {
     "bonding_curve": evaluate_bonding_curve,
     "migration": evaluate_migration,
+    "copy_trade": evaluate_copy_trade,
 }
 
 

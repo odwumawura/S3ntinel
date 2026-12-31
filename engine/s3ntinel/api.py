@@ -759,6 +759,27 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                 self.wfile.write(json.dumps(
                     {"available": False, "error_type": type(e).__name__}).encode("utf-8"))
 
+        elif self.path == "/api/smartmoney/status":
+            # Smart-money tracker (Phase 4): owner wallet watchlist +
+            # last persisted scores. `available` = the Helius feed is
+            # configured; without a key the tracker is inert but the
+            # watchlist still lists (fail-soft, never invented scores).
+            try:
+                from s3ntinel.modes.sniper.devwatch import helius_enabled
+                from s3ntinel.modes.sniper.smartmoney import list_wallets
+                self._set_headers(200)
+                self.wfile.write(json.dumps({
+                    "available": True,
+                    "helius_enabled": bool(helius_enabled()),
+                    "wallets": list_wallets(),
+                    **_mode_echo(),
+                }).encode("utf-8"))
+            except Exception as e:
+                self._set_headers(200)
+                self.wfile.write(json.dumps(
+                    {"available": False, "wallets": [],
+                     "error_type": type(e).__name__}).encode("utf-8"))
+
         elif self.path == "/api/futures/status":
             # Futures paper (D1): venue snapshots (OKX primary,
             # Bitget failover) + open-position views + funding-
@@ -2323,6 +2344,53 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
             self._set_headers(200)
             self.wfile.write(json.dumps({
                 "status": "success", **payload}).encode("utf-8"))
+
+        elif self.path == "/api/smartmoney/wallets":
+            # Watchlist mutation (Phase 4): add/remove a tracked
+            # wallet. State-first under the mutation lock, journal
+            # after success (C3 law). Adding a wallet starts no
+            # copying — scoring runs on the worker cadence and the
+            # copy-trade sleeve is the owner's separate start.
+            _length = _clamped_content_length(self.headers)
+            try:
+                _body = json.loads(self.rfile.read(_length).decode("utf-8")) if _length > 0 else {}
+            except Exception:
+                self._set_headers(400)
+                self.wfile.write(json.dumps({"status": "error", "error": "invalid_json", **_mode_echo()}).encode("utf-8"))
+                return
+            if not isinstance(_body, dict):
+                _body = {}
+            _action = str(_body.get("action") or "").strip().lower()
+            with _STATE_MUTATION_LOCK:
+                try:
+                    from s3ntinel.modes.sniper.smartmoney import (
+                        add_wallet, list_wallets, remove_wallet)
+                    if _action == "add":
+                        _row = add_wallet(_body.get("address"), _body.get("label"))
+                        _changed = True
+                    elif _action == "remove":
+                        _changed = remove_wallet(_body.get("address"))
+                        _row = None
+                    else:
+                        raise ValueError("unknown_action")
+                except ValueError as ve:
+                    self._set_headers(400)
+                    self.wfile.write(json.dumps({"status": "error", "error": str(ve), **_mode_echo()}).encode("utf-8"))
+                    return
+                except Exception as e:
+                    self._set_headers(500)
+                    self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+                    return
+                if _action == "add" or _changed:
+                    journal.log(
+                        "SMARTMONEY_WALLET_ADDED" if _action == "add" else "SMARTMONEY_WALLET_REMOVED",
+                        {"wallet": str(_body.get("address") or ""),
+                         "label": str(_body.get("label") or "")[:40] or None})
+                self._set_headers(200)
+                self.wfile.write(json.dumps({
+                    "status": "success", "changed": bool(_changed),
+                    "wallet": _row, "wallets": list_wallets(),
+                    **_mode_echo()}).encode("utf-8"))
 
         elif self.path == "/api/notifications/read":
             try:

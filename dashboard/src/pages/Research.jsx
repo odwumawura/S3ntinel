@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Check, FlaskConical, Pause, Play, Plus, RefreshCw, Skull, X } from 'lucide-react';
+import { Check, FlaskConical, Pause, Play, Plus, RefreshCw, Skull, Wallet, X } from 'lucide-react';
 import { api, errText } from '../api';
-import { money } from '../utils/format';
+import { money, shortAddr } from '../utils/format';
 import { btnGhost, btnPrimary, chip } from '../components/ui';
 
 /* Research Plane (C3, vision §13.3/§9): the hypothesis ledger +
@@ -24,6 +24,19 @@ function signedUsd(v) {
   if (v == null || Number.isNaN(Number(v))) return '—';
   const n = Number(v);
   return `${n > 0 ? '+' : ''}${money(n)}`;
+}
+
+const TIER_META = {
+  candidate: { label: 'Candidate — buys mirrored in shadow', cls: 'border-emerald-700 text-emerald-300' },
+  insufficient_evidence: { label: 'Insufficient evidence (<20 closed trades)', cls: 'border-slate-600 text-slate-300' },
+  unproven_dead_bags: { label: 'Unproven — dead bags eat the profit', cls: 'border-amber-700 text-amber-300' },
+  negative: { label: 'Negative expectancy', cls: 'border-rose-800 text-rose-400' },
+};
+
+function signedSol(v) {
+  if (v == null || Number.isNaN(Number(v))) return '—';
+  const n = Number(v);
+  return `${n > 0 ? '+' : ''}${n.toFixed(4)} SOL`;
 }
 
 function actionsFor(hyp) {
@@ -58,6 +71,13 @@ export default function ResearchPage({ notify }) {
   const [statement, setStatement] = useState('');
   const [detector, setDetector] = useState('');
   const [creating, setCreating] = useState(false);
+  /* Smart-money watchlist (Phase 4): candidate-tier wallets' buys
+     feed the copy_trade shadow sleeve above. Scores persist
+     engine-side and refresh on the worker cadence. */
+  const [sm, setSm] = useState({ phase: 'loading', heliusEnabled: false, wallets: [] });
+  const [walletAddr, setWalletAddr] = useState('');
+  const [walletLabel, setWalletLabel] = useState('');
+  const [smBusy, setSmBusy] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -73,6 +93,36 @@ export default function ResearchPage({ notify }) {
   }, []);
 
   useEffect(() => { load(); }, [load]);
+
+  const loadSm = useCallback(async () => {
+    try {
+      const res = await api.smartMoneyStatus();
+      setSm({
+        phase: 'ready',
+        heliusEnabled: !!res.helius_enabled,
+        wallets: Array.isArray(res.wallets) ? res.wallets : [],
+      });
+    } catch {
+      setSm(prev => ({ ...prev, phase: 'error' }));
+    }
+  }, []);
+
+  useEffect(() => { loadSm(); }, [loadSm]);
+
+  const mutateWallet = async (action, address, label) => {
+    setSmBusy(true);
+    try {
+      const res = await api.smartMoneyWallets(action, address, label || undefined);
+      if (Array.isArray(res.wallets)) setSm(prev => ({ ...prev, phase: 'ready', wallets: res.wallets }));
+      notify(action === 'add' ? 'Wallet tracked — first score lands on the next worker refresh.' : 'Wallet removed from tracking.');
+      if (action === 'add') { setWalletAddr(''); setWalletLabel(''); }
+      await loadSm();
+    } catch (e) {
+      notify(errText(e, 'Wallet update failed.'));
+    } finally {
+      setSmBusy(false);
+    }
+  };
 
   const transition = async (hyp, action) => {
     setBusyId(`${hyp.id}:${action}`);
@@ -210,6 +260,77 @@ export default function ResearchPage({ notify }) {
         })}
       </section>
 
+      <section aria-label="Smart-money watchlist" className="rounded-3xl border border-slate-800 bg-slate-900/80 p-4">
+        <div className="flex items-center gap-2">
+          <Wallet className="w-4 h-4 text-emerald-300" aria-hidden />
+          <h3 className="font-bold text-slate-100">Smart-money watchlist</h3>
+          <span className={`${chip} ${sm.heliusEnabled ? 'border-emerald-700 text-emerald-300' : 'border-amber-700 text-amber-300'}`}>
+            {sm.heliusEnabled ? 'Helius feed on' : 'Helius key not set — inert'}
+          </span>
+        </div>
+        <p className="mt-1 text-xs leading-relaxed text-slate-500">
+          Paste a Solana wallet to score its realized trading (FIFO fills, 3.5% copy-cost haircut,
+          dead bags counted as full losses, 20+ closed trades required). Only <b>candidate</b>-tier
+          wallets&apos; recent buys feed the copy_trade shadow sleeve — start that sleeve above and
+          this stays evidence-only: nothing here trades your governed lanes.
+        </p>
+        <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+          <input
+            value={walletAddr}
+            onChange={(e) => setWalletAddr(e.target.value)}
+            placeholder="Solana wallet address…"
+            aria-label="Wallet address to track"
+            className="min-h-[44px] flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm text-slate-100 placeholder:text-slate-600 num"
+          />
+          <input
+            value={walletLabel}
+            onChange={(e) => setWalletLabel(e.target.value)}
+            placeholder="Label (optional)"
+            aria-label="Wallet label"
+            className="min-h-[44px] sm:max-w-[180px] rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm text-slate-100 placeholder:text-slate-600"
+          />
+          <button
+            onClick={() => walletAddr.trim() && mutateWallet('add', walletAddr.trim(), walletLabel.trim())}
+            disabled={smBusy || !walletAddr.trim()}
+            className={`${btnPrimary} px-4 disabled:opacity-50`}
+          >
+            <Plus className="w-4 h-4" aria-hidden /> Track
+          </button>
+        </div>
+        {sm.phase === 'loading' && <p className="mt-3 text-xs text-slate-500">Loading watchlist…</p>}
+        {sm.phase === 'error' && <p className="mt-3 text-xs text-rose-300">Watchlist unavailable — engine unreachable?</p>}
+        {sm.phase === 'ready' && sm.wallets.length === 0 && (
+          <p className="mt-3 text-xs text-slate-500">No wallets tracked yet. Add one and its first score lands within one worker refresh cycle (when the Helius key is set).</p>
+        )}
+        <div className="mt-3 space-y-2">
+          {sm.wallets.map((w) => {
+            const s = w.last_score || {};
+            const tm = TIER_META[s.tier] || { label: w.last_error ? `Score failed: ${w.last_error}` : 'Not scored yet', cls: 'border-slate-700 text-slate-300' };
+            return (
+              <div key={w.address} className="flex flex-wrap items-center gap-2 rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-2.5">
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-slate-100 num truncate">
+                    {w.label ? `${w.label} · ` : ''}{shortAddr(w.address)}
+                  </p>
+                  <p className="text-[11px] text-slate-500 num">
+                    {s.tier ? `${s.closed_trades ?? 0} closed · expectancy ${signedSol(s.expectancy_sol)} · adjusted ${signedSol(s.adjusted_expectancy_sol)} · dead bags ${s.dead_bag_cost_sol != null ? `${Number(s.dead_bag_cost_sol).toFixed(4)} SOL` : '—'}` : (w.last_error ? `last scoring failed (${w.last_error})` : 'awaiting first score')}
+                  </p>
+                </div>
+                <span className={`${chip} ${tm.cls} ml-auto`}>{tm.label}</span>
+                <button
+                  onClick={() => mutateWallet('remove', w.address)}
+                  disabled={smBusy}
+                  aria-label={`Stop tracking ${w.label || shortAddr(w.address)}`}
+                  className="min-h-[40px] px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-rose-300 text-xs font-bold"
+                >
+                  <X className="w-4 h-4" aria-hidden />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
       <section aria-label="Add hypothesis" className="rounded-3xl border border-slate-800 bg-slate-900/80 p-4">
         <h3 className="font-bold text-slate-100">Add a hypothesis</h3>
         <p className="mt-1 text-xs text-slate-500">
@@ -232,7 +353,7 @@ export default function ResearchPage({ notify }) {
             <option value="bonding_curve">bonding_curve</option>
             <option value="migration">migration</option>
             <option value="momentum">momentum (assessment)</option>
-            <option value="copy_trade">copy_trade (assessment)</option>
+            <option value="copy_trade">copy_trade (smart-money)</option>
           </select>
           <button onClick={create} disabled={creating} className={`${btnPrimary} px-4`}>
             <Plus className="w-4 h-4" aria-hidden /> Add

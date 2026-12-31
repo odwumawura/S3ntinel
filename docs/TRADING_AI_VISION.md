@@ -1456,3 +1456,22 @@ Settings; approve token/response/journal now name the capped
 amount that actually fills (requested kept alongside). Existing
 closed meme PnL self-heals from the journal on deploy.
 test_paper_portfolio.py (8) + approve-cap test; suite 621 OK.
+
+### Meme Phase 4 built: smart-money scoring + shadow copy (2026-12-31)
+
+smartmoney.py: owner-watchlisted Solana wallets scored from the
+existing key-gated Helius feed — FIFO realized PnL (SOL) after a
+3.5% copy-cost haircut, dead bags deducted in full in the adjusted
+expectancy gating the tier (candidate needs >=20 closed round
+trips and adjusted expectancy > 0). Unknown legs skipped, never
+guessed; inert without HELIUS_API_KEY. Worker research pass
+refreshes scores (900s cadence, tier-change journals) and flags
+recent candidate-wallet buys onto candidates; copy_trade detector
+registered (hypothesis startable on the Research page, shadow
+only, §12 gates govern any promotion; copy entries journal wallet
++ expectancy). Research-page watchlist panel + /api/smartmoney
+status/wallets endpoints. Auto-harvest of wallets from holder
+sets deferred (needs holder-graph probe; uncritical harvesting
+would copy insiders). test_smartmoney.py (13) + research ledger
+tests updated (copy_trade now available; momentum still
+assessment-only). Suite 636 OK.

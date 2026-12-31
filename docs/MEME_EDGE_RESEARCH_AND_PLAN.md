@@ -142,7 +142,7 @@ raises them on evidence; Mem3rade untouched; one PR per slice.
 | Laddered exits | 2× principal → scale 3–10× → trail | Ladder v2 (Phase 1): 50% @2×, 10% @5×, 10% @10×, final 30% trails 20% band; −25% hard stop pre-arm | **Have** (Phase 1) |
 | Time stop | Exit stagnant/decaying coins | None — exits are price-driven only | **Missing** → Phase 5 candidate |
 | Dev-dump defense | Watch creator/insider sells | C4 watch-wallet advisory (Telegram + journal, never auto-exit) | **Have** (advisory) |
-| Smart-money signals | Follow persistent winners | Wallet-tracking infra exists (devwatch); no copy evaluation | **Missing** → Phase 4 |
+| Smart-money signals | Follow persistent winners | Phase 4 tracker: scored owner watchlist (dead-bag-adjusted expectancy), candidate buys mirrored into copy_trade shadow sleeve | **Have** (shadow evidence accumulating); auto-harvest deferred |
 | Evidence loop | Measure expectancy after costs | Meme gate report (expectancy-first), research-plane shadow sleeves, journaled law stamps | **Have** |
 
 Also fixed in Phase 1 audit: at exactly 2×, haircut proceeds can
@@ -234,18 +234,41 @@ unchanged, so no honest bundle signal exists yet. Revisit when
 a holder-graph source is probed (Phase 4 wallet work may
 provide it).
 
-### Phase 4 — Smart-money shadow evidence
+### Phase 4 — Smart-money shadow evidence ✅ Built (tracker + shadow copy)
 
 **Goal:** learn from wallets with *persistent realized* profit
 before copying anything.
 
-Build list:
-- Wallet tracker scoring realized expectancy after fees
-  (minimum trade count, survivorship-aware: dead bags count as
-  losses — the Bitquery "unsold = worthless" convention [5]).
-- Shadow-copy their buys into research sleeves; periodic report:
-  do their entries precede our wins?
-- Promotion to any governed use only through the §12 gates.
+Built (`modes/sniper/smartmoney.py`):
+- **Wallet tracker + scoring**: owner-watchlisted Solana wallets
+  (Research page panel, engine-side store) scored from Helius
+  history reusing the devwatch feed — FIFO-matched realized PnL
+  in SOL after a 3.5% copy-cost haircut, ≥20 closed round trips
+  before any tier verdict, **dead bags deducted in full** in the
+  adjusted expectancy the tier gate runs on (Bitquery "unsold =
+  worthless" convention [5]). Tiers: candidate /
+  unproven_dead_bags / negative / insufficient_evidence. Unknown
+  legs (no legible swap SOL leg, failed txs, ambiguous multi-mint
+  swaps) are skipped, never guessed; no Helius key ⇒ inert.
+- **Shadow-copy**: recent buys (30m window) by candidate-tier
+  wallets flag matching candidates in the worker research pass;
+  the `copy_trade` detector (now registered; hypothesis
+  startable from the Research page) admits them behind the usual
+  research hard floors. Copy entries journal the wallet + its
+  expectancy as evidence. Sleeve results answer "do their
+  entries precede our wins?" with the standard kill/graduate
+  rules.
+- Promotion to any governed use only through the §12 gates —
+  nothing here touches governed lanes.
+
+Deferred honestly: **auto-harvest** of candidate wallets from
+successful tokens' holder sets (v1 sourcing is the owner's
+watchlist — copying insiders/top holders uncritically would be
+adverse selection, so harvest waits until scoring proves out on
+seeded wallets). Bundle-proxy still deferred (no holder graph);
+a harvest slice would need that probe first. Helius payload
+shapes are parsed defensively from the same fields devwatch
+already relies on; live-key verification happens on Render.
 
 ### Phase 5 (candidate) — Time stop
 

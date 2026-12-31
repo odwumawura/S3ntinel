@@ -103,9 +103,12 @@ SEED_HYPOTHESES: list[dict[str, str]] = [
         "id": "copy-trade-smart-money",
         "statement": "Mirroring tracked smart-money wallet buys outperforms after costs.",
         "detector": "copy_trade",
-        "note": ("ASSESSMENT (C3): blocked — requires a wallet-activity "
-                 "feed (Helius/GMGN keyed webhooks); none verified in "
-                 "S3ntinel. Probe-gated under Phase E. Not ported."),
+        "note": ("Phase 4 (built): mirrors buys by candidate-tier "
+                 "scored wallets (smartmoney.py — realized expectancy "
+                 "after copy costs, dead bags as losses, >=20 closed "
+                 "round trips) via the key-gated Helius polling "
+                 "feed; inert without HELIUS_API_KEY. Shadow only — "
+                 "governed use stays behind the §12 gates."),
     },
 ]
 
