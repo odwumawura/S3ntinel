@@ -148,10 +148,12 @@ def build_meme_gate_report(entries: list[dict[str, Any]], *, now: float | None =
         ]
         return base
 
-    # Season evidence (B2, tagged season=true) never counts toward
+    # Season evidence (B2, tagged season=true) and Research Plane
+    # shadow evidence (C3, tagged shadow_sleeve) never count toward
     # the human-approved meme gate — approvals/opens/exits alike.
     window = [(ts, e) for ts, e in stamped
-              if ts >= epoch_ts and not e.get("season")]
+              if ts >= epoch_ts and not e.get("season")
+              and not e.get("shadow_sleeve")]
     approvals = sum(1 for _, e in window if e.get("event") == "MEME_APPROVAL_GRANTED")
     opens = sum(1 for _, e in window if e.get("event") == "MOONBAG_SNIPE_OPENED")
     half_sales = sum(1 for _, e in window if e.get("event") == "MOONBAG_CAPITAL_RECOVERED")

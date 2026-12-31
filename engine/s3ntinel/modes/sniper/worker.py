@@ -767,6 +767,198 @@ def _update_active_moonbag() -> None:
         print(f"[worker moonbag error] {type(e).__name__}: {e}")
 
 
+_RESEARCH_MIN_INTERVAL_SECONDS = 60.0
+_research_last_run_at = 0.0
+
+
+def _run_research_pass(gems, now_epoch: float) -> None:
+    """Research Plane tick (C3, vision §13.3/§9): Explorer shadow
+    sleeves ride the discovery cycle regardless of operating mode.
+
+    Order per pass: exits for open shadow positions (fresh scan
+    price/liquidity, CPMM costs both ways) → kill/graduate
+    evaluation from journal stats → detector entries from this
+    cycle's gems. A sleeve killed this pass force-closes its
+    remaining positions on the NEXT pass (<=60s). Shadow activity
+    is log-only (Research Plane output is evidence, not alerts),
+    never touches the governed moonbag slot or approval tokens,
+    and every failure skips the pass — research must never break
+    the governed loop. Throttled to 60s.
+    """
+    global _research_last_run_at
+    if now_epoch - _research_last_run_at < _RESEARCH_MIN_INTERVAL_SECONDS:
+        return
+    _research_last_run_at = now_epoch
+    try:
+        import math as _math
+        from s3ntinel.execution.journal import ExecutionJournal
+        from s3ntinel.execution.research import (
+            MAX_OPEN_PER_SLEEVE,
+            auto_kill_sleeve,
+            evaluate_sleeve_health,
+            get_research_state,
+            is_graduate_candidate,
+            mark_graduate_candidate,
+            save_research_state,
+            shadow_entry_costs,
+            shadow_exit_decision,
+            shadow_exit_proceeds,
+            sleeve_stats,
+        )
+        from s3ntinel.modes.sniper.detectors import DETECTORS, DetectorCandidate
+        from s3ntinel.modes.sniper.gate import read_journal_entries
+
+        state = get_research_state()
+        sleeves = state.get("sleeves") or {}
+        hypotheses = state.get("hypotheses") or {}
+        if not sleeves:
+            return
+        journal = ExecutionJournal()
+        changed = False
+
+        # 1) Exits (active sleeves and killed sleeves with stragglers).
+        for detector, sleeve in list(sleeves.items()):
+            positions = sleeve.get("positions") or {}
+            for address, pos in list(positions.items()):
+                try:
+                    report = scan_onchain_token(address)
+                    price = float(getattr(report, "price_usd", 0) or 0)
+                except Exception:
+                    continue  # no verified price ⇒ no exit decision
+                if price <= 0 or not _math.isfinite(price):
+                    continue
+                should, reason = shadow_exit_decision(pos, price, now_epoch)
+                if sleeve.get("status") == "killed" and not should:
+                    should, reason = True, "sleeve_killed_close"
+                if not should:
+                    continue
+                proceeds, slip = shadow_exit_proceeds(
+                    pos, price, getattr(report, "liquidity_usd", None))
+                size_usd = float(pos.get("size_usd") or 0)
+                journal.log("SHADOW_EXITED", {
+                    "shadow_sleeve": detector,
+                    "hypothesis_id": pos.get("hypothesis_id"),
+                    "detector": detector,
+                    "token": pos.get("symbol"), "address": address,
+                    "size_usd": size_usd,
+                    "entry_price_usd": pos.get("entry_price_usd"),
+                    "exit_price_usd": price,
+                    "tokens": pos.get("tokens"),
+                    "proceeds_usd": round(proceeds, 2),
+                    "net_profit_usd": round(proceeds - size_usd, 2),
+                    "paper_slippage_pct": round(slip, 4),
+                    "exit_reason": reason,
+                })
+                del positions[address]
+                changed = True
+                print(f"[worker research] shadow exit {detector} {pos.get('symbol')} "
+                      f"({reason}) net ${proceeds - size_usd:+.2f}")
+
+        # 2) Kill / graduate evaluation from journal-derived stats.
+        entries, _corrupt = read_journal_entries()
+        for detector, sleeve in list(sleeves.items()):
+            hyp = hypotheses.get(sleeve.get("hypothesis_id") or "")
+            if hyp is None:
+                continue
+            stats = sleeve_stats(entries, detector)
+            if sleeve.get("status") != "killed":
+                kill_reason = evaluate_sleeve_health(stats)
+                if kill_reason:
+                    auto_kill_sleeve(state, hyp, sleeve, kill_reason)
+                    journal.log("RESEARCH_SLEEVE_KILLED", {
+                        "shadow_sleeve": detector,
+                        "hypothesis_id": hyp["id"], "detector": detector,
+                        "reason": kill_reason, "stats": stats,
+                    })
+                    changed = True
+                    print(f"[worker research] sleeve KILLED {detector}: {kill_reason} "
+                          f"(equity ${stats['equity_usd']:.2f}, trades {stats['closed_trades']})")
+                    continue
+            if hyp.get("status") == "shadow_active" and is_graduate_candidate(stats):
+                mark_graduate_candidate(
+                    state, hyp,
+                    f"closed={stats['closed_trades']} expectancy={stats['expectancy_usd']}")
+                journal.log("RESEARCH_HYPOTHESIS_TRANSITIONED", {
+                    "shadow_sleeve": detector,
+                    "hypothesis_id": hyp["id"], "detector": detector,
+                    "from_status": "shadow_active",
+                    "to_status": "graduate_candidate",
+                    "action": "graduate_candidate", "actor": "system",
+                })
+                changed = True
+                print(f"[worker research] {detector} is a graduate candidate "
+                      f"(expectancy ${stats['expectancy_usd']:+.2f} over {stats['closed_trades']} trades)")
+
+        # 3) Entries from this cycle's discovery gems.
+        for gem in gems or []:
+            address = str(getattr(gem, "address", "") or "")
+            if not address:
+                continue
+            # Hard floors (§9): verified non-toxic + known price only.
+            try:
+                price = float(getattr(gem, "price_usd", 0) or 0)
+                risk = int(getattr(gem, "risk_score", 100) or 100)
+            except (TypeError, ValueError):
+                continue
+            if price <= 0 or not _math.isfinite(price):
+                continue
+            if getattr(gem, "is_honeypot", True) or risk >= 80:
+                continue
+            candidate = DetectorCandidate.from_report(gem)
+            for detector, sleeve in list(sleeves.items()):
+                if sleeve.get("status") != "active":
+                    continue
+                hyp = hypotheses.get(sleeve.get("hypothesis_id") or "")
+                if hyp is None or hyp.get("status") != "shadow_active":
+                    continue
+                positions = sleeve.setdefault("positions", {})
+                if address in positions or len(positions) >= MAX_OPEN_PER_SLEEVE:
+                    continue
+                fn = DETECTORS.get(detector)
+                if fn is None:
+                    continue
+                eligible, _reasons, _fit = fn(candidate)
+                if not eligible:
+                    continue
+                size_usd = float(sleeve.get("trade_usd") or 10.0)
+                slip, fee = shadow_entry_costs(size_usd, getattr(gem, "liquidity_usd", None))
+                eff_price = price * (1.0 + slip / 100.0)
+                tokens = (size_usd * (1.0 - fee / 100.0)) / eff_price if eff_price > 0 else 0.0
+                if not (_math.isfinite(tokens) and tokens > 0):
+                    continue
+                positions[address] = {
+                    "address": address,
+                    "symbol": getattr(gem, "symbol", ""),
+                    "name": getattr(gem, "name", ""),
+                    "tokens": tokens,
+                    "entry_price_usd": eff_price,
+                    "raw_price_usd": price,
+                    "size_usd": size_usd,
+                    "slippage_pct": slip, "fee_pct": fee,
+                    "hypothesis_id": hyp["id"],
+                    "opened_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
+                    "opened_ts": now_epoch,
+                }
+                journal.log("SHADOW_ENTERED", {
+                    "shadow_sleeve": detector,
+                    "hypothesis_id": hyp["id"], "detector": detector,
+                    "token": getattr(gem, "symbol", ""), "address": address,
+                    "size_usd": size_usd, "entry_price_usd": eff_price,
+                    "raw_price_usd": price, "tokens": tokens,
+                    "paper_slippage_pct": round(slip, 4),
+                    "paper_fee_pct": fee,
+                    "slippage_source": "cpmm-model",
+                })
+                changed = True
+                print(f"[worker research] shadow entry {detector} {getattr(gem, 'symbol', '')} "
+                      f"${size_usd:.2f} slip {slip:.2f}%")
+
+        if changed:
+            save_research_state(state)
+    except Exception as e:
+        print(f"[worker research error] {type(e).__name__}: {e}")
+
+
 def run_continuous_meme_worker(
     poll_interval_seconds: int = DEFAULT_POLL_INTERVAL_SECONDS,
     registry=None,
@@ -938,6 +1130,7 @@ def run_continuous_meme_worker(
 
             _run_tracking_pass(registry, dispatcher, execution_mode, now_epoch)
             _update_active_moonbag()
+            _run_research_pass(gems, now_epoch)
 
             if cycle_count % 20 == 0:
                 try:

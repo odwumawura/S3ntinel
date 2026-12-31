@@ -71,6 +71,9 @@ export const api = {
   seasonStatus: () => get('/api/season/status'),
   seasonStart: () => post('/api/season/start', {}),
   seasonEnd: () => post('/api/season/end', {}),
+  researchStatus: () => get('/api/research/status'),
+  researchCreateHypothesis: (statement, detector) => post('/api/research/hypothesis', { statement, detector }),
+  researchTransition: (id, action) => post('/api/research/hypothesis/transition', { id, action }),
 
   sniperScan: (address) => post('/api/sniper/scan', { address }),
   sniperApprove: (address, amount_usd) => post('/api/sniper/approve', { address, amount_usd }),

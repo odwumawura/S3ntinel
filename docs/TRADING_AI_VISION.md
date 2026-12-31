@@ -488,6 +488,27 @@ market speed from day one.
   haircut; zero/non-finite token estimates now block at prepare;
   NaN liquidity filtered from the API prep payload. +7 tests;
   suite 396 OK.
+- **2026-12-31 (night):** owner says go for the next slice. **C3
+  hypothesis ledger + dual engines shipped** (§13.3/§9/§14):
+  `execution/research.py` — seeded ledger (bonding-curve,
+  migration, momentum, copy-trade) with owner adopt/reject/pause/
+  kill transitions, journal changelog, no-self-apply (adoption
+  never touches governed lanes; test-pinned); Explorer Engine B
+  shadow sleeves ($1,000 virtual, $10/trade, TP +100%/SL −30%/4h,
+  CPMM costs both ways) with slice-set kill rules (−25% peak
+  drawdown, −$250, ≥20 trades expectancy ≤ 0) and graduate
+  candidates at ≥50 trades expectancy > 0. Mem3rade's
+  bonding-curve/migration detectors ported pure in
+  `modes/sniper/detectors.py` (unknown inputs ineligible) fed by
+  new scanner micro-data (5m buys/sells/volume, 1h change, pair
+  age). Momentum assessed-not-ported (existing discovery already
+  covers it — would double-count); copy-trade blocked (no wallet
+  feed, Phase E probe-gated) — both recorded as ledger hypotheses
+  with `start_shadow` refused. Worker research pass (60s throttle,
+  log-only) rides the discovery cycle; shadow rows stamped
+  `shadow_sleeve` and excluded from wallet/gate/Reflection exactly
+  like season rows. Research dashboard page + status/create/
+  transition endpoints live. 42 new tests; suite 438 OK.
 
 This doc is the living Trading-AI plan until the owner declares it
 frozen and green-lights build slices (§8 order, §9 sequencing).

@@ -22,8 +22,8 @@ def summarize_journal(entries: list[dict[str, Any]]) -> dict[str, Any]:
     pnls: list[float] = []
     pnl_rs: list[float] = []
     for e in entries:
-        if e.get("season"):
-            continue  # season evidence never pollutes trading stats
+        if e.get("season") or e.get("shadow_sleeve"):
+            continue  # season/shadow evidence never pollutes trading stats
         if e.get("event") != "POSITION_CLOSED":
             continue
         data = e.get("data") or {}
@@ -86,8 +86,8 @@ def merge_journal_summary(base: dict[str, Any], entries: list[dict[str, Any]]) -
     for e in entries:
         if not isinstance(e, dict):
             continue
-        if e.get("season"):
-            continue  # season evidence excluded from wallet/gate stats
+        if e.get("season") or e.get("shadow_sleeve"):
+            continue  # season/shadow evidence excluded from wallet/gate stats
         ev = e.get("event")
         data = e.get("data") or {}
         if ev == "POSITION_CLOSED" and isinstance(data.get("pnl_usd"), (int, float)):
@@ -137,6 +137,12 @@ class ExecutionJournal:
             "operating_mode": operating_mode,
             "season": bool(_stamp.get("season")),
             "season_day": _stamp.get("season_day"),
+            # Research Plane stamp (C3): hoisted top-level like
+            # `season` so wallet/gate/Reflection exclusions stay
+            # one-key checks. Shadow evidence never counts as
+            # governed-lane performance.
+            "shadow_sleeve": (data.get("shadow_sleeve")
+                              if isinstance(data, dict) else None),
             "data": data,
         }
         with open(self.path, "a", encoding="utf-8") as f:
