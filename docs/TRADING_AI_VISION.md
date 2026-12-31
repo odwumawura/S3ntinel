@@ -459,6 +459,22 @@ market speed from day one.
   cards), unknown ⇒ blocked per law. Mechanisms absorbed from
   Mem3rade (donor untouched). 20 new tests; suite 362 OK.
   Slippage-realism quotes stay C2 at the next epoch boundary.
+- **2026-12-31 (night):** owner says go for the next slice. **C2
+  slippage realism shipped** (§13.2): the flat 2.5% + 1% meme
+  haircut is replaced by Mem3rade's liquidity-aware model — exact-
+  size Jupiter route impact when quotable (Solana; fee inside the
+  route, so none charged again), else the CPMM estimate
+  (0.3% overhead + 1.5× size/(liquidity/2) impact, clamp 0.1–50%),
+  else the legacy flat fallback when liquidity is unknown.
+  Per-position entry costs are stored and charged on exits
+  (positions stored before C2 keep the flat defaults). **Epoch
+  boundary (flagged in §13.2, applied here):** meme-gate evidence
+  before this slice was recorded under flat costs; evidence after
+  carries `slippage_model=c2-liquidity-aware` on entry/exit journal
+  rows — pre/post rows are not like-for-like and gate analyses must
+  slice on the stamp. Listing and majors paper lanes unchanged.
+  23 new tests (estimator math/clamps, quote resolution, stored-
+  cost exits, legacy compat); suite 389 OK.
 
 This doc is the living Trading-AI plan until the owner declares it
 frozen and green-lights build slices (§8 order, §9 sequencing).

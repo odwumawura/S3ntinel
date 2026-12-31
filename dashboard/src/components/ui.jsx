@@ -103,7 +103,7 @@ const GLOSSARY = {
   shakedown: 'Shakedown: the first 7 days after the meme gate clock starts, proving the paper process works before evidence counts.',
   expectancy: 'Expectancy: average profit per trade after fees and slippage. Above $0 the edge survives costs; below, it does not.',
   notional: 'Notional: the full dollar value of the position (size × price) — different from the cash you would actually lose at the stop.',
-  slippage: 'Slippage: the gap between the price you expect and the price you get. Meme paper trades assume 2.5% slippage + 1% fees, always.',
+  slippage: 'Slippage: the gap between the price you expect and the price you get. Meme paper trades price it from the actual pool — Jupiter route impact for the exact trade size when quotable, otherwise a liquidity-aware estimate scaled to trade size vs pool depth (thin pools cost more).',
 };
 
 export function GlossaryTerm({ term, children }) {

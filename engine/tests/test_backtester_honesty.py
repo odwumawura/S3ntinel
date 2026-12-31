@@ -97,36 +97,56 @@ class TestJournalSummary(unittest.TestCase):
 
 
 class TestMemePaperHaircut(unittest.TestCase):
-    def _report(self):
+    def _report(self, liquidity_usd=100000.0):
         from s3ntinel.modes.sniper.scanner import TokenAuditReport
         return TokenAuditReport(
             address="TestMint111111111111111111111111111111111",
             name="Haircut Token", symbol="HAIR", chain="solana",
-            price_usd=2.0, liquidity_usd=100000.0, fdv_usd=2000000.0,
+            price_usd=2.0, liquidity_usd=liquidity_usd, fdv_usd=2000000.0,
             volume_24h_usd=50000.0, pair_address="pair1", dex_id="raydium",
             risk_score=10, risk_level="SAFE", mint_authority=None,
             freeze_authority=None, is_honeypot=False, red_flags=[], green_flags=[],
         )
 
     def test_effective_entry_and_haircut_proceeds(self):
+        # C2 model: no live quote (injected None) -> CPMM estimate:
+        # $10 into $100k liquidity = 0.02% impact -> 0.3 + 1.5*0.02
+        # = 0.33% slippage; fee stays the configured 1% off-quote.
         from s3ntinel.modes.sniper.executor import MoonbagSniperExecutor
-        ex = MoonbagSniperExecutor(default_slippage_pct=2.5, default_fee_pct=1.0)
+        ex = MoonbagSniperExecutor(default_slippage_pct=2.5, default_fee_pct=1.0,
+                                   quote_fn=lambda *_a, **_k: None)
         with patch("s3ntinel.modes.sniper.executor.scan_onchain_token", return_value=self._report()):
             prep = ex.prepare_snipe("TestMint111111111111111111111111111111111", amount_usd=10.0)
         self.assertTrue(prep["approved"])
-        self.assertAlmostEqual(prep["effective_entry_price_usd"], 2.05, places=6)
-        self.assertAlmostEqual(prep["estimated_tokens"], 10.0 * 0.99 / 2.05, places=6)
+        self.assertAlmostEqual(prep["slippage_pct"], 0.33, places=6)
+        self.assertEqual(prep["slippage_source"], "cpmm-model")
+        self.assertAlmostEqual(prep["effective_entry_price_usd"], 2.0066, places=6)
+        self.assertAlmostEqual(prep["estimated_tokens"], 10.0 * 0.99 / 2.0066, places=6)
 
         pos = ex.execute_snipe(prep)
-        self.assertAlmostEqual(pos.entry_price_usd, 2.05, places=6)
+        self.assertAlmostEqual(pos.entry_price_usd, 2.0066, places=6)
 
         # Exactly 2x the effective entry: proceeds after haircut are
         # honestly BELOW the $10 initial (no free-lunch accounting).
-        pos, ev = ex.update_moonbag(pos, 2.05 * 2.0)
+        pos, ev = ex.update_moonbag(pos, 2.0066 * 2.0)
         self.assertIsNotNone(ev)
         self.assertLess(pos.recovered_usd, 10.0)
         self.assertFalse(pos.capital_recovered)
         self.assertAlmostEqual(pos.tokens_remaining, pos.tokens_total * 0.5, places=6)
+
+    def test_unknown_liquidity_uses_legacy_flat_fallback(self):
+        # Pre-C2 numbers survive untouched when neither a quote nor
+        # pool liquidity exists: flat 2.5% + 1%.
+        from s3ntinel.modes.sniper.executor import MoonbagSniperExecutor
+        ex = MoonbagSniperExecutor(default_slippage_pct=2.5, default_fee_pct=1.0,
+                                   quote_fn=lambda *_a, **_k: None)
+        with patch("s3ntinel.modes.sniper.executor.scan_onchain_token",
+                   return_value=self._report(liquidity_usd=0.0)):
+            prep = ex.prepare_snipe("TestMint111111111111111111111111111111111", amount_usd=10.0)
+        self.assertTrue(prep["approved"])
+        self.assertEqual(prep["slippage_source"], "fallback")
+        self.assertAlmostEqual(prep["effective_entry_price_usd"], 2.05, places=6)
+        self.assertAlmostEqual(prep["estimated_tokens"], 10.0 * 0.99 / 2.05, places=6)
 
 
 if __name__ == "__main__":

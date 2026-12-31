@@ -69,7 +69,10 @@ class TestSniperMode(unittest.TestCase):
         self.assertTrue(report.authorities_verified)
 
     def test_moonbag_executor_lifecycle(self):
-        executor = MoonbagSniperExecutor(max_micro_risk_usd=10.0)
+        # quote_fn=None-returning keeps the C2 fill on the offline
+        # CPMM path (liquidity $50k in the fixture) — no live network.
+        executor = MoonbagSniperExecutor(max_micro_risk_usd=10.0,
+                                         quote_fn=lambda *_a, **_k: None)
 
         # 1. Prepare snipe with $15 -> should be clamped to $10 max quarantined cap
         prep = executor.prepare_snipe("DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", amount_usd=15.0)

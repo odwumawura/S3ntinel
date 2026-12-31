@@ -331,5 +331,84 @@ class TestTrackingBlindGuard(unittest.TestCase):
         record.touch_from_report.assert_called_once()
 
 
+class TestSlippageEstimator(unittest.TestCase):
+    """C2 (vision §13.2): pure CPMM liquidity-aware estimate."""
+
+    def test_cpmm_math(self):
+        est = probes.estimate_slippage_pct
+        # $10 into $100k pool: impact = 10/50000 = 0.02% -> 0.3 + 1.5*0.02
+        self.assertAlmostEqual(est(10.0, 100_000.0), 0.33, places=6)
+        # $10 into $10k pool: impact 0.2% -> 0.3 + 0.3
+        self.assertAlmostEqual(est(10.0, 10_000.0), 0.6, places=6)
+        # $10 into a thin $1k pool: impact 2% -> 0.3 + 3.0
+        self.assertAlmostEqual(est(10.0, 1_000.0), 3.3, places=6)
+
+    def test_clamps(self):
+        est = probes.estimate_slippage_pct
+        # Absurd size vs pool saturates at the 50% ceiling.
+        self.assertEqual(est(10.0, 20.0), 50.0)
+        # Dust trade in a deep pool floors at the 0.1% minimum band
+        # (overhead alone is 0.3, so just assert the floor holds).
+        self.assertGreaterEqual(est(0.001, 10_000_000.0), 0.1)
+
+    def test_fallback_when_liquidity_unknown(self):
+        est = probes.estimate_slippage_pct
+        for liq in (0.0, None, -100.0, float("nan"), float("inf")):
+            self.assertEqual(est(10.0, liq), 2.5)
+        # Configured fallback is honoured (executor env knob).
+        self.assertEqual(est(10.0, 0.0, fallback_pct=4.0), 4.0)
+
+    def test_nan_inputs_never_propagate(self):
+        est = probes.estimate_slippage_pct
+        self.assertEqual(est(float("nan"), 100_000.0), 2.5)
+        self.assertEqual(est(10.0, 100_000.0, overhead_pct=float("nan")), 2.5)
+        self.assertEqual(est("bogus", 100_000.0), 2.5)
+
+    def test_zero_size_charges_overhead_only(self):
+        self.assertAlmostEqual(probes.estimate_slippage_pct(0.0, 100_000.0), 0.3)
+
+
+class TestQuoteBuyImpact(unittest.TestCase):
+    """C2: exact-size Jupiter buy-route impact (mocked transport)."""
+
+    def _run(self, fn, **kw):
+        with mock.patch.object(probes.urllib.request, "urlopen", side_effect=fn):
+            return probes.quote_buy_impact_pct("MintX111", 10.0, **kw)
+
+    def test_returns_percent_impact(self):
+        # Router's buy payload carries priceImpactPct "0.001" (a
+        # fraction) -> 0.1 percent.
+        r = self._run(_quote_router(), sol_price=100.0)
+        self.assertAlmostEqual(r, 0.1, places=6)
+
+    def test_no_route_returns_none(self):
+        r = self._run(_quote_router(buy_fails=True), sol_price=100.0)
+        self.assertIsNone(r)
+
+    def test_bad_inputs_return_none_without_network(self):
+        self.assertIsNone(probes.quote_buy_impact_pct("MintX111", 0.0, sol_price=100.0))
+        self.assertIsNone(probes.quote_buy_impact_pct("MintX111", -5.0, sol_price=100.0))
+        self.assertIsNone(probes.quote_buy_impact_pct("MintX111", 10.0, sol_price=0.0))
+        self.assertIsNone(probes.quote_buy_impact_pct("MintX111", 10.0,
+                                                     sol_price=float("nan")))
+
+
+class TestSolPriceUsd(unittest.TestCase):
+    def setUp(self):
+        probes._SOL_PRICE_CACHE.update({"ts": 0.0, "px": None})
+        self.addCleanup(lambda: probes._SOL_PRICE_CACHE.update({"ts": 0.0, "px": None}))
+
+    def test_parses_first_pair_price(self):
+        payload = json.dumps({"pairs": [{"priceUsd": "150.5"}]}).encode()
+        with mock.patch.object(probes.urllib.request, "urlopen",
+                               return_value=_FakeResp(payload)):
+            self.assertEqual(probes.sol_price_usd(), 150.5)
+
+    def test_failure_returns_none_with_empty_cache(self):
+        with mock.patch.object(probes.urllib.request, "urlopen",
+                               side_effect=OSError("down")):
+            self.assertIsNone(probes.sol_price_usd())
+
+
 if __name__ == "__main__":
     unittest.main()
