@@ -1401,3 +1401,19 @@ holder-graph data not probed today). Research doc §4 records
 decisions; new §5 lists parked threads (D2 futures UI, C5
 Mem3rade, PR #50 device confirmation) per owner directive not
 to lose them. Suite 603 OK.
+
+### Phase 2 hardening pass (2026-12-31 night)
+
+Owner: "harden it." Deep-audit of the Phase 2 diff with
+reproduce-first scripts; five defects confirmed and fixed:
+(1) negative market cap passed the $2M ceiling (garbage <= limit);
+(2) zero market cap skipped the FDV fallback; (3) negative
+top-10 % passed the holder gate; (4) pending-retry cycles could
+duplicate MEME_AUTO_REFUSED_ELIGIBILITY journal rows (now deduped
+per (address, reasons) per process); (5) eligibility drift —
+the prep-time fresh scan could find a gem ineligible (MC pumped
+past ceiling between hunt and prep) yet the auto lane still
+entered; now honoured via prep eligibility. Also: assess wrapped
+fail-to-human-card in the worker, refusal events grouped under
+Journal Decisions. Fixes: MC must be >0 (else FDV fallback, else
+unknown), holder % valid range 0-100 else unknown. Suite 607 OK.

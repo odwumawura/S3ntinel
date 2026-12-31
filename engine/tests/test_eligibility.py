@@ -67,6 +67,28 @@ class TestAssessEligibility(unittest.TestCase):
         self.assertTrue(any("concentration unknown" in r
                             for r in out["reasons"]))
 
+    def test_negative_and_zero_market_cap_are_unknown(self):
+        # Hardening repro: garbage payload values must fail closed,
+        # never pass the ceiling by being <= the limit.
+        neg = assess_eligibility(_report(market_cap_usd=-5_000_000.0,
+                                         fdv_usd=None))
+        self.assertFalse(neg["eligible"])
+        self.assertTrue(any("Market cap unknown" in r for r in neg["reasons"]))
+        zero_fdv = assess_eligibility(_report(market_cap_usd=0.0,
+                                              fdv_usd=9_000_000.0))
+        self.assertTrue(any("ceiling" in r for r in zero_fdv["reasons"]))
+        zero_none = assess_eligibility(_report(market_cap_usd=0.0,
+                                               fdv_usd=None))
+        self.assertTrue(any("Market cap unknown" in r
+                            for r in zero_none["reasons"]))
+
+    def test_out_of_range_holder_pct_is_unknown(self):
+        for bad in (-3.0, 140.0):
+            out = assess_eligibility(_report(top10_holder_pct=bad))
+            self.assertFalse(out["eligible"])
+            self.assertTrue(any("concentration unknown" in r
+                                for r in out["reasons"]))
+
 
 class TestPrepareCarriesEligibilityWarnings(unittest.TestCase):
     def test_governed_prep_warns_but_still_approves(self):

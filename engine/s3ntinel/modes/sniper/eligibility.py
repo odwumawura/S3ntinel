@@ -33,6 +33,14 @@ def _num(v: Any) -> float | None:
     return f if math.isfinite(f) else None
 
 
+def _positive(v: Any) -> float | None:
+    # Hardening: zero/negative market caps are payload garbage, not
+    # "tiny caps" — treat as absent so the FDV fallback (or the
+    # unknown reason) engages instead of passing the ceiling.
+    f = _num(v)
+    return f if (f is not None and f > 0) else None
+
+
 def _get(report: Any, name: str) -> Any:
     if isinstance(report, dict):
         return report.get(name)
@@ -47,15 +55,19 @@ def assess_eligibility(report: Any) -> dict[str, Any]:
     (exactly $2M / exactly 30% / exactly 0.0 momentum are eligible).
     """
     reasons: list[str] = []
-    mcap = _num(_get(report, "market_cap_usd"))
+    mcap = _positive(_get(report, "market_cap_usd"))
     if mcap is None:
-        mcap = _num(_get(report, "fdv_usd"))
+        mcap = _positive(_get(report, "fdv_usd"))
     if mcap is None:
         reasons.append("Market cap unknown — upside room can't be verified")
     elif mcap > MC_CEILING_USD:
         reasons.append(
             f"Market cap ${mcap:,.0f} over the $2M ceiling — a 10x needs $20M+")
     top10 = _num(_get(report, "top10_holder_pct"))
+    if top10 is not None and not (0.0 <= top10 <= 100.0):
+        # Outside the physically possible range = payload garbage,
+        # i.e. unknown (a negative % must never "pass" the gate).
+        top10 = None
     if top10 is None:
         reasons.append("Holder concentration unknown")
     elif top10 > TOP10_HOLDER_MAX_PCT:

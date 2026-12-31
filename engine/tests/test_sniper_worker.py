@@ -457,6 +457,34 @@ class TestAutonomousAutoEntry(unittest.TestCase):
         self.assertFalse(self._attempt(parts))
         parts[4].execute_snipe.assert_not_called()
 
+    def test_fresh_scan_drift_refuses_auto_entry(self):
+        # Hardening: gem eligible at hunt scan, but prep's fresh scan
+        # says ineligible (MC pumped over ceiling meanwhile) — the
+        # auto lane must honour the fresh assessment, not enter.
+        parts = self._setup(state={"kill_switch": False})
+        parts[4].prepare_snipe.return_value = {
+            "approved": True,
+            "eligibility": {
+                "eligible": False,
+                "reasons": ["Market cap $9,000,000 over the $2M ceiling — a 10x needs $20M+"],
+                "checks": {"market_cap_usd": 9_000_000.0}}}
+        worker._ELIGIBILITY_REFUSAL_SEEN.clear()
+        self.assertFalse(self._attempt(parts))
+        parts[4].execute_snipe.assert_not_called()
+        logged = [c.args[0] for c in self._journal_mock.log.call_args_list]
+        self.assertIn("MEME_AUTO_REFUSED_ELIGIBILITY", logged)
+
+    def test_eligibility_refusal_journaled_once_per_gem(self):
+        # Hardening: pending-retry cycles re-attempt the same gem;
+        # the refusal evidence row must not duplicate per cycle.
+        parts = self._setup(state={"kill_switch": False})
+        parts[0].top10_holder_pct = 45.0
+        worker._ELIGIBILITY_REFUSAL_SEEN.clear()
+        self.assertFalse(self._attempt(parts))
+        self.assertFalse(self._attempt(parts))
+        logged = [c.args[0] for c in self._journal_mock.log.call_args_list]
+        self.assertEqual(logged.count("MEME_AUTO_REFUSED_ELIGIBILITY"), 1)
+
     def test_slot_occupied_falls_back_to_human(self):
         parts = self._setup(state={
             "kill_switch": False,
