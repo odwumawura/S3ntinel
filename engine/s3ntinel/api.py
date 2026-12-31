@@ -459,7 +459,10 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                 from s3ntinel.modes.sniper.gate import read_journal_entries
                 _snaps = {inst: _venue_snapshot(inst) for inst in ("BTC", "ETH")}
                 _fstate = _futures.get_futures_state()
-                _entries, _corrupt = read_journal_entries()
+                # Decision-grade read window (worker precedent): the
+                # default 20k rolling window would silently truncate
+                # futures evidence totals as the journal grows.
+                _entries, _corrupt = read_journal_entries(max_lines=100000)
                 self._set_headers(200)
                 self.wfile.write(json.dumps({
                     "available": True,

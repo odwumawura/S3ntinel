@@ -592,6 +592,27 @@ market speed from day one.
   deferred until the futures evidence loop runs (needs
   spot-leg fee/margin modelling beyond this simulator).
   +36 tests; suite 523 OK. Live futures remain locked.
+- **2026-12-31 (night):** **D1 post-task hardening** (owner:
+  "harden"). Adversarial review of the D1 diff. Fixes: venue
+  snapshot acceptance rejects zero/negative marks as implausible
+  (a 0.0 price previously counted as "filled"/available) and
+  funding rates beyond a 5%-per-interval sanity bound (catches
+  %-vs-fraction unit confusion before it poisons accrual);
+  fetch timeout tightened 6s→4s (8 sequential calls worst-case
+  on the status read); corrupt `next_id` now floors above the
+  largest existing position suffix instead of `len+1` (sparse
+  ids made eventual id collisions — and misdirected closes —
+  inevitable); a corrupt status on a row carrying close
+  artifacts stays CLOSED (no resurrection → double-close →
+  double-counted evidence); empty instrument refused at open
+  (previously saved then dropped on next load); PnL/funding
+  math finite-guarded (absurd marks could overflow to `inf`
+  and serialize invalid JSON into the journal); position view
+  flags `liquidation_crossed` for crossed-but-unmarked rows;
+  close payloads carry `venue`; status evidence reads the
+  100k-line decision-grade journal window. +8 tests (one
+  pre-existing assertion updated to the corrected next_id
+  floor); suite 531 OK.
 
 This doc is the living Trading-AI plan until the owner declares it
 frozen and green-lights build slices (§8 order, §9 sequencing).

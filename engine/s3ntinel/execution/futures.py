@@ -128,7 +128,10 @@ def price_pnl(entry_price: float, exit_price: float, side: str,
               notional_usd: float) -> float:
     if entry_price <= 0:
         return 0.0
-    return _sign(side) * (exit_price - entry_price) / entry_price * notional_usd
+    out = _sign(side) * (exit_price - entry_price) / entry_price * notional_usd
+    # Absurd marks (e.g. subnormal entry) can overflow to inf, which
+    # would serialize as invalid JSON (`Infinity`) into the journal.
+    return out if math.isfinite(out) else 0.0
 
 
 def funding_payment(side: str, rate: float, notional_usd: float,
@@ -138,7 +141,8 @@ def funding_payment(side: str, rate: float, notional_usd: float,
     longs pay shorts (long receives negative), shorts receive."""
     if intervals <= 0:
         return 0.0
-    return -_sign(side) * rate * notional_usd * float(intervals)
+    out = -_sign(side) * rate * notional_usd * float(intervals)
+    return out if math.isfinite(out) else 0.0
 
 
 def intervals_elapsed(last_ts: float, now_ts: float) -> int:
@@ -176,7 +180,11 @@ def _normalize_position(raw: Any) -> dict[str, Any] | None:
         return None
     status = str(raw.get("status") or "OPEN").upper()
     if status not in ("OPEN", "CLOSED", "LIQUIDATED"):
-        status = "OPEN"
+        # Corrupt status: a row carrying close artifacts stays
+        # closed — resurrecting it as OPEN would allow a second
+        # close and double-counted evidence.
+        status = "CLOSED" if (raw.get("closed_at") is not None
+                              or raw.get("net_pnl_usd") is not None) else "OPEN"
     opened_ts = _num(raw.get("opened_ts")) or 0.0
     return {
         "id": pid,
@@ -212,7 +220,14 @@ def _normalize(state: Any) -> dict[str, Any]:
             positions.append(pos)
     next_id = state.get("next_id")
     if not isinstance(next_id, int) or isinstance(next_id, bool) or next_id < 1:
-        next_id = len(positions) + 1
+        next_id = 1
+    # Never reuse an id still present in the ledger: a corrupt
+    # next_id of len+1 collides with sparse ids (FUT-7 present,
+    # len+1 = 2, ...) and close-by-id would find the wrong row.
+    for pos in positions:
+        suffix = str(pos["id"]).rsplit("-", 1)[-1]
+        if suffix.isdigit():
+            next_id = max(next_id, int(suffix) + 1)
     return {"positions": positions, "next_id": next_id}
 
 
@@ -281,6 +296,7 @@ def _close_payload(pos: dict[str, Any]) -> dict[str, Any]:
         "net_pnl_usd": round(pos.get("net_pnl_usd") or 0.0, 4),
         "reason": pos.get("close_reason"),
         "liquidation": pos.get("status") == "LIQUIDATED",
+        "venue": pos.get("venue"),
     }
 
 
@@ -296,6 +312,8 @@ def open_position(*, instrument: str, side: str, leverage: float,
     returns (position, journal_payload); caller journals after.
     Raises ValueError on any guard refusal (nothing persisted)."""
     now_ts = time.time() if now_ts is None else float(now_ts)
+    if not isinstance(instrument, str) or not instrument.strip():
+        raise ValueError("instrument required")
     side = sanitize_side(side)
     if side is None:
         raise ValueError("side must be long or short")
@@ -463,6 +481,10 @@ def position_view(pos: dict[str, Any], snapshot: dict[str, Any] | None,
             "est_net_pnl_usd": round(pnl - fees + est_funding, 4),
             "liq_distance_pct": round(
                 abs(mark - liq) / mark * 100.0, 2) if mark > 0 else None,
+            # Crossed but not yet marked/liquidated (view is
+            # read-only): surface it instead of a benign-looking
+            # distance. The next mark settles it at liquidation.
+            "liquidation_crossed": crossed_liquidation(mark, pos["side"], liq),
         })
     return view
 

@@ -328,7 +328,9 @@ class TestEngineFlow(unittest.TestCase):
         st = futures.load_state()
         self.assertEqual(len(st["positions"]), 1)
         self.assertEqual(st["positions"][0]["status"], "OPEN")
-        self.assertEqual(st["next_id"], 2)
+        # next_id floors above the largest existing suffix (FUT-7 ->
+        # 8): len+1 would eventually collide and misdirect closes.
+        self.assertEqual(st["next_id"], 8)
 
 
 class TestEvidenceAndExclusions(unittest.TestCase):
@@ -550,6 +552,126 @@ class TestFuturesApi(unittest.TestCase):
         st = futures.get_futures_state()
         pos = next(p for p in st["positions"] if p["id"] == pid)
         self.assertEqual(pos["status"], "LIQUIDATED")
+
+
+class TestHardening(unittest.TestCase):
+    def test_zero_price_degrades_and_fails_over(self):
+        def router(url):
+            if "okx.com" in url and "ticker" in url and "SWAP" in url:
+                return {"data": [{"last": "0"}]}
+            if "okx.com" in url:
+                return _router_okx_good(url)
+            if "api.bitget.com" in url and "ticker" in url:
+                return {"data": [{"lastPr": "100050"}]}
+            raise AssertionError(url)
+        with mock.patch.object(venues, "_fetch_json", side_effect=router):
+            snap = venues.get_snapshot("BTC")
+        self.assertEqual(snap["price_usd"], 100050.0)
+        self.assertEqual(snap["sources"]["price"], "bitget")
+        self.assertTrue(any("implausible" in e for e in snap["errors"]))
+
+    def test_absurd_funding_rejected_boundary_kept(self):
+        def router(url):
+            if "okx.com" in url and "funding-rate" in url:
+                return {"data": [{"fundingRate": "0.5", "nextFundingTime": "1700006400000"}]}
+            if "okx.com" in url:
+                return _router_okx_good(url)
+            if "api.bitget.com" in url and "funding-rate" in url:
+                return {"data": {"fundingRate": "0.0002"}}
+            raise AssertionError(url)
+        with mock.patch.object(venues, "_fetch_json", side_effect=router):
+            snap = venues.get_snapshot("BTC")
+        self.assertEqual(snap["funding_rate"], 0.0002)
+        self.assertEqual(snap["sources"]["funding"], "bitget")
+
+        def router_at_bound(url):
+            if "funding-rate" in url:
+                return {"data": [{"fundingRate": "0.05", "nextFundingTime": "1700006400000"}]}
+            return _router_okx_good(url)
+        with mock.patch.object(venues, "_fetch_json", side_effect=router_at_bound):
+            snap2 = venues.get_snapshot("BTC")
+        self.assertEqual(snap2["funding_rate"], 0.05)
+        self.assertEqual(snap2["sources"]["funding"], "okx")
+
+    def test_next_id_never_collides_with_sparse_ids(self):
+        with TemporaryDirectory() as td:
+            path = Path(td) / "futures_state.json"
+            path.write_text(json.dumps({
+                "positions": [
+                    {"id": "FUT-7", "instrument": "BTC", "side": "long",
+                     "leverage": 1, "margin_usd": 10, "notional_usd": 10,
+                     "entry_price": 100, "status": "CLOSED",
+                     "closed_at": "2026-12-31T00:00:00Z", "net_pnl_usd": 1.0},
+                ],
+                "next_id": "corrupt",
+            }), encoding="utf-8")
+            with mock.patch.object(futures, "_state_path", lambda: path):
+                st = futures.load_state()
+                self.assertEqual(st["next_id"], 8)
+                pos, _ = futures.open_position(
+                    instrument="ETH", side="short", leverage=1.0,
+                    margin_usd=10.0, price=3000.0, now_ts=T0)
+                self.assertEqual(pos["id"], "FUT-8")
+
+    def test_corrupt_status_closed_row_stays_closed(self):
+        with TemporaryDirectory() as td:
+            path = Path(td) / "futures_state.json"
+            path.write_text(json.dumps({
+                "positions": [
+                    {"id": "FUT-1", "instrument": "BTC", "side": "long",
+                     "leverage": 1, "margin_usd": 10, "notional_usd": 10,
+                     "entry_price": 100, "status": "BROKEN",
+                     "closed_at": "2026-12-31T00:00:00Z", "net_pnl_usd": -5.0},
+                ],
+                "next_id": 2,
+            }), encoding="utf-8")
+            with mock.patch.object(futures, "_state_path", lambda: path):
+                st = futures.load_state()
+            self.assertEqual(st["positions"][0]["status"], "CLOSED")
+
+    def test_empty_instrument_refused(self):
+        with TemporaryDirectory() as td:
+            path = Path(td) / "futures_state.json"
+            with mock.patch.object(futures, "_state_path", lambda: path):
+                with self.assertRaises(ValueError):
+                    futures.open_position(
+                        instrument="", side="long", leverage=1.0,
+                        margin_usd=10.0, price=100.0, now_ts=T0)
+                with self.assertRaises(ValueError):
+                    futures.open_position(
+                        instrument=None, side="long", leverage=1.0,
+                        margin_usd=10.0, price=100.0, now_ts=T0)
+
+    def test_overflow_guards_return_finite(self):
+        self.assertEqual(price_pnl(1e-320, 100.0, "long", 3000.0), 0.0)
+        self.assertEqual(funding_payment("long", 1e308, 3000.0, 3), 0.0)
+
+    def test_close_payload_carries_venue(self):
+        with TemporaryDirectory() as td:
+            path = Path(td) / "futures_state.json"
+            with mock.patch.object(futures, "_state_path", lambda: path):
+                pos, open_payload = futures.open_position(
+                    instrument="BTC", side="long", leverage=1.0,
+                    margin_usd=10.0, price=100.0, venue="okx", now_ts=T0)
+                self.assertEqual(open_payload["venue"], "okx")
+                _, close_payload = futures.close_position(
+                    pos["id"], price=101.0, funding_rate=0.0,
+                    venue="bitget", now_ts=T0 + 60)
+                self.assertEqual(close_payload["venue"], "bitget")
+
+    def test_view_flags_liquidation_crossed(self):
+        with TemporaryDirectory() as td:
+            path = Path(td) / "futures_state.json"
+            with mock.patch.object(futures, "_state_path", lambda: path):
+                pos, _ = futures.open_position(
+                    instrument="BTC", side="long", leverage=3.0,
+                    margin_usd=100.0, price=100.0, now_ts=T0)
+                crossed = futures.position_view(
+                    pos, {"price_usd": 60.0, "funding_rate": 0.0}, now_ts=T0)
+                self.assertTrue(crossed["liquidation_crossed"])
+                safe = futures.position_view(
+                    pos, {"price_usd": 95.0, "funding_rate": 0.0}, now_ts=T0)
+                self.assertFalse(safe["liquidation_crossed"])
 
 
 if __name__ == "__main__":

@@ -37,6 +37,12 @@ from datetime import datetime, timezone
 from typing import Any
 
 FUNDING_INTERVAL_HOURS = 8  # labelled assumption: standard perp cadence
+# Sanity bound on accepted funding rates (fraction per interval):
+# 5%/8h ~ 5475% APR is already beyond any plausible market; a rate
+# outside this implies a malformed payload or %-vs-fraction unit
+# confusion, so the field degrades to unavailable (failover) rather
+# than poisoning the simulator's accrual math.
+FUNDING_RATE_SANITY_MAX = 0.05
 
 INSTRUMENTS: dict[str, dict[str, str]] = {
     "BTC": {"okx_perp": "BTC-USDT-SWAP", "okx_spot": "BTC-USDT",
@@ -57,7 +63,7 @@ def _f(value: Any) -> float | None:
     return out if math.isfinite(out) else None
 
 
-def _fetch_json(url: str, timeout: float = 6) -> Any:
+def _fetch_json(url: str, timeout: float = 4) -> Any:
     """Transport seam. Raises on failure — venue methods catch."""
     req = urllib.request.Request(
         url, headers={"Accept": "application/json",
@@ -279,6 +285,11 @@ def get_snapshot(raw_instrument: Any,
             value, err = call()
         except Exception:
             value, err = None, "error"
+        if field in ("price_usd", "spot_price_usd") and value is not None \
+                and not value > 0:
+            # A zero/negative mark is a malformed payload, not data:
+            # degrade to unavailable so failover can fill the field.
+            value, err = None, "implausible"
         if value is not None:
             snap[field] = value
             snap["sources"][source_key] = venue.name
@@ -296,6 +307,8 @@ def get_snapshot(raw_instrument: Any,
                 (rate, nxt), err = venue.funding(base)
             except Exception:
                 rate, nxt, err = None, None, "error"
+            if rate is not None and abs(rate) > FUNDING_RATE_SANITY_MAX:
+                rate, nxt, err = None, None, "implausible"
             if rate is not None:
                 snap["funding_rate"] = rate
                 snap["next_funding_at"] = nxt
