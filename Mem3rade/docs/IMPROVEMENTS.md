@@ -169,27 +169,33 @@ money or be profitable." Built same day:
      is no longer heuristically passable — `safety.require_sell_route`:
      off | warn (control default) | **block** (trial sets via
      TRIAL_STRICT_CHECKS=1).
-4. **TRIAL LEDGER** — a second Vercel project from the SAME repo with
-   `BOT_TRIAL_MODE=1` runs a fully separate $100 ledger inside the same
-   Turso DB: every risk_state key auto-prefixed `trial:` (bankroll, kill
-   switch, streaks, cooldowns — zero shared state), trades/positions
-   stamped `mode='trial'`, stats/dashboard/trades API filtered. All trial
-   NUMBERS live in the `trial:` section of config.yaml (user law: tunables
-   belong in git, not env — env would drift silently); BOT_TRIAL_MODE is
-   the ONLY env switch. The control instance never sets it and is
-   byte-for-byte unchanged in behavior.
+4. **TRIAL LEDGER — ONE project, TWO cron jobs** (user: no second Vercel
+   project). The SAME deployment serves both ledgers: `/api/cron-run`
+   accepts `?ledger=trial` (or X-Ledger header) and flips THAT invocation
+   into the trial ledger — env flip + config rebuild + restore in a
+   try/finally, so the container stays clean for control invocations. All
+   isolation holds: risk_state keys auto-prefixed `trial:`, rows stamped
+   `mode='trial'`, separate cycle locks, stats/dashboard/trades filtered.
+   Trial NUMBERS live in the `trial:` section of config.yaml (user law:
+   tunables in git, env carries identity/secrets only). The control cron
+   URL is unchanged and byte-for-byte unaffected.
 5. **`scripts/gate_report.py`** — S3ntinel gate.py law instrumented:
    epoch-aware (set `--set-epoch` once the cost stack is live; pre-epoch
    trades don't count), 14-day minimum, 50-100 closed trades, positive
    expectancy AFTER costs, PF ≥ 1.15. Instrumentation ONLY — it can never
    enable live trading; owner approval stays a separate act.
 
-**Deploying the trial instance (user, Vercel dashboard):** import the same
-repo as a second project → env: BOT_TRIAL_MODE=1 + the same
-DEEPSEEK/TELEGRAM/HELIUS/RUGCHECK/TURSO values + its own CRON_SECRET → add
-its /api/cron-run URL to cron-job.org (1/min). Trial sizing needs NO env —
-it is the `trial:` block in config.yaml (committed). Paper runs the trial
-until the wallet-funding step, which stays a manual owner act.
+**Deploying the trial (user, ~2 minutes):** NO Vercel changes at all —
+pushes auto-deploy the ledger-param code. In cron-job.org add ONE job:
+URL `https://mem3rade.vercel.app/api/cron-run?ledger=trial&secret=<SAME
+CRON_SECRET>`, every 1 minute. Done. Watch the trial at
+`https://mem3rade.vercel.app/?ledger=trial` (the whole dashboard — status,
+stats, trades, positions — serves that ledger; the default URL stays the
+$1k control). Both bots share the Telegram chat (messages show their
+ledger via mode); commands like /pause act on the instance whose cron ran
+last — for per-ledger control later, a BotFather second bot remains the
+option. Paper runs the trial until the wallet-funding step, which stays a
+manual owner act.
 
 ## Platform capacity (free tier, measured assumptions)
 

@@ -200,17 +200,19 @@ def is_blacklisted(conn: sqlite3.Connection, chain: Chain, address: str) -> Opti
     return row["reason"]
 
 
-def set_risk(conn: sqlite3.Connection, key: str, value: float) -> None:
+def set_risk(conn: sqlite3.Connection, key: str, value: float,
+             ledger: str = None) -> None:
     conn.execute(
         "INSERT OR REPLACE INTO risk_state (key,value,updated_at) VALUES (?,?,?)",
-        (_risk_key(key), value, time.time()),
+        (_risk_key(key, ledger), value, time.time()),
     )
     conn.commit()
 
 
-def get_risk(conn: sqlite3.Connection, key: str, default: float = 0.0) -> float:
+def get_risk(conn: sqlite3.Connection, key: str, default: float = 0.0,
+             ledger: str = None) -> float:
     row = conn.execute("SELECT value FROM risk_state WHERE key=?",
-                       (_risk_key(key),)).fetchone()
+                       (_risk_key(key, ledger),)).fetchone()
     return row["value"] if row else default
 
 
@@ -227,8 +229,11 @@ def active_mode() -> str:
         else "paper"
 
 
-def _risk_key(key: str) -> str:
-    return f"trial:{key}" if active_mode() == "trial" else key
+def _risk_key(key: str, ledger: str = None) -> str:
+    # explicit ledger argument (dashboard ?ledger=trial views) wins over the
+    # process env — same rule the env flip uses, just per-request
+    effective = ledger or active_mode()
+    return f"trial:{key}" if effective == "trial" else key
 
 
 def set_llm_state(conn: sqlite3.Connection, state: str, reason: str,

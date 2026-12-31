@@ -13,12 +13,14 @@ Format: keep-an-ansible-style, newest first. Dates are UTC.
   across partial exits; each sell pays its own exit fee. Everything hits
   `pnl_usd` — the paper bankroll now bleeds exactly like real money.
 - **Min-order law**: `risk.min_order_usd` (10) — fee-eaten sizes refused.
-- **Trial ledger** (`BOT_TRIAL_MODE=1`): fully isolated $100 sub-ledger in
-  the same Turso DB (risk_state keys auto-prefixed `trial:`, rows stamped
-  `mode='trial'`, reads filtered). All trial numbers live in the `trial:`
-  section of config.yaml (user law: tunables in git, env carries only the
-  switch + secrets) — a temp-yaml test proves the profile follows the file.
-  Second Vercel project = the trial bot; control untouched.
+- **Trial ledger — ONE project, TWO cron jobs**: `/api/cron-run?ledger=trial`
+  (or X-Ledger header) flips a single invocation into the isolated $100
+  ledger (env flip + config rebuild + restore; `trial:`-prefixed state,
+  `mode='trial'` rows, separate locks). No second Vercel project (user
+  decision): control cron URL unchanged; trial numbers live in the
+  `trial:` yaml section; a temp-yaml test proves the profile follows the
+  file. Dashboard/API accept `?ledger=trial` (page JS forwards it) so both
+  ledgers are watchable on the same deployment.
 - **S3ntinel-derived checks**: RugCheck topHolders concentration
   (top10 ≥75 FAIL / ≥55 or top1 ≥20 WARN / unavailable WARN) and the
   "unverified blocks" law (`safety.require_sell_route`: unknown exit route
