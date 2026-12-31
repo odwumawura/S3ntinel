@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Check, Copy, Flame, RefreshCw, Search, Star } from 'lucide-react';
 import { api, errText, huntFallback } from '../api';
 import { ago, money, num, shortAddr } from '../utils/format';
@@ -109,6 +109,17 @@ export default function MemesPage({ U, items, toggleStar, notify, online, refres
     }
   }
 
+  /* Owner: auto-load the trending top 5 when the page opens (the
+     Hunt button stays as a refresh). Guarded so StrictMode's
+     double-mount in dev doesn't fire it twice. */
+  const huntKicked = useRef(false);
+  useEffect(() => {
+    if (huntKicked.current) return;
+    huntKicked.current = true;
+    runHunt();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const copyAddr = (addr, sym) => {
     try { navigator.clipboard?.writeText(addr); } catch { /* clipboard may be unavailable */ }
     notify(`Copied ${sym || 'address'}`);
@@ -139,13 +150,6 @@ export default function MemesPage({ U, items, toggleStar, notify, online, refres
           </button>
         </form>
 
-        {scan.phase === 'idle' && (
-          <div className="mt-4 grid gap-3 sm:grid-cols-3 text-center">
-            {[['Safety light', 'No scan yet'], ['Liquidity', 'Unknown'], ['Contract safety', 'Unknown']].map(([k, v]) => (
-              <StatTile key={k} k={k} v={v} />
-            ))}
-          </div>
-        )}
         {scan.phase === 'error' && (
           <div className="mt-4"><ErrorNote titleText="Scan couldn’t complete." body={scan.error} onRetry={() => runScan()} /></div>
         )}
@@ -232,19 +236,19 @@ export default function MemesPage({ U, items, toggleStar, notify, online, refres
       <section className={card}>
         <div className="flex flex-wrap items-center gap-2">
           <h2 className={title}>Trending hunt</h2>
-          {hunt.viaFallback && <span className={`${chip} bg-amber-500/10 text-amber-300 border-amber-700`}>fallback source (engine unreachable)</span>}
+          {hunt.viaFallback && <span className={`${chip} bg-amber-500/10 text-amber-300 border-amber-700`}>backup results</span>}
           <button onClick={runHunt} disabled={hunt.phase === 'loading'}
             className="ml-auto min-h-[44px] px-4 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-slate-200 inline-flex items-center gap-1.5">
             {hunt.phase === 'loading' ? <><RefreshCw className="w-4 h-4 animate-spin" /> Hunting…</> : <><Flame className="w-4 h-4 text-rose-300" /> Hunt trending tokens</>}
           </button>
         </div>
-        {hunt.phase === 'idle' && <p className="mt-2 text-xs text-slate-500">The engine audits boosted tokens and returns only ones that pass its safety filters. Nothing here is pre-approved.</p>}
+        {hunt.phase === 'idle' && <p className="mt-2 text-xs text-slate-500">Only tokens that pass our safety checks are shown. Nothing here is pre-approved — always check a token yourself before acting.</p>}
         {hunt.phase === 'error' && <div className="mt-3"><ErrorNote titleText="Hunt failed." body={hunt.error} onRetry={runHunt} /></div>}
         {hunt.phase === 'done' && hunt.tokens.length === 0 && (
-          <p className="mt-2 text-xs text-slate-500">Hunt completed — no tokens passed the safety filters this round. That’s the filter working, not an error.</p>
+          <p className="mt-2 text-xs text-slate-500">No tokens passed our safety checks this round. Try again later.</p>
         )}
         <div className="mt-3 space-y-2">
-          {hunt.tokens.map((t, i) => {
+          {hunt.tokens.slice(0, 5).map((t, i) => {
             const id = t.address || t.symbol || `hunt-${i}`;
             return (
               <div key={id} className="flex flex-wrap items-center gap-2.5 rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-2.5">
@@ -271,16 +275,16 @@ export default function MemesPage({ U, items, toggleStar, notify, online, refres
             );
           })}
         </div>
-        {hunt.tokens.length > 0 && <p className="mt-2 text-[11px] text-slate-600">☆ here saves on this device. The shared Telegram ⭐ list is “Tracked tokens” below.</p>}
+        {hunt.tokens.length > 0 && <p className="mt-2 text-[11px] text-slate-600">{hunt.tokens.length > 5 ? 'Showing the top 5. ' : ''}☆ saves a token to your list.</p>}
       </section>
 
       <div className="grid gap-5 lg:grid-cols-2">
         <section className={card}>
-          <h2 className={title}>Tracked tokens <span className="text-slate-500 font-bold">(same ⭐ as Telegram)</span></h2>
+          <h2 className={title}>Tracked tokens</h2>
           <div className="mt-3 space-y-2">
             {trackedReal.length === 0 && trackedDerived.length === 0 && (
               <EmptyNote icon={Star} titleText="Nothing tracked yet"
-                body="Star a token in Telegram (or approve a meme here) and it appears in this shared registry." />
+                body="Star a token or approve a meme trade and it will show up here." />
             )}
             {trackedReal.map(t => {
               const multVal = t.multiple;
@@ -307,7 +311,6 @@ export default function MemesPage({ U, items, toggleStar, notify, online, refres
               </div>
             ))}
           </div>
-          <p className="mt-2 text-[11px] text-slate-500 leading-relaxed">One registry, two windows — Telegram ⭐/⏭ and this list read the same engine store. Telegram remains the source of truth for stars.</p>
         </section>
 
         {U.memePosition && (
@@ -326,7 +329,7 @@ export default function MemesPage({ U, items, toggleStar, notify, online, refres
               <p className="flex justify-between text-xs"><span className="text-slate-400">Trailing stop</span><span className="text-slate-200 num">{money(U.memePosition.trailing_stop_usd)}</span></p>
               <p className="flex justify-between text-xs"><span className="text-slate-400">Tokens remaining</span><span className="text-slate-200 num">{num(U.memePosition.tokens_remaining, 2)}</span></p>
               {U.memePosition.capital_recovered && <p className="text-xs text-emerald-300 font-bold">Stake recovered at 2× — the rest rides free under the trailing stop.</p>}
-              {U.memePosition.entry_time && <p className="text-[11px] text-slate-500">Opened {ago(U.memePosition.entry_time, Date.now())}. The worker manages exits (2× moonbag rule, trailing stop, emergency stop) and journals them.</p>}
+              {U.memePosition.entry_time && <p className="text-[11px] text-slate-500">Opened {ago(U.memePosition.entry_time, Date.now())}. Exits follow the moonbag rule — sell half at 2×, trail the rest — and are recorded in your Journal.</p>}
             </div>
           </section>
         )}

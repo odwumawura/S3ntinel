@@ -1252,3 +1252,20 @@ meme intent mentions the open meme trade; stop-loss math answers
 with the moonbag trailing-stop rule when only a meme trade is
 open. Cleared without change: Telegram auto-entry cards exist,
 journal summary isolation, manual snipe notifications. Suite 566 OK.
+
+### Memes page: scan tiles on-demand, hunt auto-loads top 5, copy de-revealed (2026-12-31 night)
+
+Owner screenshots of the Memes page: (1) the pre-scan tiles
+(Safety light "No scan yet", Liquidity/Contract safety "Unknown")
+are dead space — removed; tiles now render only with a completed
+scan's real numbers. (2) Trending hunt auto-loads on page open
+(top 5 shown, Hunt button remains as refresh). (3) User-copy
+rule restated by owner — modes are for users, devs read docs:
+removed the tracked-tokens registry footnote, the "(same ⭐ as
+Telegram)" header, the Telegram/registry empty-state wording,
+the hunt footnote about device-vs-shared stars, "engine audits
+boosted tokens" mechanism copy, and "worker manages exits"
+wording on the new open-trade card. Replacement copy is plain
+user language; safety honesty kept ("nothing is pre-approved",
+approval-first). Verified in built chunk: revealing strings
+absent, top-5 slice present. No engine changes.
