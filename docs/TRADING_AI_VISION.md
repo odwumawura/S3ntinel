@@ -1475,3 +1475,22 @@ sets deferred (needs holder-graph probe; uncritical harvesting
 would copy insiders). test_smartmoney.py (13) + research ledger
 tests updated (copy_trade now available; momentum still
 assessment-only). Suite 636 OK.
+
+### Phase 4 hardening: smart-money fetch bounds + scoring hygiene (2026-12-31)
+
+Reproduce-first audit of the Phase 4 diff (6 defects confirmed by
+script, all clear after): (1) USDC/USDT legs counted as meme dead
+bags — cash-equivalent mints now skipped like SOL; (2) failed
+score fetches retried every research pass and rewrote the store —
+attempts now stamp last_attempt_at and throttle to the 900s
+cadence on success and failure alike; (3) buy signals refetched
+every pass per candidate — cached 300s per (store, candidate set,
+window); (4) a wallet removed mid-fetch still journaled a tier
+change — save now no-ops when the row is gone; (5) week-old
+candidate scores kept signaling — scores older than 7d stop;
+(6) one refresh could score all 20 wallets inside a worker cycle
+— bounded to 5/pass, oldest-attempt first, 6s fetch timeout.
+Plus: signals only fetched when the copy sleeve is active (not
+paused/killed), duplicate wallet adds journal once, stored scores
+sanitized on load (unknown tier / non-numeric expectancy reads as
+no score), detector bool-expectancy guard. Suite 643 OK.

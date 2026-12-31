@@ -2366,8 +2366,11 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                     from s3ntinel.modes.sniper.smartmoney import (
                         add_wallet, list_wallets, remove_wallet)
                     if _action == "add":
+                        _existed = any(
+                            w["address"] == str(_body.get("address") or "").strip()
+                            for w in list_wallets())
                         _row = add_wallet(_body.get("address"), _body.get("label"))
-                        _changed = True
+                        _changed = not _existed
                     elif _action == "remove":
                         _changed = remove_wallet(_body.get("address"))
                         _row = None
@@ -2381,7 +2384,7 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                     self._set_headers(500)
                     self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
                     return
-                if _action == "add" or _changed:
+                if _changed:
                     journal.log(
                         "SMARTMONEY_WALLET_ADDED" if _action == "add" else "SMARTMONEY_WALLET_REMOVED",
                         {"wallet": str(_body.get("address") or ""),

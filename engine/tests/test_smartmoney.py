@@ -201,11 +201,12 @@ class TestStoreRefreshSignals(unittest.TestCase):
             state_path=self.path)
         self.assertIn("FreshMint3333333333333333333333333333", signals)
         self.assertEqual(signals["FreshMint3333333333333333333333333333"]["wallet"], WALLET)
-        # Stale buy (outside the 30m window) yields nothing.
+        # Stale buy (outside the 30m window) yields nothing. The
+        # later `now` also expires the hardening signal cache.
         stale = _buy_tx("OldMint444444444444444444444444444444",
                         10, 500_000_000, t0)
         self.assertEqual(recent_buy_signals(
-            t0 + 100_600, fetch_fn=lambda w, l: ([stale], ""),
+            t0 + 100_600 + 301, fetch_fn=lambda w, l: ([stale], ""),
             state_path=self.path), {})
 
     def test_fetch_failure_keeps_score_and_records_error(self):
@@ -217,6 +218,107 @@ class TestStoreRefreshSignals(unittest.TestCase):
         row = smartmoney.list_wallets(self.path)[0]
         self.assertEqual(row["last_error"], "HTTP 429")
         self.assertIsNone(row["last_score"])
+
+
+class TestHardening(unittest.TestCase):
+    """Reproduce-first hardening (2026-12-31): stablecoin legs are
+    not dead bags; failed fetches throttle instead of retrying
+    every research pass; per-pass refresh work is bounded; a
+    wallet removed mid-fetch never journals a score; signals are
+    cached and stop on stale scores."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = Path(self.tmp.name) / "smartmoney_wallets.json"
+
+    def test_stablecoin_legs_are_not_dead_bags(self):
+        usdc = "EPjFWdd5AufqSSqbM2qN1xzybapC8G4wEGGkZwyTDt1v"
+        txs = [_buy_tx(usdc, 500, 5_000_000_000, 100)]
+        self.assertEqual(extract_wallet_events(txs, WALLET), [])
+        score = score_wallet_events(extract_wallet_events(txs, WALLET))
+        self.assertEqual(score["dead_bag_cost_sol"], 0.0)
+
+    def test_failed_fetch_throttles_for_full_cadence(self):
+        smartmoney.add_wallet(WALLET, state_path=self.path, now=0.0)
+        calls = []
+
+        def failing(w, limit):
+            calls.append(w)
+            return [], "HTTP 429"
+
+        refresh_wallet_scores(1000.0, fetch_fn=failing, state_path=self.path)
+        refresh_wallet_scores(1060.0, fetch_fn=failing, state_path=self.path)
+        self.assertEqual(len(calls), 1)  # attempt stamped, retry at +900s
+        refresh_wallet_scores(1000.0 + 901, fetch_fn=failing, state_path=self.path)
+        self.assertEqual(len(calls), 2)
+        row = smartmoney.list_wallets(self.path)[0]
+        self.assertEqual(row["last_error"], "HTTP 429")
+        self.assertIsNone(row["last_score"])
+
+    def test_refresh_scored_at_most_five_per_call(self):
+        for i in range(1, 8):
+            smartmoney.add_wallet(str(i) * 32, state_path=self.path, now=0.0)
+        out = refresh_wallet_scores(
+            1_700_100_000, fetch_fn=lambda w, l: (_pairs(25), ""),
+            state_path=self.path)
+        self.assertEqual(len(out), smartmoney.MAX_REFRESH_PER_CALL)
+
+    def test_wallet_removed_mid_fetch_journals_nothing(self):
+        smartmoney.add_wallet(WALLET, state_path=self.path, now=0.0)
+        journal = _FakeJournal()
+
+        def removing(w, limit):
+            smartmoney.remove_wallet(WALLET, state_path=self.path)
+            return _pairs(25), ""
+
+        refresh_wallet_scores(1_700_100_000, fetch_fn=removing,
+                              journal_obj=journal, state_path=self.path)
+        self.assertEqual(journal.rows, [])
+        self.assertEqual(smartmoney.list_wallets(self.path), [])
+
+    def test_signals_cached_and_stale_scores_stop_signaling(self):
+        smartmoney.add_wallet(WALLET, state_path=self.path, now=0.0)
+        t0 = 1_700_000_000
+        refresh_wallet_scores(t0 + 100_000,
+                              fetch_fn=lambda w, l: (_pairs(25, t0=t0), ""),
+                              state_path=self.path)
+        fresh_buy = _buy_tx(MINT, 10, 500_000_000, t0 + 100_000)
+        calls = []
+
+        def fetch(w, limit):
+            calls.append(w)
+            return [fresh_buy], ""
+
+        now = t0 + 100_600
+        first = recent_buy_signals(now, fetch_fn=fetch, state_path=self.path)
+        second = recent_buy_signals(now, fetch_fn=fetch, state_path=self.path)
+        self.assertIn(MINT, first)
+        self.assertEqual(first, second)
+        self.assertEqual(len(calls), 1)  # second call served from cache
+        # 8 days later the score is stale: no signals even with a
+        # brand-new buy in the window.
+        stale_now = now + 8 * 86400
+        newer = _buy_tx(MINT, 10, 500_000_000, stale_now - 60, "new")
+        self.assertEqual(recent_buy_signals(
+            stale_now, fetch_fn=lambda w, l: ([newer], ""),
+            state_path=self.path), {})
+
+    def test_poisoned_stored_score_sanitized(self):
+        self.path.write_text(json.dumps({"wallets": [{
+            "address": WALLET, "label": "x",
+            "last_score": {"tier": "candidate", "expectancy_sol": "junk",
+                           "closed_trades": 25},
+            "last_scored_at": 123.0, "last_attempt_at": "junk"}]}),
+            encoding="utf-8")
+        row = smartmoney.list_wallets(self.path)[0]
+        self.assertEqual(row["last_score"]["tier"], "candidate")
+        self.assertNotIn("expectancy_sol", row["last_score"])
+        self.assertIsNone(row["last_attempt_at"])
+        self.path.write_text(json.dumps({"wallets": [{
+            "address": WALLET, "last_score": {"tier": "rich"}}]}),
+            encoding="utf-8")
+        self.assertIsNone(smartmoney.list_wallets(self.path)[0]["last_score"])
 
 
 class TestCopyTradeDetector(unittest.TestCase):
@@ -297,6 +399,23 @@ class TestSmartMoneyEndpoints(unittest.TestCase):
                 {"action": "remove", "address": WALLET})
             self.assertEqual(code, 200, body)
             self.assertEqual(body["wallets"], [])
+
+    def test_duplicate_add_reports_unchanged_and_journals_once(self):
+        journal = _FakeJournal()
+        with mock.patch.object(smartmoney, "_state_path", return_value=self.path), \
+             mock.patch.object(api, "journal", journal):
+            code, body = self._request(
+                "POST", "/api/smartmoney/wallets",
+                {"action": "add", "address": WALLET})
+            self.assertEqual(code, 200, body)
+            self.assertTrue(body["changed"])
+            code, body = self._request(
+                "POST", "/api/smartmoney/wallets",
+                {"action": "add", "address": WALLET})
+            self.assertEqual(code, 200, body)
+            self.assertFalse(body["changed"])
+        added = [r for r in journal.rows if r[0] == "SMARTMONEY_WALLET_ADDED"]
+        self.assertEqual(len(added), 1)
 
 
 if __name__ == "__main__":
