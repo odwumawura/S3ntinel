@@ -20,6 +20,38 @@ function StatTile({ k, v }) {
   );
 }
 
+/* One hunt row for both tabs (profit + trending share the audit
+   chips/actions; only the list behind them differs). */
+function HuntRow({ t, starred, onStar, onCopy, onScan }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2.5 rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-2.5">
+      <StarBtn active={starred} onToggle={onStar} label={`Star ${t.symbol || 'token'} (this device)`} />
+      <span className="font-bold text-white num">{t.symbol || '?'}</span>
+      <span className="text-xs text-slate-400 hidden sm:inline">{t.name}</span>
+      {t.risk_level && <span className={`${chip} ${RISK_CLS[t.risk_level] || 'text-slate-300 border-slate-700'}`}>{t.risk_level.replace(/_/g, ' ')}</span>}
+      {t.momentum_score != null && (
+        <span className={`${chip} num ${t.momentum_score >= 20 ? 'text-emerald-300 border-emerald-700' : t.momentum_score >= 0 ? 'text-slate-300 border-slate-700' : 'text-rose-300 border-rose-700'}`}>
+          {t.momentum_score >= 0 ? '+' : ''}{num(t.momentum_score, 0)} momentum{t.price_change_1h_pct != null ? ` · ${t.price_change_1h_pct >= 0 ? '+' : ''}${num(t.price_change_1h_pct, 0)}% 1h` : ''}
+        </span>
+      )}
+      <span className="text-xs text-slate-400 num">
+        {t.liquidity_usd != null ? `Liq ${money(t.liquidity_usd, 0)}` : ''}
+        {t.volume_24h_usd != null ? ` · Vol ${money(t.volume_24h_usd, 0)}` : ''}
+      </span>
+      <span className="ml-auto flex items-center gap-1.5">
+        {t.address && (
+          <button onClick={() => onCopy(t.address, t.symbol)} aria-label={`Copy ${t.symbol} address`}
+            className="min-h-[40px] min-w-[40px] rounded-full bg-slate-800 border border-slate-700 text-slate-300 inline-flex items-center justify-center"><Copy className="w-4 h-4" /></button>
+        )}
+        {t.address && (
+          <button onClick={() => onScan(t.address)}
+            className="min-h-[40px] px-3.5 rounded-xl bg-rose-500/90 hover:bg-rose-400 text-white text-xs font-extrabold">Scan</button>
+        )}
+      </span>
+    </div>
+  );
+}
+
 export default function MemesPage({ U, items, toggleStar, notify, online, refreshAll, initialAddress }) {
   const [address, setAddress] = useState(initialAddress || '');
   const [scan, setScan] = useState({ phase: 'idle', report: null, error: null });
@@ -30,6 +62,8 @@ export default function MemesPage({ U, items, toggleStar, notify, online, refres
   const [busy, setBusy] = useState(false);
   const [executed, setExecuted] = useState(null);
   const [hunt, setHunt] = useState({ phase: 'idle', tokens: [], error: null, viaFallback: false });
+  const [huntTab, setHuntTab] = useState('profit');
+  const [trend, setTrend] = useState({ phase: 'idle', tokens: [], error: null });
   const [mult, setMult] = useState(1.0);
   const [huntStars, setHuntStars] = useState(() => {
     try { return new Set(JSON.parse(localStorage.getItem('s3ntinel.huntStars') || '[]')); } catch { return new Set(); }
@@ -44,6 +78,8 @@ export default function MemesPage({ U, items, toggleStar, notify, online, refres
   /* Owner: only proper (SAFE) coins in the hunt — cautious ones are
      filtered out even when the backup source returns them. */
   const safeHuntTokens = hunt.tokens.filter(t => String(t.risk_level || '').toUpperCase() === 'SAFE');
+  const activeHuntPhase = huntTab === 'profit' ? hunt.phase : trend.phase;
+  const toggleHuntStar = (id) => setHuntStars(prev => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const trackedDerived = items.filter(i => i.kind === 'token');
   const trackedReal = U.tracked || [];
 
@@ -122,6 +158,23 @@ export default function MemesPage({ U, items, toggleStar, notify, online, refres
     runHunt();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  /* Trending tab (owner: two hunts) loads lazily on first open —
+     each load is a fresh set of on-chain audits, paid only when
+     asked. No backup source: the tab is the engine's live view. */
+  async function runTrending() {
+    setTrend({ phase: 'loading', tokens: [], error: null });
+    try {
+      const body = await api.trending();
+      setTrend({ phase: 'done', tokens: body.trending_tokens || [], error: null });
+    } catch (e) {
+      setTrend({ phase: 'error', tokens: [], error: errText(e, 'Trending failed.') });
+    }
+  }
+  useEffect(() => {
+    if (huntTab === 'trending' && trend.phase === 'idle') runTrending();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [huntTab]);
 
   const copyAddr = (addr, sym) => {
     try { navigator.clipboard?.writeText(addr); } catch { /* clipboard may be unavailable */ }
@@ -238,55 +291,61 @@ export default function MemesPage({ U, items, toggleStar, notify, online, refres
 
       <section className={card}>
         <div className="flex flex-wrap items-center gap-2">
-          <h2 className={title}>Trending hunt</h2>
-          {hunt.viaFallback && <span className={`${chip} bg-amber-500/10 text-amber-300 border-amber-700`}>backup results</span>}
-          <button onClick={runHunt} disabled={hunt.phase === 'loading'}
-            className="ml-auto min-h-[44px] px-4 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-slate-200 inline-flex items-center gap-1.5">
-            {hunt.phase === 'loading' ? <><RefreshCw className="w-4 h-4 animate-spin" /> Hunting…</> : <><Flame className="w-4 h-4 text-rose-300" /> Hunt trending tokens</>}
+          <h2 className={title}>Meme hunt</h2>
+          {huntTab === 'profit' && hunt.viaFallback && <span className={`${chip} bg-amber-500/10 text-amber-300 border-amber-700`}>backup results</span>}
+          <span className="ml-auto flex items-center gap-1.5" role="group" aria-label="Hunt type">
+            {[['profit', 'Profit hunt'], ['trending', 'Trending']].map(([id, label]) => (
+              <button key={id} onClick={() => setHuntTab(id)} aria-pressed={huntTab === id}
+                className={`min-h-[44px] px-3.5 rounded-xl text-xs font-bold border ${huntTab === id ? 'bg-cyan-500 text-slate-950 border-cyan-400' : 'bg-slate-800 text-slate-300 border-slate-700'}`}>{label}</button>
+            ))}
+          </span>
+          <button onClick={huntTab === 'profit' ? runHunt : runTrending} disabled={activeHuntPhase === 'loading'}
+            className="min-h-[44px] px-4 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-slate-200 inline-flex items-center gap-1.5">
+            {activeHuntPhase === 'loading' ? <><RefreshCw className="w-4 h-4 animate-spin" /> Hunting…</> : <><Flame className="w-4 h-4 text-rose-300" /> {huntTab === 'profit' ? 'Hunt movers' : 'Load trending'}</>}
           </button>
         </div>
-        {hunt.phase === 'idle' && <p className="mt-2 text-xs text-slate-500">Only tokens rated SAFE are shown, ranked by how strongly they're moving right now. Momentum is not a profit promise — nothing here is pre-approved, always check a token yourself before acting.</p>}
-        {hunt.phase === 'error' && <div className="mt-3"><ErrorNote titleText="Hunt failed." body={hunt.error} onRetry={runHunt} /></div>}
-        {hunt.phase === 'done' && hunt.tokens.length === 0 && (
+        {huntTab === 'profit' && hunt.phase === 'idle' && <p className="mt-2 text-xs text-slate-500">Only tokens rated SAFE are shown, ranked by how strongly they're moving right now. Momentum is not a profit promise — nothing here is pre-approved, always check a token yourself before acting.</p>}
+        {huntTab === 'profit' && hunt.phase === 'error' && <div className="mt-3"><ErrorNote titleText="Hunt failed." body={hunt.error} onRetry={runHunt} /></div>}
+        {huntTab === 'profit' && hunt.phase === 'done' && hunt.tokens.length === 0 && (
           <p className="mt-2 text-xs text-slate-500">No tokens passed our safety checks this round. Try again later.</p>
         )}
-        {hunt.phase === 'done' && hunt.tokens.length > 0 && safeHuntTokens.length === 0 && (
-          <p className="mt-2 text-xs text-slate-500">No SAFE tokens this round — only cautious ones came up, so none are shown. Tap Hunt to try a fresh round.</p>
+        {huntTab === 'profit' && hunt.phase === 'done' && hunt.tokens.length > 0 && safeHuntTokens.length === 0 && (
+          <p className="mt-2 text-xs text-slate-500">No SAFE tokens this round — only cautious ones came up, so none are shown. Tap Hunt movers to try a fresh round.</p>
         )}
-        <div className="mt-3 space-y-2">
-          {safeHuntTokens.slice(0, 5).map((t, i) => {
-            const id = t.address || t.symbol || `hunt-${i}`;
-            return (
-              <div key={id} className="flex flex-wrap items-center gap-2.5 rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-2.5">
-                <StarBtn active={huntStars.has(id)} onToggle={() => setHuntStars(prev => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; })}
-                  label={`Star ${t.symbol || 'token'} (this device)`} />
-                <span className="font-bold text-white num">{t.symbol || '?'}</span>
-                <span className="text-xs text-slate-400 hidden sm:inline">{t.name}</span>
-                {t.risk_level && <span className={`${chip} ${RISK_CLS[t.risk_level] || 'text-slate-300 border-slate-700'}`}>{t.risk_level.replace(/_/g, ' ')}</span>}
-                {t.momentum_score != null && (
-                  <span className={`${chip} num ${t.momentum_score >= 20 ? 'text-emerald-300 border-emerald-700' : t.momentum_score >= 0 ? 'text-slate-300 border-slate-700' : 'text-rose-300 border-rose-700'}`}>
-                    {t.momentum_score >= 0 ? '+' : ''}{num(t.momentum_score, 0)} momentum{t.price_change_1h_pct != null ? ` · ${t.price_change_1h_pct >= 0 ? '+' : ''}${num(t.price_change_1h_pct, 0)}% 1h` : ''}
-                  </span>
-                )}
-                <span className="text-xs text-slate-400 num">
-                  {t.liquidity_usd != null ? `Liq ${money(t.liquidity_usd, 0)}` : ''}
-                  {t.volume_24h_usd != null ? ` · Vol ${money(t.volume_24h_usd, 0)}` : ''}
-                </span>
-                <span className="ml-auto flex items-center gap-1.5">
-                  {t.address && (
-                    <button onClick={() => copyAddr(t.address, t.symbol)} aria-label={`Copy ${t.symbol} address`}
-                      className="min-h-[40px] min-w-[40px] rounded-full bg-slate-800 border border-slate-700 text-slate-300 inline-flex items-center justify-center"><Copy className="w-4 h-4" /></button>
-                  )}
-                  {t.address && (
-                    <button onClick={() => { setAddress(t.address); runScan(t.address); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
-                      className="min-h-[40px] px-3.5 rounded-xl bg-rose-500/90 hover:bg-rose-400 text-white text-xs font-extrabold">Scan</button>
-                  )}
-                </span>
-              </div>
-            );
-          })}
-        </div>
-        {safeHuntTokens.length > 0 && <p className="mt-2 text-[11px] text-slate-600">{safeHuntTokens.length > 5 ? 'Showing the top 5 SAFE tokens by momentum. ' : ''}☆ saves a token to your list.</p>}
+        {huntTab === 'profit' && (
+          <div className="mt-3 space-y-2">
+            {safeHuntTokens.slice(0, 5).map((t, i) => {
+              const id = t.address || t.symbol || `hunt-${i}`;
+              return (
+                <HuntRow key={id} t={t} starred={huntStars.has(id)} onStar={() => toggleHuntStar(id)}
+                  onCopy={copyAddr}
+                  onScan={(addr) => { setAddress(addr); runScan(addr); window.scrollTo({ top: 0, behavior: 'smooth' }); }} />
+              );
+            })}
+          </div>
+        )}
+        {huntTab === 'profit' && safeHuntTokens.length > 0 && <p className="mt-2 text-[11px] text-slate-600">{safeHuntTokens.length > 5 ? 'Showing the top 5 SAFE tokens by momentum. ' : ''}☆ saves a token to your list.</p>}
+        {huntTab === 'trending' && (
+          <>
+            <p className="mt-2 text-xs text-slate-500">DexScreener's trending order — not ranked by us. The risk label is our audit: CAUTION or worse was flagged. Confirmed honeypots never show.</p>
+            {trend.phase === 'loading' && <p className="mt-3 text-xs text-slate-400 inline-flex items-center gap-2"><RefreshCw className="w-4 h-4 animate-spin text-cyan-300" /> Auditing trending tokens…</p>}
+            {trend.phase === 'error' && <div className="mt-3"><ErrorNote titleText="Trending failed." body={trend.error} onRetry={runTrending} /></div>}
+            {trend.phase === 'done' && trend.tokens.length === 0 && (
+              <p className="mt-2 text-xs text-slate-500">No auditable trending tokens came back this round. Try again later.</p>
+            )}
+            <div className="mt-3 space-y-2">
+              {trend.tokens.map((t, i) => {
+                const id = t.address || t.symbol || `trend-${i}`;
+                return (
+                  <HuntRow key={id} t={t} starred={huntStars.has(id)} onStar={() => toggleHuntStar(id)}
+                    onCopy={copyAddr}
+                    onScan={(addr) => { setAddress(addr); runScan(addr); window.scrollTo({ top: 0, behavior: 'smooth' }); }} />
+                );
+              })}
+            </div>
+            {trend.tokens.length > 0 && <p className="mt-2 text-[11px] text-slate-600">In trending order. ☆ saves a token to your list.</p>}
+          </>
+        )}
       </section>
 
       <div className="grid gap-5 lg:grid-cols-2">

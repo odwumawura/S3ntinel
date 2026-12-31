@@ -1326,3 +1326,20 @@ top-5 stays full of SAFE movers; hunt rows show a momentum chip
 SAFE gem alerts now also follow momentum; its stricter gates
 unchanged). Copy says plainly that momentum is not a profit
 promise. Suite 584 OK.
+
+### Two hunts: Profit hunt + Trending tabs (2026-12-31 night)
+
+Owner: "Can we have two then?? Trending and then this new one."
+The Memes hunt section is now "Meme hunt" with two tabs sharing
+one row component. Profit hunt (default, auto-loads) is unchanged
+from the previous entry: SAFE-only, momentum-ranked. Trending is
+the opposite lens: DexScreener's hot list in source order (boosted
+rank, then newest), each token still audited so its risk chip is
+honest, but no momentum sort and no risk/liquidity gates —
+CAUTION-and-worse rows show, labelled, for the user to judge. The
+one shared hard line: confirmed honeypots (failed sell-sim) are
+excluded in both views via new `hunt_trending_tokens` +
+`/api/sniper/trending` (order preserved with executor.map; no
+SAFE filter on that endpoint). Trending loads lazily on first tab
+open (fresh audits), has no backup source, and its copy says the
+order is DexScreener's, not ours. Suite 587 OK.

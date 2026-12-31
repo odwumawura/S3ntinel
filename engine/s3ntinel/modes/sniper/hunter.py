@@ -92,3 +92,32 @@ def hunt_safe_memecoins(
         -x.liquidity_usd,
     ))
     return verified_safe[:max_results]
+
+
+def hunt_trending_tokens(max_results: int = 8) -> list[TokenAuditReport]:
+    """Trending view (owner: 'can we have two?'): DexScreener's hot
+    list in SOURCE order — boosted rank first, then newest profiles —
+    with each token still audited so its risk chip is honest. No
+    momentum sort and no risk/liquidity gates: this tab shows what
+    is trending, labelled, for the user to judge. The one hard line
+    shared with the profit hunt: confirmed honeypots (sell-sim
+    failed) are excluded — a known trap is never presented as a
+    candidate in either view. Audit failures are skipped.
+    """
+    candidates = fetch_latest_dex_tokens(limit=12)
+    if not candidates:
+        return []
+
+    def _audit(c: dict) -> TokenAuditReport | None:
+        try:
+            report = scan_onchain_token(c["address"])
+        except Exception:
+            return None
+        if report.is_honeypot:
+            return None
+        return report
+
+    # executor.map preserves source order (unlike as_completed).
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as executor:
+        audited = list(executor.map(_audit, candidates[:max_results]))
+    return [r for r in audited if r is not None][:max_results]
