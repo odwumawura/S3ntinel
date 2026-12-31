@@ -15,7 +15,9 @@ def summarize_journal(entries: list[dict[str, Any]]) -> dict[str, Any]:
     Pure function over parsed journal rows. Win rate is reported but never
     headlined: expectancy (mean pnl/trade) and asymmetric avg win/loss are
     the decision metrics (USER_INTENT §2.18). Season-stamped rows
-    (Training Season evidence, B2) are excluded — see season.py.
+    (Training Season evidence, B2) and shadow-stamped rows
+    (Research Plane evidence, C3) are excluded — see season.py /
+    research.py.
     Drawdown is reported in USD
     peak-to-trough on the cumulative-pnl curve — no invented % base.
     """

@@ -509,6 +509,20 @@ market speed from day one.
   `shadow_sleeve` and excluded from wallet/gate/Reflection exactly
   like season rows. Research dashboard page + status/create/
   transition endpoints live. 42 new tests; suite 438 OK.
+- **2026-12-31 (night):** **C3 post-task hardening** (owner:
+  "harden first") — adversarial review of the C3 diff before
+  advancing. Fixes: worker research pass restructured to
+  state-first apply-then-journal via locked reload-and-recheck
+  apply points (a mid-pass crash or journal failure can no longer
+  duplicate an exit or clobber an owner transition made mid-pass);
+  sleeve kill/graduate accounting now merges journal rows with a
+  checkpointed prior so the rules stay correct after the journal's
+  rolling read window scrolls old exits away; research state
+  load normalizes corrupt shapes/statuses/numbers instead of
+  wedging (unknown status recovers to proposed); module RLock
+  serializes API vs worker state writes; scanner gains true
+  `marketCap` (adapter prefers it over the fdv proxy); unpersisted
+  seed timestamps are honest `None`. +10 tests; suite 448 OK.
 
 This doc is the living Trading-AI plan until the owner declares it
 frozen and green-lights build slices (§8 order, §9 sequencing).

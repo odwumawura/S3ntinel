@@ -461,5 +461,167 @@ class TestResearchAPI(unittest.TestCase):
                             for r in rows))
 
 
+class TestStateNormalization(unittest.TestCase):
+    def setUp(self):
+        self.tmp = TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = Path(self.tmp.name) / "research_state.json"
+
+    def test_corrupt_shapes_repair_instead_of_wedging(self):
+        self.path.write_text(json.dumps({
+            "hypotheses": {
+                "bonding-curve-solana": {"id": "bonding-curve-solana",
+                                         "statement": "x", "detector": "bonding_curve",
+                                         "status": "banana", "transitions": "nope"},
+                "junk": "not-a-dict",
+            },
+            "sleeves": {
+                "bonding_curve": {"status": "weird", "budget_usd": "abc",
+                                  "trade_usd": -5, "positions": [1, 2, 3],
+                                  "stats_prior": {"closed": "x"}},
+                "broken": 42,
+            },
+        }), encoding="utf-8")
+        st = research.get_research_state(self.path)
+        hyp = st["hypotheses"]["bonding-curve-solana"]
+        self.assertEqual(hyp["status"], "proposed")  # recoverable, not stuck
+        self.assertEqual(hyp["transitions"], [])
+        self.assertNotIn("junk", st["hypotheses"])
+        sleeve = st["sleeves"]["bonding_curve"]
+        self.assertEqual(sleeve["status"], "active")
+        self.assertEqual(sleeve["budget_usd"], 1000.0)
+        self.assertEqual(sleeve["trade_usd"], 10.0)
+        self.assertEqual(sleeve["positions"], {})
+        self.assertEqual(sleeve["stats_prior"]["closed"], 0)
+        self.assertNotIn("broken", st["sleeves"])
+
+    def test_unpersisted_seeds_have_no_fabricated_timestamps(self):
+        st = research.get_research_state(self.path)
+        self.assertIsNone(st["hypotheses"]["bonding-curve-solana"]["created_at"])
+
+
+class TestPriorAccounting(unittest.TestCase):
+    def test_tail_merges_with_checkpoint(self):
+        prior = {"closed": 2, "total_pnl_usd": 10.0, "peak_equity_usd": 1010.0}
+        entries = [_exit(1.0), _exit(2.0), _exit(3.0), _exit(-8.0)]
+        s = research.sleeve_stats(entries, "bonding_curve", prior=prior)
+        self.assertEqual(s["closed_trades"], 4)
+        self.assertAlmostEqual(s["total_pnl_usd"], 5.0)
+        self.assertAlmostEqual(s["equity_usd"], 1005.0)
+        self.assertAlmostEqual(s["peak_equity_usd"], 1013.0)
+        self.assertAlmostEqual(s["expectancy_usd"], 1.25)
+
+    def test_kill_survives_journal_truncation(self):
+        # Window scrolled: only 2 recent rows visible, checkpoint
+        # remembers 50 closed trades at expectancy -2.00.
+        prior = {"closed": 50, "total_pnl_usd": -100.0, "peak_equity_usd": 1050.0}
+        entries = [_exit(5.0), _exit(5.0)]
+        s = research.sleeve_stats(entries, "bonding_curve", prior=prior)
+        self.assertEqual(s["closed_trades"], 50)
+        self.assertAlmostEqual(s["total_pnl_usd"], -100.0)
+        self.assertEqual(research.evaluate_sleeve_health(s), "negative_expectancy")
+
+
+class TestApplyPoints(unittest.TestCase):
+    def setUp(self):
+        self.tmp = TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = Path(self.tmp.name) / "research_state.json"
+        research.transition_hypothesis("bonding-curve-solana", "start_shadow",
+                                       state_path=self.path)
+
+    def _pos(self, addr):
+        return {"address": addr, "symbol": "BC", "tokens": 5.0,
+                "entry_price_usd": 2.0, "size_usd": 10.0, "opened_ts": 1000.0}
+
+    def test_exit_apply_is_idempotent_and_checkpoints(self):
+        p = self.path
+        self.assertTrue(research.try_apply_shadow_entry(
+            "bonding_curve", "MintA", self._pos("MintA"), state_path=p))
+        applied = research.apply_shadow_exits(
+            [("bonding_curve", "MintA", -3.0)], state_path=p)
+        self.assertEqual(applied, [("bonding_curve", "MintA")])
+        again = research.apply_shadow_exits(
+            [("bonding_curve", "MintA", -3.0)], state_path=p)
+        self.assertEqual(again, [])  # never double-counted
+        st = research.get_research_state(p)
+        prior = st["sleeves"]["bonding_curve"]["stats_prior"]
+        self.assertEqual(prior["closed"], 1)
+        self.assertAlmostEqual(prior["total_pnl_usd"], -3.0)
+        self.assertEqual(st["sleeves"]["bonding_curve"]["positions"], {})
+
+    def test_entry_apply_rechecks_pause_and_cap(self):
+        p = self.path
+        self.assertTrue(research.try_apply_shadow_entry(
+            "bonding_curve", "MintA", self._pos("MintA"), state_path=p))
+        self.assertFalse(research.try_apply_shadow_entry(
+            "bonding_curve", "MintA", self._pos("MintA"), state_path=p))  # dup
+        research.transition_hypothesis("bonding-curve-solana", "pause",
+                                       state_path=p)
+        self.assertFalse(research.try_apply_shadow_entry(
+            "bonding_curve", "MintB", self._pos("MintB"), state_path=p))  # paused
+
+    def test_owner_transition_survives_worker_apply(self):
+        # Interleaving: worker loaded a snapshot, owner paused the
+        # sleeve, then the worker applies its exit. The pause must
+        # survive (reload-fresh apply), and the exit still lands.
+        p = self.path
+        research.try_apply_shadow_entry("bonding_curve", "MintA",
+                                        self._pos("MintA"), state_path=p)
+        research.transition_hypothesis("bonding-curve-solana", "pause",
+                                       state_path=p)
+        applied = research.apply_shadow_exits(
+            [("bonding_curve", "MintA", 4.0)], state_path=p)
+        self.assertEqual(len(applied), 1)
+        st = research.get_research_state(p)
+        self.assertEqual(st["hypotheses"]["bonding-curve-solana"]["status"], "paused")
+        self.assertEqual(st["sleeves"]["bonding_curve"]["positions"], {})
+
+
+class TestWorkerJournalFailureOrdering(unittest.TestCase):
+    """State-first: a journal write failure mid-pass must not leave
+    the position open to be exited (and counted) twice."""
+
+    def setUp(self):
+        self.tmp = TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        self.state_dir = root / "state"
+        self.out_dir = root / "out"
+        self.state_dir.mkdir()
+        self.out_dir.mkdir()
+        for p in [
+            mock.patch.object(settings, "state_dir", self.state_dir),
+            mock.patch.object(settings, "output_dir", self.out_dir),
+            mock.patch.object(worker, "_research_last_run_at", 0.0),
+        ]:
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_exit_applies_despite_journal_failure(self):
+        research.transition_hypothesis("bonding-curve-solana", "start_shadow")
+        worker._run_research_pass([_gem()], 1000.0)
+        st = research.get_research_state()
+        pos = st["sleeves"]["bonding_curve"]["positions"][
+            "MintBC11111111111111111111111111111111"]
+        exit_report = SimpleNamespace(
+            price_usd=pos["entry_price_usd"] * 2.2, liquidity_usd=30_000.0)
+        with mock.patch.object(worker, "scan_onchain_token",
+                               return_value=exit_report), \
+                mock.patch.object(ExecutionJournal, "log",
+                                  side_effect=RuntimeError("disk on fire")):
+            worker._run_research_pass([], 2000.0)
+        # State applied BEFORE the journal write that failed:
+        st = research.get_research_state()
+        self.assertEqual(st["sleeves"]["bonding_curve"]["positions"], {})
+        self.assertEqual(st["sleeves"]["bonding_curve"]["stats_prior"]["closed"], 1)
+        # Next pass: nothing left to exit, no duplicate accounting.
+        with mock.patch.object(worker, "scan_onchain_token",
+                               return_value=exit_report):
+            worker._run_research_pass([], 3000.0)
+        st = research.get_research_state()
+        self.assertEqual(st["sleeves"]["bonding_curve"]["stats_prior"]["closed"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()

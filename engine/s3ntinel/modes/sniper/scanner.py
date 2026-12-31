@@ -52,6 +52,10 @@ class TokenAuditReport:
     volume_5m_usd: float | None = None
     price_change_1h_pct: float | None = None
     pair_age_seconds: float | None = None
+    # Circulating market cap (DexScreener marketCap) — the donor
+    # detectors gate on market cap, not fdv. None when absent;
+    # the detector adapter falls back to fdv_usd.
+    market_cap_usd: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -137,6 +141,7 @@ def scan_onchain_token(token_address: str) -> TokenAuditReport:
     sells_5m = int(_sells5) if _sells5 is not None else None
     volume_5m_usd = _opt_float((best_pair.get("volume") or {}).get("h5"))
     price_change_1h_pct = _opt_float((best_pair.get("priceChange") or {}).get("h1"))
+    market_cap_usd = _opt_float(best_pair.get("marketCap"))
     pair_age_seconds = None
     _created_ms = _opt_float(best_pair.get("pairCreatedAt"))
     if _created_ms is not None and _created_ms > 0:
@@ -343,4 +348,5 @@ def scan_onchain_token(token_address: str) -> TokenAuditReport:
         volume_5m_usd=volume_5m_usd,
         price_change_1h_pct=price_change_1h_pct,
         pair_age_seconds=pair_age_seconds,
+        market_cap_usd=market_cap_usd,
     )

@@ -110,10 +110,22 @@ class TestCandidateFromReport(unittest.TestCase):
             price_change_1h_pct = -2.5
 
         c = DetectorCandidate.from_report(R())
+        # No market_cap_usd attr on this double -> fdv fallback.
         self.assertEqual(c.market_cap_usd, 123_456.0)
         self.assertIsNone(c.liquidity_usd)  # NaN sanitized to unknown
         self.assertEqual((c.buys_5m, c.sells_5m), (31, 7))
         self.assertEqual(c.price_change_1h_pct, -2.5)
+
+    def test_adapter_prefers_true_market_cap_over_fdv(self):
+        class R:
+            chain = "solana"
+            dex_id = "raydium"
+            market_cap_usd = 55_000.0
+            fdv_usd = 999_000.0
+            liquidity_usd = 30_000.0
+
+        c = DetectorCandidate.from_report(R())
+        self.assertEqual(c.market_cap_usd, 55_000.0)
 
 
 class _FakeResp(io.BytesIO):
@@ -183,6 +195,11 @@ class TestScannerMicroData(unittest.TestCase):
         self.assertIsNone(report.volume_5m_usd)
         self.assertIsNone(report.price_change_1h_pct)
         self.assertIsNone(report.pair_age_seconds)
+        self.assertIsNone(report.market_cap_usd)
+
+    def test_market_cap_parsed_when_present(self):
+        report = self._report({"marketCap": 123_456.0})
+        self.assertEqual(report.market_cap_usd, 123_456.0)
 
 
 if __name__ == "__main__":

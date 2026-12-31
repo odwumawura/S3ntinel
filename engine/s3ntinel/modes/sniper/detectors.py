@@ -35,8 +35,7 @@ from typing import Callable
 @dataclass
 class DetectorCandidate:
     """The micro-data slice a detector needs, adapted from a scan
-    report (fdv stands in for market cap, as DexScreener's fdv is
-    the circulating-supply valuation for these pairs)."""
+    report (market cap preferred; fdv is the fallback proxy)."""
     chain: str = ""
     dex_id: str = ""
     market_cap_usd: float | None = None
@@ -60,10 +59,16 @@ class DetectorCandidate:
             f = _f(v)
             return int(f) if f is not None else None
 
+        # True circulating market cap when the scan carried it;
+        # fdv is the fallback proxy (donor gates on market cap).
+        mcap = _f(getattr(report, "market_cap_usd", None))
+        if mcap is None:
+            mcap = _f(getattr(report, "fdv_usd", None))
+
         return cls(
             chain=str(getattr(report, "chain", "") or ""),
             dex_id=str(getattr(report, "dex_id", "") or ""),
-            market_cap_usd=_f(getattr(report, "fdv_usd", None)),
+            market_cap_usd=mcap,
             liquidity_usd=_f(getattr(report, "liquidity_usd", None)),
             age_seconds=_f(getattr(report, "pair_age_seconds", None)),
             buys_5m=_i(getattr(report, "buys_5m", None)),
