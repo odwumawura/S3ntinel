@@ -1564,3 +1564,18 @@ tick return as `futures_paper`. Manual `/api/futures/paper/mark`
 remains the explicit driver. `test_futures_d2.py` (6: liquidation,
 funding accrual, no-open no-fetch, unavailable snapshot untouched,
 fetch-failure fail-soft, throttle). Suite 666 OK. Live futures locked.
+
+### D2 hardening: daemon clock/snapshot hygiene (2026-12-31)
+
+Reproduce-first audit of the D2 diff (script-confirmed, all clear
+after): (1) a NaN `now_ts` into `_tick_futures_paper` stamped the
+throttle with NaN — comparisons then never throttled again — and
+crashed inside the mark math; invalid/non-finite/bool clocks now
+reject before any stamp or fetch; (2) a non-dict venue snapshot
+surfaced in `mark_positions` as a misleading `AttributeError` with
+`snapshot_failures=0` — now coerced to a counted failed snapshot.
+Regression tests also pin the already-isolated paths: per-event
+journal failure (liquidation state stays applied, failure counted),
+state-load failure, and mark failure all remain fail-soft with no
+raise into the tick. Futures page load now guards setState after
+unmount. +5 tests. Suite 671 OK.

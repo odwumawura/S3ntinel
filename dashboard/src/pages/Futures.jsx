@@ -36,12 +36,14 @@ export default function FuturesPage({ notify, refreshAll, killSwitch }) {
   const [leverage, setLeverage] = useState('1');
   const [margin, setMargin] = useState('100');
   const loadingRef = useRef(false);
+  const mountedRef = useRef(true);
 
   const load = useCallback(async () => {
     if (loadingRef.current) return;
     loadingRef.current = true;
     try {
       const res = await api.futuresStatus();
+      if (!mountedRef.current) return;
       if (!res.available) {
         setState(prev => ({
           phase: prev.data ? 'ready' : 'error',
@@ -52,6 +54,7 @@ export default function FuturesPage({ notify, refreshAll, killSwitch }) {
       }
       setState({ phase: 'ready', data: res, error: null });
     } catch (e) {
+      if (!mountedRef.current) return;
       setState(prev => ({
         phase: prev.data ? 'ready' : 'error',
         data: prev.data,
@@ -63,9 +66,10 @@ export default function FuturesPage({ notify, refreshAll, killSwitch }) {
   }, []);
 
   useEffect(() => {
+    mountedRef.current = true;
     load();
     const t = setInterval(load, 60000);
-    return () => clearInterval(t);
+    return () => { mountedRef.current = false; clearInterval(t); };
   }, [load]);
 
   const reload = async () => { await load(); refreshAll?.(); };
