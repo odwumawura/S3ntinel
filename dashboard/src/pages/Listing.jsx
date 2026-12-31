@@ -50,7 +50,19 @@ export default function ListingPage({ U, toggleStar, isStarred, lastSync, now, o
                 </span>
               </div>
             ))}
-            {!listing.venues?.length && <p className="text-xs text-slate-500">No venues configured on the engine.</p>}
+            {!listing.venues?.length && (
+              <p className="text-xs text-slate-400 leading-relaxed">
+                No known venues matched the server's <span className="num text-slate-200">LISTING_VENUES</span> setting
+                (known: binance, bitget, okx). Leave it unset or blank — or set it to <span className="num text-slate-200">all</span> —
+                to watch all three automatically.
+              </p>
+            )}
+            {!listing.enabled && !!listing.venues?.length && (
+              <p className="text-xs text-slate-400 leading-relaxed">
+                The watcher itself is <b className="text-amber-300">off (server switch)</b>. These venues are configured and
+                will auto-watch the moment <span className="num text-slate-200">LISTING_WATCH_ENABLED=true</span> is set on the server.
+              </p>
+            )}
           </div>
 
           <h2 className={`${title} mt-5`}>

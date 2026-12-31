@@ -226,7 +226,7 @@ export default function AutoChat({ go, notify, isStarred, toggleStar, lastSync, 
   const tickAge = U.health?.majors_tick?.last_success_at ? ago(U.health.majors_tick.last_success_at, now) : null;
 
   return (
-    <div className="w-full grid xl:grid-cols-[minmax(0,1fr)_340px] gap-6 items-start">
+    <div className="w-full grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_340px] gap-6 items-start">
       <div className={`${card} !p-0 overflow-hidden flex flex-col h-[calc(100dvh-235px)] lg:h-[calc(100vh-168px)] min-h-[400px]`}>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 sm:px-5 py-3 border-b border-slate-800 bg-slate-950/60 shrink-0">
           <span className="w-10 h-10 rounded-full bg-gradient-to-br from-violet-500 to-cyan-400 flex items-center justify-center shrink-0"><Bot className="w-5 h-5 text-white" /></span>
@@ -325,7 +325,7 @@ export default function AutoChat({ go, notify, isStarred, toggleStar, lastSync, 
         </div>
 
         <div className="px-4 py-3 border-t border-slate-800 bg-slate-950/60 shrink-0">
-          <div className="flex gap-2 mb-3 overflow-x-auto pb-1 -mx-1 px-1 [scrollbar-width:none]">
+          <div className="flex flex-wrap gap-2 mb-3">
             {['Show my positions', 'Why this suggestion?', 'Show stop-loss math', 'Open listings', 'Open journal'].map(s => (
               <button key={s} onClick={() => send(s)} className="min-h-[40px] px-3.5 rounded-full bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-slate-200 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
                 <Sparkles className="w-3.5 h-3.5 text-violet-300" />{s}

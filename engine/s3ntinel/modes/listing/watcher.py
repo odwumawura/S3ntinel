@@ -72,10 +72,18 @@ def parse_min_liquidity(raw: str | None) -> float:
 
 
 def parse_venues(raw: str | None) -> list[str]:
-    """Comma list filtered to known venues; empty means none enabled."""
+    """Comma list filtered to known venues.
+
+    Unset/blank means ALL known venues (the auto-pull default).
+    The intent tokens all/default/* also mean all. A non-blank
+    list matching no known venue yields [] (fail closed — the
+    status/UI surface says so explicitly rather than watching
+    nothing silently)."""
     if raw is None or not str(raw).strip():
         return list(KNOWN_VENUES)
     wanted = [v.strip().lower() for v in str(raw).split(",") if v.strip()]
+    if any(w in ("all", "default", "*") for w in wanted):
+        return list(KNOWN_VENUES)
     return [v for v in KNOWN_VENUES if v in wanted]
 
 

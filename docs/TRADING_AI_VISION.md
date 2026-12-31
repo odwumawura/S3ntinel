@@ -613,6 +613,32 @@ market speed from day one.
   100k-line decision-grade journal window. +8 tests (one
   pre-existing assertion updated to the corrected next_id
   floor); suite 531 OK.
+- **2026-12-31 (night):** **Mobile overflow + listing-venues
+  truthfulness fixes** (owner screenshots): the Copilot chat
+  grid had no base column template, so its implicit auto track
+  sized to content and overflowed narrow viewports (clipped
+  cards/header squeeze) — now explicit `grid-cols-1` base;
+  quick-action chips wrap instead of a clipped nowrap scroll
+  strip; Panic/Stop-all get their own full-width header row on
+  mobile; journal message column flexes (`flex-1 min-w-0`) and
+  listing-detection rows now show venue + title (repeated
+  identical-looking rows were distinct detections rendered
+  indistinguishable). Venues: `parse_venues` already defaulted
+  blank/unset to all known venues; it now also honours the
+  intent tokens all/default/*, while a non-blank list matching
+  no known venue still fails closed to [] — but the Listings
+  page now says exactly that (and, when the watcher switch is
+  off, that the configured venues will auto-watch once
+  LISTING_WATCH_ENABLED=true) instead of a misleading "No
+  venues configured". Owner action remains: set
+  LISTING_WATCH_ENABLED=true in Render and leave LISTING_VENUES
+  unset/blank (or `all`). Verification note: headless-browser
+  check attempted at owner's request (Puppeteer installed);
+  the Chromium download is blocked by sandbox egress
+  (ECONNRESET to googlechromelabs.github.io — only
+  github/npm/pypi reachable), so no screenshots could be taken
+  from here; fixes verified by code audit + lint/build + tests
+  (suite 532 OK).
 
 This doc is the living Trading-AI plan until the owner declares it
 frozen and green-lights build slices (§8 order, §9 sequencing).

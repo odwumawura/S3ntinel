@@ -573,7 +573,7 @@ export default function App() {
             {data.simulated === false && data.execution_mode && (
               <span className={`${chip} bg-rose-500/15 text-rose-300 border-rose-700 hidden sm:inline-flex`}>{cap(data.execution_mode)}</span>
             )}
-            <span className="flex items-center gap-2">{panicBtn}{stopBtn}</span>
+            <span className="flex items-center gap-2 basis-full justify-end sm:basis-auto sm:justify-start">{panicBtn}{stopBtn}</span>
           </span>
         </div>
       </header>
