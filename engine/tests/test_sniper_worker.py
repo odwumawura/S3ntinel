@@ -434,6 +434,30 @@ class TestAutonomousAutoEntry(unittest.TestCase):
         self.assertFalse(self._attempt(parts))
         parts[4].execute_snipe.assert_not_called()
 
+    def test_prepare_exception_falls_back_without_raising(self):
+        # Hardening: a scan/network failure inside prepare must
+        # degrade to the human card flow THIS cycle (return False),
+        # never propagate and skip the gem silently.
+        parts = self._setup(state={"kill_switch": False})
+        parts[4].prepare_snipe.side_effect = RuntimeError("dex down")
+        self.assertFalse(self._attempt(parts))
+        parts[4].execute_snipe.assert_not_called()
+        self.assertEqual(parts[1].alert_count, 0)
+
+    def test_journal_failure_entry_still_stands(self):
+        # Hardening: MEME_AUTO_ENTRY journal write failing must not
+        # undo an entry already saved to state.
+        parts = self._setup(state={"kill_switch": False})
+
+        def flaky(event, data):
+            if event == "MEME_AUTO_ENTRY":
+                raise OSError("disk full")
+            return None
+
+        self._journal_mock.log.side_effect = flaky
+        self.assertTrue(self._attempt(parts))
+        self.assertEqual(parts[1].alert_count, 1)
+
     def test_season_mode_auto_enters_tagged_without_card(self):
         # B2: Training Season active (even in Co-Pilot) → meme
         # auto-fires as season evidence, SEASON_AUTO source, and NO

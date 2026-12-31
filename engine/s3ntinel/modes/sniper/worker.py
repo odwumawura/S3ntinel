@@ -305,7 +305,7 @@ def _meme_auto_day_stats(now_epoch: float):
     fails closed to the human-approval card flow."""
     try:
         from s3ntinel.modes.sniper.gate import read_journal_entries
-        entries, _corrupt = read_journal_entries()
+        entries, _corrupt = read_journal_entries(max_lines=100000)
     except Exception:
         return None
     today = datetime.fromtimestamp(now_epoch, timezone.utc).date()
@@ -400,31 +400,72 @@ def _attempt_autonomous_auto_entry(record, gem, registry, dispatcher, neon,
     from s3ntinel.modes.sniper.executor import (MoonbagSniperExecutor,
                                                 journal as _journal)
     executor = MoonbagSniperExecutor(max_micro_risk_usd=decision["size_usd"])
-    prep = executor.prepare_snipe(str(gem.address), decision["size_usd"])
+    try:
+        prep = executor.prepare_snipe(str(gem.address), decision["size_usd"])
+    except Exception as prep_err:
+        # Audit/scan failure (network etc.) must fall back to the
+        # human card THIS cycle, not skip the gem silently.
+        print(f"[worker auto-meme] {getattr(gem, 'symbol', '?')} pre-flight "
+              f"errored ({type(prep_err).__name__}: {prep_err}) — seeking human approval.")
+        return False
     if not prep.get("approved"):
         print(f"[worker auto-meme] {getattr(gem, 'symbol', '?')} pre-flight "
               f"refused auto entry ({prep.get('reason')}) — seeking human approval.")
         return False
-    pos = executor.execute_snipe(prep)
+    # Slot re-check + entry + save run atomically under the API
+    # mutation lock (worker shares the process with the HTTP server):
+    # a human/API snipe landing meanwhile must never be overwritten,
+    # and a refused entry here creates no position at all.
     try:
-        from s3ntinel.api import save_engine_state
-        st["active_moonbag"] = pos.to_dict()
-        save_engine_state(st)
-    except Exception as state_err:
-        print(f"[worker auto-meme] state save failed ({state_err}); "
-              "slot check may lag one cycle — entry stands (journalled).")
-    _journal.log("MEME_AUTO_ENTRY", {
-        "address": str(gem.address),
-        "symbol": getattr(gem, "symbol", None),
-        "size_usd": decision["size_usd"],
-        "entry_price": pos.entry_price_usd,
-        "risk_score": risk_score,
-        "liquidity_usd": liquidity,
-        "approval_source": "SEASON_AUTO" if season_active else "AUTO_LIMITED",
-        "trade_type": "meme",
-        "operating_mode": op_mode,
-        "limits": "size<=10/day<=3/exposure<=30/loss<=20/risk<=25/liq>=10k",
-    })
+        from s3ntinel.api import _STATE_MUTATION_LOCK
+        from s3ntinel.api import get_engine_state as _fresh_state_fn
+        from s3ntinel.api import save_engine_state as _save_state_fn
+    except Exception:
+        _STATE_MUTATION_LOCK = None
+    pos = None
+
+    def _enter_under_lock() -> bool:
+        nonlocal pos
+        fresh = _fresh_state_fn() or {}
+        mb = fresh.get("active_moonbag") if isinstance(fresh, dict) else None
+        if isinstance(mb, dict) and str(mb.get("status") or "").upper() in ("ACTIVE", "FREE_MOONBAG"):
+            return False
+        pos = executor.execute_snipe(prep)
+        fresh["active_moonbag"] = pos.to_dict()
+        _save_state_fn(fresh)
+        return True
+
+    try:
+        if _STATE_MUTATION_LOCK is not None:
+            with _STATE_MUTATION_LOCK:
+                entered = _enter_under_lock()
+        else:
+            entered = _enter_under_lock()
+    except Exception as enter_err:
+        print(f"[worker auto-meme] {getattr(gem, 'symbol', '?')} entry failed "
+              f"({type(enter_err).__name__}: {enter_err}) — seeking human approval.")
+        return False
+    if not entered:
+        print(f"[worker auto-meme] {getattr(gem, 'symbol', '?')} held for human "
+              "approval — slot_occupied (re-checked under lock).")
+        return False
+    try:
+        _journal.log("MEME_AUTO_ENTRY", {
+            "address": str(gem.address),
+            "symbol": getattr(gem, "symbol", None),
+            "size_usd": decision["size_usd"],
+            "entry_price": pos.entry_price_usd,
+            "risk_score": risk_score,
+            "liquidity_usd": liquidity,
+            "approval_source": "SEASON_AUTO" if season_active else "AUTO_LIMITED",
+            "trade_type": "meme",
+            "operating_mode": op_mode,
+            "limits": "size<=10/day<=3/exposure<=30/loss<=20/risk<=25/liq>=10k",
+        })
+    except Exception as journal_err:
+        # Entry already stands (state saved); a journal hiccup must
+        # not undo it or skip the delivered marking below.
+        print(f"[worker auto-meme] entry stands but MEME_AUTO_ENTRY journal failed: {journal_err}")
     record.alert_count = 1
     record.last_alert_at = now
     record.last_realert_attempt_at = now

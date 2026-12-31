@@ -1,5 +1,6 @@
 from __future__ import annotations
 import json
+import math
 import os
 import re
 import sys
@@ -100,6 +101,25 @@ def _feed_check_payload() -> dict:
     _FEED_CHECK_CACHE.update({"at": now, "result": result})
     return result
 STATE_FILE = settings.state_dir / "engine_state.json"
+
+# Serializes short state-mutating critical sections (instruct execute,
+# sniper execute, season start/end): ThreadingHTTPServer serves each
+# request on its own thread, and check-then-write without a lock loses
+# concurrent updates. Held only around local state/journal work (the
+# sniper pre-flight scan is the one deliberate exception — see there);
+# the meme worker takes the same lock around its slot re-check + save.
+_STATE_MUTATION_LOCK = threading.Lock()
+_MAX_BODY_BYTES = 65536
+
+
+def _clamped_content_length(headers) -> int:
+    """Content-Length clamped to [0, _MAX_BODY_BYTES]: an absurd or
+    malformed header must not force a giant read."""
+    try:
+        n = int(headers.get("Content-Length", 0) or 0)
+    except (TypeError, ValueError):
+        return 0
+    return max(0, min(n, _MAX_BODY_BYTES))
 
 
 def _with_mode_fields(st: dict) -> dict:
@@ -1014,99 +1034,125 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                         **_mode_echo(),
                     }).encode("utf-8"))
                     return
-                token_ok, token_reason = consume_meme_approval(
-                    body.get("approval_token") or body.get("approval"), address, amount_usd
-                )
-                if not token_ok:
-                    token_messages = {
-                        "meme_approval_required": "Meme execution requires user approval first (POST /api/sniper/approve).",
-                        "meme_approval_expired": "Meme approval expired. Approve again to execute.",
-                        "meme_approval_mismatch": "Approval token does not match this address/amount. Approve again.",
-                    }
-                    self._set_headers(403)
-                    self.wfile.write(json.dumps({
-                        "status": "error",
-                        "error": token_reason,
-                        "message": token_messages.get(token_reason, "Meme approval required."),
-                        **_mode_echo(),
-                    }).encode("utf-8"))
-                    return
-                # The token is burned in the state file; clear it in this
-                # handler's local copy too, or the save below would
-                # resurrect it (stale-state write-back).
-                st["pending_meme_approval"] = None
-                from s3ntinel.modes.sniper.executor import MoonbagSniperExecutor
-                ex = MoonbagSniperExecutor(max_micro_risk_usd=10.0)
-                prep = ex.prepare_snipe(address, amount_usd)
-                if not prep.get("approved"):
-                    self._set_headers(400)
-                    self.wfile.write(json.dumps({"status": "error", "message": prep.get("reason"), "report": prep.get("report"), **_mode_echo()}).encode("utf-8"))
-                    return
-                pos = ex.execute_snipe(prep)
-                st["active_moonbag"] = pos.to_dict()
-                save_engine_state(st)
-                journal.log("MOONBAG_SNIPE_OPENED", {
-                    "address": address,
-                    "amount_usd": amount_usd,
-                    "status": getattr(pos, "status", None),
-                    "source": "SNIPER_EXECUTE",
-                    "approval_source": "USER_APPROVAL_TOKEN",
-                    "trade_type": "meme",
-                    "operating_mode": get_operating_mode(),
-                })
-                self._set_headers(200)
-                self.wfile.write(json.dumps({"status": "success", "position": pos.to_dict(), **_mode_echo()}).encode("utf-8"))
+                # Slot check + token consume + entry + save run under
+                # the mutation lock (the meme worker takes the same
+                # lock): a second snipe must never overwrite the open
+                # moonbag slot, and a slot refusal must not burn the
+                # approval token. The pre-flight prepare scan runs
+                # inside the lock deliberately — atomicity of
+                # check->entry beats a few seconds of serialization.
+                with _STATE_MUTATION_LOCK:
+                    _fresh0 = get_engine_state() or {}
+                    _mb = _fresh0.get("active_moonbag") if isinstance(_fresh0, dict) else None
+                    if isinstance(_mb, dict) and str(_mb.get("status") or "").upper() in ("ACTIVE", "FREE_MOONBAG"):
+                        self._set_headers(409)
+                        self.wfile.write(json.dumps({
+                            "status": "error",
+                            "error": "slot_occupied",
+                            "message": "A moonbag position is already open — close it before sniping another. Your approval token was not used.",
+                            **_mode_echo(),
+                        }).encode("utf-8"))
+                        return
+                    token_ok, token_reason = consume_meme_approval(
+                        body.get("approval_token") or body.get("approval"), address, amount_usd
+                    )
+                    if not token_ok:
+                        token_messages = {
+                            "meme_approval_required": "Meme execution requires user approval first (POST /api/sniper/approve).",
+                            "meme_approval_expired": "Meme approval expired. Approve again to execute.",
+                            "meme_approval_mismatch": "Approval token does not match this address/amount. Approve again.",
+                        }
+                        self._set_headers(403)
+                        self.wfile.write(json.dumps({
+                            "status": "error",
+                            "error": token_reason,
+                            "message": token_messages.get(token_reason, "Meme approval required."),
+                            **_mode_echo(),
+                        }).encode("utf-8"))
+                        return
+                    # The token is burned in the state file; clear it in this
+                    # handler's local copy too, or the save below would
+                    # resurrect it (stale-state write-back).
+                    st["pending_meme_approval"] = None
+                    from s3ntinel.modes.sniper.executor import MoonbagSniperExecutor
+                    ex = MoonbagSniperExecutor(max_micro_risk_usd=10.0)
+                    prep = ex.prepare_snipe(address, amount_usd)
+                    if not prep.get("approved"):
+                        self._set_headers(400)
+                        self.wfile.write(json.dumps({"status": "error", "message": prep.get("reason"), "report": prep.get("report"), **_mode_echo()}).encode("utf-8"))
+                        return
+                    pos = ex.execute_snipe(prep)
+                    _fresh = get_engine_state() or {}
+                    _fresh["active_moonbag"] = pos.to_dict()
+                    save_engine_state(_fresh)
+                    journal.log("MOONBAG_SNIPE_OPENED", {
+                        "address": address,
+                        "amount_usd": amount_usd,
+                        "status": getattr(pos, "status", None),
+                        "source": "SNIPER_EXECUTE",
+                        "approval_source": "USER_APPROVAL_TOKEN",
+                        "trade_type": "meme",
+                        "operating_mode": get_operating_mode(),
+                    })
+                    self._set_headers(200)
+                    self.wfile.write(json.dumps({"status": "success", "position": pos.to_dict(), **_mode_echo()}).encode("utf-8"))
             except Exception as e:
                 self._set_headers(500)
                 self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
 
         elif self.path == "/api/season/start":
             # Begin a Training Season (B2). Owner action; engine-owned
-            # state. Refuses while a season is already active.
-            _drain_body = int(self.headers.get("Content-Length", 0) or 0)
+            # state. Refuses while a season is already active. The
+            # check-then-write runs under the mutation lock so two
+            # concurrent starts cannot both succeed.
+            _drain_body = _clamped_content_length(self.headers)
             if _drain_body > 0:
                 self.rfile.read(_drain_body)
-            try:
-                from s3ntinel.execution.season import start_season
-                _season = start_season()
-            except ValueError as ve:
-                self._set_headers(409)
-                self.wfile.write(json.dumps({"status": "error", "error": str(ve), **_mode_echo()}).encode("utf-8"))
-                return
-            except Exception as e:
-                self._set_headers(500)
-                self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
-                return
-            journal.log("SEASON_STARTED", {"sleeve_usd": _season["sleeve_usd"],
-                                           "season_length_days": _season["season_length_days"]})
-            self._set_headers(200)
-            self.wfile.write(json.dumps({"status": "success", "season": _season, **_mode_echo()}).encode("utf-8"))
+            with _STATE_MUTATION_LOCK:
+                try:
+                    from s3ntinel.execution.season import start_season
+                    _season = start_season()
+                except ValueError as ve:
+                    self._set_headers(409)
+                    self.wfile.write(json.dumps({"status": "error", "error": str(ve), **_mode_echo()}).encode("utf-8"))
+                    return
+                except Exception as e:
+                    self._set_headers(500)
+                    self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+                    return
+                journal.log("SEASON_STARTED", {"sleeve_usd": _season["sleeve_usd"],
+                                               "season_length_days": _season["season_length_days"]})
+                self._set_headers(200)
+                self.wfile.write(json.dumps({"status": "success", "season": _season, **_mode_echo()}).encode("utf-8"))
 
         elif self.path == "/api/season/end":
             # End the season and freeze Day-30 verdicts from the
             # journal (season-tagged pairs only). Refuses when idle.
-            _drain_body = int(self.headers.get("Content-Length", 0) or 0)
+            # Verdict computation + end run under the mutation lock so
+            # the frozen verdicts match the state at the end instant.
+            _drain_body = _clamped_content_length(self.headers)
             if _drain_body > 0:
                 self.rfile.read(_drain_body)
-            try:
-                from s3ntinel.execution.season import (build_season_verdicts,
-                                                       end_season)
-                from s3ntinel.modes.sniper.gate import read_journal_entries
-                _entries, _corrupt = read_journal_entries()
-                _verdicts = build_season_verdicts(_entries)
-                _season = end_season(verdicts=_verdicts)
-            except ValueError as ve:
-                self._set_headers(409)
-                self.wfile.write(json.dumps({"status": "error", "error": str(ve), **_mode_echo()}).encode("utf-8"))
-                return
-            except Exception as e:
-                self._set_headers(500)
-                self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
-                return
-            journal.log("SEASON_VERDICT", {"verdicts": _verdicts["strategies"],
-                                           "sleeve": _verdicts["sleeve"]})
-            self._set_headers(200)
-            self.wfile.write(json.dumps({"status": "success", "season": _season, "verdicts": _verdicts, **_mode_echo()}).encode("utf-8"))
+            with _STATE_MUTATION_LOCK:
+                try:
+                    from s3ntinel.execution.season import (build_season_verdicts,
+                                                           end_season)
+                    from s3ntinel.modes.sniper.gate import read_journal_entries
+                    _entries, _corrupt = read_journal_entries()
+                    _verdicts = build_season_verdicts(_entries)
+                    _season = end_season(verdicts=_verdicts)
+                except ValueError as ve:
+                    self._set_headers(409)
+                    self.wfile.write(json.dumps({"status": "error", "error": str(ve), **_mode_echo()}).encode("utf-8"))
+                    return
+                except Exception as e:
+                    self._set_headers(500)
+                    self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+                    return
+                journal.log("SEASON_VERDICT", {"verdicts": _verdicts["strategies"],
+                                               "sleeve": _verdicts["sleeve"]})
+                self._set_headers(200)
+                self.wfile.write(json.dumps({"status": "success", "season": _season, "verdicts": _verdicts, **_mode_echo()}).encode("utf-8"))
 
         elif self.path == "/api/copilot/instruct":
             # Phase B1 two-way Copilot (TRADING_AI_VISION §1): human-
@@ -1120,7 +1166,7 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
             # Fail-closed: missing evidence, mock brain, veto, or a
             # risk refusal all block execution with reasons shown.
             try:
-                length = int(self.headers.get("Content-Length", 0))
+                length = _clamped_content_length(self.headers)
                 body = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
                 if not isinstance(body, dict):
                     raise ValueError("body must be a JSON object")
@@ -1168,8 +1214,21 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                 self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
                 return
             cur = df.iloc[-1]
-            price = float(cur["close"])
-            atr = float(cur.get("atr", price * 0.015))
+
+            def _fin(v, default):
+                try:
+                    f = float(v)
+                except (TypeError, ValueError):
+                    return default
+                return f if math.isfinite(f) else default
+
+            # Non-finite/non-positive market values must never reach
+            # the risk law (NaN comparisons can wave a trade through)
+            # or JSON serialization (NaN is invalid JSON for clients).
+            price = _fin(cur.get("close"), float("nan"))
+            price_ok = math.isfinite(price) and price > 0
+            atr = _fin(cur.get("atr"), price * 0.015 if price_ok else float("nan"))
+            atr_ok = math.isfinite(atr) and atr > 0
             contradictions: list = []
             evidence_ok = True
             regime_name = "unknown"
@@ -1195,25 +1254,32 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                     signal=1,
                     regime=regime_name,
                     candle_stats={
-                        "close": price,
-                        "rsi": float(cur.get("rsi", 50.0)),
-                        "zscore": float(cur.get("zscore", 0.0)),
-                        "vol_spike": float(cur.get("vol_spike", 1.0)),
+                        "close": price if price_ok else 0.0,
+                        "rsi": _fin(cur.get("rsi"), 50.0),
+                        "zscore": _fin(cur.get("zscore"), 0.0),
+                        "vol_spike": _fin(cur.get("vol_spike"), 1.0),
                     },
                     contradictions=contradictions,
                 )
-            positions = [q for q in (st.get("active_positions") or []) if isinstance(q, dict)]
-            exposure = sum(float(q.get("size_usd", 0.0) or 0.0) for q in positions)
-            wallet = float(st.get("wallet_balance", settings.initial_equity))
-            dec = RiskManager(settings).check_entry(
-                equity=wallet,
-                open_positions=len(positions),
-                price=price,
-                atr=atr,
-                signal=1,
-                calendar_day=datetime.now(timezone.utc).date(),
-                current_exposure_usd=exposure,
-            )
+            try:
+                positions = [q for q in (st.get("active_positions") or []) if isinstance(q, dict)]
+                exposure = sum(float(q.get("size_usd", 0.0) or 0.0) for q in positions)
+                wallet = _fin(st.get("wallet_balance", settings.initial_equity), 0.0)
+                dec = None
+                if price_ok and atr_ok:
+                    dec = RiskManager(settings).check_entry(
+                        equity=wallet,
+                        open_positions=len(positions),
+                        price=price,
+                        atr=atr,
+                        signal=1,
+                        calendar_day=datetime.now(timezone.utc).date(),
+                        current_exposure_usd=exposure,
+                    )
+            except Exception as e:
+                self._set_headers(500)
+                self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+                return
             blocked: list[str] = []
             if not evidence_ok:
                 blocked.append("Evidence unavailable — cross-checks could not run (fail-closed).")
@@ -1221,14 +1287,16 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                 blocked.append("Brain review unavailable (no LLM provider configured) — instruct execution needs a real review.")
             if brain_dec is not None and brain_dec.decision != "APPROVE":
                 blocked.append(f"Brain verdict {brain_dec.decision} — entry not approved.")
-            if not dec.approved:
+            if dec is None:
+                blocked.append("Market price/ATR unavailable — cannot size safely (fail-closed).")
+            elif not dec.approved:
                 blocked.append(f"Risk law refused: {dec.reason}")
             executable = not blocked
             assessment = {
                 "symbol": symbol,
                 "side": "LONG",
                 "trade_type": "spot",
-                "price": price,
+                "price": price if price_ok else None,
                 "regime": regime_name,
                 "brain": {
                     "decision": brain_dec.decision if brain_dec else "VETO",
@@ -1239,10 +1307,10 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                 "contradiction_status": ("UNKNOWN" if not evidence_ok else ("ALL CLEAR" if not contradictions else f"{len(contradictions)} Divergences")),
                 "contradictions_count": len(contradictions) if evidence_ok else None,
                 "risk": {
-                    "approved": bool(dec.approved),
-                    "reason": dec.reason,
-                    "size_usd": getattr(dec, "qty_usd", None) if dec.approved else None,
-                    "stop_price": getattr(dec, "stop_price", None) if dec.approved else None,
+                    "approved": bool(dec and dec.approved),
+                    "reason": dec.reason if dec else "market data unavailable",
+                    "size_usd": getattr(dec, "qty_usd", None) if dec and dec.approved else None,
+                    "stop_price": getattr(dec, "stop_price", None) if dec and dec.approved else None,
                     "risk_usd": round(wallet * (settings.risk_per_trade_pct / 100.0), 2),
                 },
                 "executable": executable,
@@ -1254,10 +1322,13 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                 self.wfile.write(json.dumps({"status": "assessed", "assessment": assessment, **_mode_echo()}).encode("utf-8"))
                 return
             if not executable:
+                try:
+                    journal.log("INSTRUCT_BLOCKED", {"symbol": symbol, "reasons": blocked})
+                except Exception:
+                    pass  # the refusal still returns; audit best-effort
                 self._set_headers(400)
                 self.wfile.write(json.dumps({"status": "error", "error": "instruct_blocked", "message": "; ".join(blocked), "assessment": assessment, **_mode_echo()}).encode("utf-8"))
                 return
-            journal.log("BRAIN_REVIEW", {"symbol": symbol, **brain_dec.to_dict()})
             pos = {
                 "symbol": symbol,
                 "strategy": "UserInstructedEntry",
@@ -1272,24 +1343,37 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                 "operating_mode": get_operating_mode(),
                 "approval_source": "COPILOT_INSTRUCT",
             }
-            positions.append(pos)
-            st["active_positions"] = positions
-            st["active_position"] = positions[0]
-            save_engine_state(st)
-            journal.log("POSITION_OPENED", {
-                "symbol": symbol,
-                "strategy": "UserInstructedEntry",
-                "side": "LONG",
-                "entry_price": price,
-                "stop_price": dec.stop_price,
-                "size_usd": dec.qty_usd,
-                "risk_usd": pos["risk_usd"],
-                "source": "COPILOT_INSTRUCT",
-                "trade_type": "spot",
-                "operating_mode": get_operating_mode(),
-            })
+            try:
+                with _STATE_MUTATION_LOCK:
+                    # Re-read inside the lock: the request-level `st`
+                    # snapshot may be stale (ThreadingHTTPServer);
+                    # append to the freshest positions so concurrent
+                    # writers never lose each other's entries.
+                    fresh = get_engine_state() or {}
+                    fresh_positions = [q for q in (fresh.get("active_positions") or []) if isinstance(q, dict)]
+                    fresh_positions.append(pos)
+                    fresh["active_positions"] = fresh_positions
+                    fresh["active_position"] = fresh_positions[0]
+                    save_engine_state(fresh)
+                    journal.log("BRAIN_REVIEW", {"symbol": symbol, **brain_dec.to_dict()})
+                    journal.log("POSITION_OPENED", {
+                        "symbol": symbol,
+                        "strategy": "UserInstructedEntry",
+                        "side": "LONG",
+                        "entry_price": price,
+                        "stop_price": dec.stop_price,
+                        "size_usd": dec.qty_usd,
+                        "risk_usd": pos["risk_usd"],
+                        "source": "COPILOT_INSTRUCT",
+                        "trade_type": "spot",
+                        "operating_mode": get_operating_mode(),
+                    })
+            except Exception as e:
+                self._set_headers(500)
+                self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+                return
             self._set_headers(200)
-            self.wfile.write(json.dumps({"status": "success", "position": pos, "state": st, "assessment": assessment, **_mode_echo()}).encode("utf-8"))
+            self.wfile.write(json.dumps({"status": "success", "position": pos, "state": fresh, "assessment": assessment, **_mode_echo()}).encode("utf-8"))
 
         elif self.path == "/api/expert/manual-entry":
             # Expert full control (M4): user-initiated paper spot entry.

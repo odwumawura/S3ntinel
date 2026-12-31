@@ -219,6 +219,27 @@ class TestCopilotInstruct(unittest.TestCase):
         self.assertEqual(payload["error"], "invalid_request")
         self.assertEqual(self._state().get("active_positions"), [])
 
+    def test_nan_price_blocked_and_audited(self):
+        # Hardening: a non-finite close must never reach the risk law
+        # (NaN comparisons can wave trades through) or JSON responses
+        # (NaN is invalid JSON). Blocked executes are journalled.
+        df = make_candle_fixture(n=60)
+        df.loc[df.index[-1], "close"] = float("nan")
+        with mock.patch("s3ntinel.core.market_data.get_market_candles",
+                        return_value=df):
+            code, payload = self._request(
+                {"symbol": "ETHUSDT", "side": "LONG", "action": "execute"})
+        self.assertEqual(code, 400, payload)
+        self.assertEqual(payload["error"], "instruct_blocked")
+        a = payload["assessment"]
+        self.assertIsNone(a["price"])
+        self.assertTrue(any("cannot size safely" in r
+                            for r in a["blocked_reasons"]), a["blocked_reasons"])
+        self.assertFalse(a["risk"]["approved"])
+        events = [e.get("event") for e in self._journal_entries()]
+        self.assertIn("INSTRUCT_BLOCKED", events)
+        self.assertEqual(self._state().get("active_positions"), [])
+
     def test_kill_switch_blocks(self):
         state = self._state()
         state["kill_switch"] = True
