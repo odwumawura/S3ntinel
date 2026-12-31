@@ -100,6 +100,49 @@ stop-out; kill switch 25% = ~$25 drawdown = full stop.
 second-order factor only (later stop detection, staler momentum entries) —
 both loss and recovery days ran at 2-min, so selection/variance dominated.
 
+## Exit forensics (2026-12-30, n=60 exits — DexScreener "what happened after we exited")
+
+> Method: our DB keeps no post-exit price tape (exited tokens leave the scan
+> universe → zero report rows after close), so each exit was priced against
+> DexScreener's current price (batched /tokens/v1 lookup). Verdicts compare
+> post-exit move vs our exit price.
+
+1. **STOP LOSS — 12/13 validated, 0 premature.** Median move since exit:
+   **−82%** (e.g. Max −99%, 20267 −94%, gln −82%). Every stop-out was a real
+   collapse in progress. **DO NOT widen stops** — the leak is not placement.
+   Real leak: stops GAP THROUGH between checks (exits land −32%…−64% below
+   entry vs the ~15-20% stop distance) because memecoin dumps are instant.
+   Mitigations: smaller positions, faster manage cadence, earlier wallet
+   signals — never wider stops.
+2. **WATCH-WALLET EXIT — 41/47 validated (median −98% since exit), only 4
+   premature.** This is the crown-jewel signal (it self-corrected the run-2
+   net-negative pattern). The 4 rips (faucet +272%, PEPEF +93%, GLORP +86%,
+   mimbo +45% ≈ 8.5% of exits) are exactly the P3-2 partial-exit upside —
+   keep full-exit as default.
+3. **TP/TRAILING — winners keep running after we sell** (median +217%;
+   AINN +356…616% after its 3 ladder exits). The ladder + moon bag captured
+   $114 on AINN but left a lot on the table. P3 experiment (n=6, survivorship
+   caveat): larger moon-bag fraction or wider TP2.
+4. **Report-tape gap:** P2-2 replay snapshots remain important — today we
+   cannot answer "why did we enter this loser?" from stored data; DexScreener
+   post-hoc pricing is the stopgap.
+
+## Gate status (2026-12-30 afternoon — the numbers)
+
+| Window | Closed | Win rate | Realized | Profit factor |
+|---|---|---|---|---|
+| All time (69 trades) | 69 | 38% | **+$47.51** | 1.11 |
+| **Trailing 30 (the proposed gate)** | 30 | 43% | **+$70.49** | **1.50** |
+| Last 24h | 39 | 41% | +$48.20 | 1.24 |
+
+**Proposed graduation gate (trailing 30: PF ≥ 1.15 AND net-positive) is
+objectively PASSED** as of 2026-12-30. User holds the trigger — stated
+condition: "later when I find the paper trading more successful." Caveats
+recorded honestly: n=30 is bare minimum; AINN alone contributed ~$115 of
+the trailing window; one token's run ≠ sustained edge. Recommendation:
+let it keep printing at 1-min; if the gate still holds after AINN stops
+dominating the trailing window, start the <$100 trial per the plan above.
+
 ## Platform capacity (free tier, measured assumptions)
 
 | Resource | Limit | Our use | Verdict |
