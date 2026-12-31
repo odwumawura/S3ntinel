@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, FlaskConical, Pause, Play, Plus, RefreshCw, Skull, Wallet, X } from 'lucide-react';
 import { api, errText } from '../api';
 import { money, shortAddr } from '../utils/format';
@@ -63,6 +63,87 @@ function actionsFor(hyp) {
     acts.push({ action: 'kill', label: 'Kill', icon: Skull, cls: btnGhost });
   }
   return acts;
+}
+
+const VERDICT_META = {
+  DECISION_READY: { label: 'Decision ready', cls: 'border-emerald-700 text-emerald-300' },
+  KILL_CANDIDATE: { label: 'Kill candidate', cls: 'border-rose-800 text-rose-400' },
+  HOLD: { label: 'Hold', cls: 'border-amber-700 text-amber-300' },
+  INSUFFICIENT_EVIDENCE: { label: 'Insufficient evidence', cls: 'border-slate-600 text-slate-300' },
+};
+
+/* Evidence review: every shadow/paper accumulation vs its
+   promotion gate, in one deterministic read. Recommendations
+   only — nothing here promotes or enforces anything. */
+function EvidenceReviewCard({ notify }) {
+  const [state, setState] = useState({ phase: 'loading', review: null, error: null });
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
+  const load = useCallback(async () => {
+    try {
+      const res = await api.evidenceReview();
+      if (!mountedRef.current) return;
+      if (!res.available) {
+        setState({ phase: 'error', review: null, error: `Evidence review unavailable (${res.error_type || 'engine error'}).` });
+        return;
+      }
+      setState({ phase: 'ready', review: res.review, error: null });
+    } catch (e) {
+      if (!mountedRef.current) return;
+      setState({ phase: 'error', review: null, error: errText(e, 'Evidence review failed.') });
+    }
+  }, []);
+
+  useEffect(() => { load(); }, [load]);
+
+  const sections = state.review ? Object.values(state.review.sections || {}) : [];
+  return (
+    <section aria-label="Evidence review" className="rounded-3xl border border-slate-800 bg-slate-900/80 p-4">
+      <div className="flex items-center gap-2">
+        <h3 className="font-bold text-slate-100">Evidence review — shadow vs gates</h3>
+        <button
+          onClick={() => { load(); notify('Evidence review refreshing…'); }}
+          aria-label="Reload evidence review"
+          className="ml-auto min-h-[36px] min-w-[36px] rounded-full bg-slate-800 border border-slate-700 text-slate-300 inline-flex items-center justify-center"
+        >
+          <RefreshCw className={`w-4 h-4 ${state.phase === 'loading' ? 'animate-spin' : ''}`} />
+        </button>
+      </div>
+      <p className="mt-1 text-xs text-slate-500 leading-relaxed">
+        Deterministic roll-up of journaled shadow/paper evidence per system. Verdicts are
+        recommendations for your decision — nothing promotes or enforces automatically.
+      </p>
+      {state.phase === 'loading' && <p className="mt-3 text-xs text-slate-400">Reading journal evidence…</p>}
+      {state.phase === 'error' && (
+        <p className="mt-3 text-xs text-rose-300">{state.error} The card stays empty rather than guessing.</p>
+      )}
+      {state.phase === 'ready' && (
+        <div className="mt-3 space-y-2">
+          {sections.map((s) => {
+            const meta = VERDICT_META[s.verdict] || VERDICT_META.INSUFFICIENT_EVIDENCE;
+            const exp = s.metrics?.expectancy_usd;
+            return (
+              <div key={s.system} className="rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-2.5 text-xs">
+                <p className="flex flex-wrap items-center gap-2">
+                  <b className="text-white">{s.system}</b>
+                  <span className={`${chip} ${meta.cls}`}>{meta.label}</span>
+                  <span className="num text-slate-400 ml-auto">
+                    {s.samples} / {s.required_samples} samples
+                    {exp != null ? ` · expectancy ${signedUsd(exp)}/trade` : ''}
+                  </span>
+                </p>
+                {s.note && <p className="text-slate-500 mt-1 leading-relaxed">{s.note}</p>}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
 }
 
 export default function ResearchPage({ notify }) {
@@ -189,6 +270,8 @@ export default function ResearchPage({ notify }) {
           and adopting never changes governed trading by itself.
         </p>
       </header>
+
+      <EvidenceReviewCard notify={notify} />
 
       {sleeves.length > 0 && (
         <section aria-label="Shadow sleeves" className="grid gap-3 sm:grid-cols-2">
