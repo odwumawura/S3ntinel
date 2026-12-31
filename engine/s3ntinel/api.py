@@ -45,6 +45,7 @@ _FEED_CHECK_CACHE: dict = {"at": 0.0, "result": None}
 _CHART_SYMBOLS = {"BTCUSDT", "ETHUSDT", "SOLUSDT"}
 _CHART_TIMEFRAMES = {"15m", "1h", "4h", "1d"}
 _ALERTS_PATH = settings.state_dir / "price_alerts.json"
+_WATCH_PREFS_PATH = settings.state_dir / "watch_prefs.json"
 _NOTIF_READS_PATH = settings.state_dir / "notification_reads.json"
 _CHAT_LAST_AT = 0.0
 
@@ -694,6 +695,16 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                 alerts = PriceAlertStore(_ALERTS_PATH).list_alerts()
                 self._set_headers(200)
                 self.wfile.write(json.dumps({"alerts": alerts}).encode("utf-8"))
+            except Exception as e:
+                self._set_headers(500)
+                self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+
+        elif self.path == "/api/watch-prefs":
+            try:
+                from s3ntinel.execution.watch_prefs import get_watch_prefs
+                self._set_headers(200)
+                self.wfile.write(json.dumps(
+                    get_watch_prefs(_WATCH_PREFS_PATH)).encode("utf-8"))
             except Exception as e:
                 self._set_headers(500)
                 self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
@@ -1951,6 +1962,32 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
             self._set_headers(200)
             self.wfile.write(json.dumps({
                 "status": "success", "alert": alert}).encode("utf-8"))
+
+        elif self.path == "/api/watch-prefs/star":
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+                body = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
+                if not isinstance(body, dict):
+                    raise ValueError("body must be a JSON object")
+            except Exception:
+                self._set_headers(400)
+                self.wfile.write(json.dumps({
+                    "status": "error", "error": "invalid_request",
+                    "message": "Request body must be JSON like {\"id\": \"BTCUSDT\", \"starred\": true}"}).encode("utf-8"))
+                return
+            try:
+                from s3ntinel.execution.watch_prefs import set_star
+                payload = set_star(body.get("id"), body.get("starred"),
+                                   _WATCH_PREFS_PATH)
+            except ValueError as e:
+                self._set_headers(400)
+                self.wfile.write(json.dumps({
+                    "status": "error", "error": "invalid_star",
+                    "message": str(e)}).encode("utf-8"))
+                return
+            self._set_headers(200)
+            self.wfile.write(json.dumps({
+                "status": "success", **payload}).encode("utf-8"))
 
         elif self.path == "/api/notifications/read":
             try:
