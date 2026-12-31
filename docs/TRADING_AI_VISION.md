@@ -1153,3 +1153,24 @@ their correct media queries) — the sandbox has no browser binary
 and Chromium downloads remain blocked, so no Puppeteer screenshot
 is possible from here; owner screenshot after deploy is the visual
 check. Suite unchanged 548 OK (no engine changes).
+
+### Chat declutter: footer/disclaimer out, composer pinned, chips one row (2026-12-31 night)
+
+Owner: the text under/around the Autonomous composer was clumsy
+dead space. Removed completely from the UI: the chat disclaimer
+line ("Autonomous trades only inside your risk rules…") and the
+global footer ("S3ntinel UI-5 · paper rehearsal build · every
+figure comes straight from the engine…"). The build identity now
+lives only in Settings → Technical details (new "Build" row);
+guardrail behaviour is unchanged — only the on-screen copy went.
+The chat card no longer stops mid-screen: its height is
+`100dvh − measured header − main padding − bottom nav − safe-area
+− 12px gap` (App measures the sticky header via ResizeObserver
+into `--hdr-h`, so any header wrap — banners included — keeps the
+composer pinned just above the bottom nav; the old fixed 235px
+reserve left ~100px of dead space). Suggestion chips are now a
+single horizontally scrollable row on small screens (edge fade,
+hidden scrollbar) instead of a two-row stack eating message
+space; they wrap as before at lg. Desktop card sizing unchanged.
+Verified in built CSS (base/sm height rules with var()+env(),
+lg rule untouched). Suite unchanged 548 OK (no engine changes).
