@@ -1,5 +1,6 @@
 from __future__ import annotations
 import json
+import math
 import urllib.request
 from dataclasses import dataclass, asdict
 from datetime import datetime, timezone
@@ -31,7 +32,13 @@ class WhaleNetflowRadar:
     """
 
     def __init__(self, large_transfer_threshold_btc: float = 1000.0):
-        self.threshold_btc = large_transfer_threshold_btc
+        # Sanitize: a bool/NaN/negative threshold would alert on
+        # zero-value transfers or silently disable the radar.
+        t = large_transfer_threshold_btc
+        if isinstance(t, bool) or not isinstance(t, (int, float)) \
+                or not math.isfinite(t) or t <= 0:
+            t = 1000.0
+        self.threshold_btc = float(t)
 
     def scan_whale_activity(self, spot_price: float | None = None) -> list[WhaleMovementAlert]:
         """
@@ -68,7 +75,7 @@ class WhaleNetflowRadar:
             return alerts
         price_ok = (isinstance(spot_price, (int, float))
                     and not isinstance(spot_price, bool)
-                    and spot_price > 0)
+                    and math.isfinite(spot_price) and spot_price > 0)
         for idx, tx in enumerate(recent_txs[:15]):
             if not isinstance(tx, dict):
                 continue
@@ -77,12 +84,16 @@ class WhaleNetflowRadar:
                 continue
             try:
                 val_btc = float(val_sat) / 1e8
-            except (TypeError, ValueError):
-                continue
-            if val_btc != val_btc or val_btc in (float("inf"), float("-inf")):
+            except (TypeError, ValueError, OverflowError):
+                continue  # huge ints (10**400) overflow float() -- skip
+            if not math.isfinite(val_btc):
                 continue  # NaN/inf is not a transfer
             if val_btc >= self.threshold_btc:
-                val_usd = round(val_btc * spot_price, 2) if price_ok else None
+                val_usd = None
+                if price_ok:
+                    product = val_btc * spot_price
+                    if math.isfinite(product):
+                        val_usd = round(product, 2)
                 txid = tx.get("txid") if isinstance(tx.get("txid"), str) else ""
                 alerts.append(WhaleMovementAlert(
                     alert_id=f"WHALE-TX-{txid[:8] if txid else f'idx{idx}'}",

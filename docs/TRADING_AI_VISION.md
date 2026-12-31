@@ -1622,3 +1622,25 @@ with no entity labels in the free feed — removed. Alerts are now
 A labelled free whale source still has to pass the probe before any
 majors signal may consume whale direction. Tests: news 7, derivatives
 8, whale +3. Live trading remains locked.
+
+### Phase E hardening: hostile-payload hygiene (2026-12-31)
+
+Reproduce-first audit of the Phase E diff (script-confirmed, all
+clear after): (1) `venues._f` crashed with `OverflowError` on
+huge-int payload numbers (`10**400`) — a malformed venue field took
+down parsers instead of degrading to None; (2) OKX liquidations
+returned `shape_ok=True` for a non-empty payload with no `details`
+anywhere, masking a shape change as real zero liquidations — now
+fails closed (genuinely empty list stays a valid quiet sample);
+(3) amount×price could overflow to an `inf` notional row — skipped;
+liquidation `limit` params sanitized/clamped; (4) news `now_ts=NaN`
+leaked NaN age/score into evidence values (strict-JSON illegal) —
+invalid clocks now fall back to wall time (D2 lesson), and feeds
+with DTD `<!ENTITY` definitions fail closed instead of expanding;
+symbol-only titles ("!!!") no longer merge into one phantom story;
+negative OKX open interest is unavailable, not data; (5) whale
+radar crashed on huge-int `value` (uncaught `OverflowError` killed
+`/api/whales`), accepted `inf` spot prices into `value_usd`, and a
+negative threshold alerted on zero-value transfers — all sanitized
+(finite checks, constructor threshold reset to the 1,000 BTC
+default, finite value products). +11 tests. Suite 699 OK.

@@ -110,6 +110,34 @@ class TestNewsE1(unittest.TestCase):
         scores = [i["score"] for i in top]
         self.assertEqual(scores, sorted(scores, reverse=True))
 
+    # --- hardening (reproduce-first audit of the E1 diff) ---
+    def test_nan_clock_falls_back_to_wall_time(self):
+        payload = _rss([("Fresh bitcoin story", "https://x/1", "d", FRESH)])
+        import json as _json
+        for bad_clock in (float("nan"), float("inf"), True, "junk"):
+            with mock.patch.object(collectors, "_get", lambda u, **kw: payload):
+                evs = {e.key: e for e in collectors.collect_news(now_ts=bad_clock)}
+            items = evs["news.headlines"].value["items"]
+            self.assertEqual(len(items), 1, bad_clock)
+            self.assertTrue(items[0]["age_hours"] >= 0, bad_clock)
+            # No NaN may leak into evidence values (strict JSON).
+            _json.dumps(evs["news.headlines"].value, allow_nan=False)
+
+    def test_dtd_entity_payload_feed_fails_closed(self):
+        evil = (b'<?xml version="1.0"?><!DOCTYPE rss [<!ENTITY x "boom">]>'
+                b'<rss version="2.0"><channel><item><title>&x; bitcoin</title>'
+                b'<link>https://x/1</link></item></channel></rss>')
+        with self.assertRaises(ValueError):
+            collectors.parse_feed_items(evil, "Src", 0.5)
+
+    def test_symbol_only_titles_do_not_merge(self):
+        payload = _rss([
+            ("!!!", "https://x/1", "bitcoin", FRESH),
+            ("???", "https://x/2", "ethereum", FRESH),
+        ])
+        evs = _by_key(_collect({u: payload for _, u, _ in collectors.FEEDS}))
+        self.assertEqual(evs["news.headlines"].value["fresh_items"], 2)
+
     def test_parse_feed_items_strips_html_and_dates(self):
         payload = _rss([("A &lt;b&gt;bold&lt;/b&gt; title", "https://x/1",
                          "<p>Fed <b>hike</b> talk</p>", FRESH)])

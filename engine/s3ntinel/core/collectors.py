@@ -317,6 +317,9 @@ def _depth_oi_evidence(base: str):
             f"?instId={inst['okx_perp']}"))
     except Exception:
         okx_usd = None
+    # Negative/zero OI is a malformed payload, not data (hardening).
+    if okx_usd is not None and not (okx_usd > 0):
+        okx_usd = None
     try:
         base_oi = parse_bitget_v3_open_interest(_get(
             "https://api.bitget.com/api/v3/market/open-interest"
@@ -326,7 +329,9 @@ def _depth_oi_evidence(base: str):
                 "https://www.okx.com/api/v5/market/ticker"
                 f"?instId={inst['okx_perp']}"))
             if px is not None and px > 0:
-                bitget_usd = round(base_oi * px, 2)
+                converted = base_oi * px
+                if _math.isfinite(converted) and converted > 0:
+                    bitget_usd = round(converted, 2)
     except Exception:
         bitget_usd = None
     if okx_usd is None and bitget_usd is None:
@@ -431,6 +436,7 @@ def collect_macro() -> list[Evidence]:
 # live. Fail-closed: if no feed parses, news is unavailable (value
 # None, confidence low) -- never "quiet flow" invented from zero feeds.
 import html as _html
+import math as _math
 import re as _re
 from email.utils import parsedate_to_datetime as _parsedate
 
@@ -521,6 +527,10 @@ def parse_feed_items(raw, source, trust_prior):
         raise ValueError("rss_not_bytes")
     if len(raw) > NEWS_MAX_FEED_BYTES:
         raise ValueError("rss_oversized")
+    # DTD entity definitions enable expansion attacks from hostile
+    # feeds; legitimate RSS never needs them -- fail the feed closed.
+    if b"<!entity" in bytes(raw).lower():
+        raise ValueError("rss_dtd_entity")
     root = ET.fromstring(bytes(raw))
     items = []
 
@@ -558,7 +568,17 @@ def _news_score(item, corroboration, now_ts):
 
 
 def collect_news(now_ts=None):
-    now = time.time() if now_ts is None else now_ts
+    # Clock hygiene (D2 lesson): a NaN/bool/garbage now_ts poisons
+    # every age comparison (NaN ages leak into JSON-illegal values).
+    # Invalid clocks fall back to wall time rather than stamping.
+    now = time.time()
+    if now_ts is not None and not isinstance(now_ts, bool):
+        try:
+            candidate = float(now_ts)
+        except (TypeError, ValueError, OverflowError):
+            candidate = None
+        if candidate is not None and _math.isfinite(candidate):
+            now = candidate
     raw_items = []
     feed_stats = {}
     feeds_ok = 0
@@ -602,9 +622,10 @@ def collect_news(now_ts=None):
                 future_skew += 1
                 continue
         link_key = ("link:" + it["link"].rstrip("/")) if it["link"] else ""
-        title_key = "title:" + _title_key(it["title"])
+        _norm_title = _title_key(it["title"])
+        title_key = ("title:" + _norm_title) if _norm_title else ""
         hit = by_key.get(link_key) if link_key else None
-        if hit is None:
+        if hit is None and title_key:
             hit = by_key.get(title_key)
         if hit is not None:
             hit["_sources"].add(it["source"])
@@ -613,8 +634,10 @@ def collect_news(now_ts=None):
         rec = dict(it)
         rec["_sources"] = {it["source"]}
         rec["_dup"] = 0
-        by_key[link_key or title_key] = rec
-        if link_key:
+        # Titles with no alphanumerics ("!!!") must not all merge
+        # into one phantom story -- give them unique keys.
+        by_key[link_key or title_key or f"idx:{len(fresh)}"] = rec
+        if link_key and title_key:
             by_key.setdefault(title_key, rec)
         fresh.append(rec)
 

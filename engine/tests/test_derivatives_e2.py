@@ -65,6 +65,42 @@ class TestE2Parsers(unittest.TestCase):
         self.assertEqual(agg["short_usd"], 50.0)
         self.assertEqual(venues.aggregate_liquidations([])["count"], 0)
 
+    # --- hardening (reproduce-first audit of the E2 diff) ---
+    def test_huge_int_payload_numbers_never_raise(self):
+        # float(10**400) raises OverflowError; parsers must degrade
+        # to None, never crash the collector/probe.
+        self.assertIsNone(venues.parse_okx_last({"data": [{"last": 10**400}]}))
+        self.assertIsNone(venues.parse_bitget_v3_open_interest(
+            {"data": {"list": [{"openInterest": 10**400}]}}))
+        self.assertIsNone(venues.parse_okx_ctval(
+            {"data": [{"instId": "BTC-USDT-SWAP", "ctVal": 10**400}]},
+            "BTC-USDT-SWAP"))
+
+    def test_okx_liq_shape_mismatch_fails_closed(self):
+        # Non-empty payload with no details anywhere is a shape
+        # change -- shape_ok False, not "zero liquidations".
+        rows, ok = venues.parse_okx_liquidations(
+            {"data": [{"instId": "BTC-USDT-SWAP", "foo": 1}]}, 0.01)
+        self.assertFalse(ok)
+        self.assertEqual(rows, [])
+        # Genuinely empty list remains a valid quiet sample.
+        rows, ok = venues.parse_okx_liquidations({"data": []}, 0.01)
+        self.assertTrue(ok)
+
+    def test_liq_notional_overflow_row_skipped(self):
+        rows, ok = venues.parse_bitget_v3_liquidations({"data": {"list": [
+            {"side": "buy", "price": "10", "amount": "1e308",
+             "ts": "1798734656967"}]}})
+        self.assertTrue(ok)
+        self.assertEqual(rows, [])  # inf notional is not data
+
+    def test_liq_limit_sanitized(self):
+        self.assertEqual(venues._liq_limit("junk"), 100)
+        self.assertEqual(venues._liq_limit(None), 100)
+        self.assertEqual(venues._liq_limit(10**400), 500)  # clamps, never raises
+        self.assertEqual(venues._liq_limit(0), 1)
+        self.assertEqual(venues._liq_limit(99999), 500)
+
     def test_bitget_venue_oi_v3_conversion(self):
         def fake_fetch(url):
             if "v3/market/open-interest" in url:
@@ -125,6 +161,16 @@ class TestE2CollectorEvidence(unittest.TestCase):
                     "derivative.liquidations_btc", "derivative.liquidations_eth"):
             self.assertIsNone(evs[key].value, key)
             self.assertEqual(evs[key].confidence, "low", key)
+
+    def test_negative_okx_oi_is_unavailable_not_negative_data(self):
+        def fake_get(url, **kw):
+            if "rubik" in url:
+                return {"data": [{"oiUsd": "-5"}]}
+            raise OSError("down")
+        with mock.patch.object(collectors, "_get", fake_get):
+            ev = collectors._depth_oi_evidence("BTC")
+        self.assertIsNone(ev.value)
+        self.assertEqual(ev.confidence, "low")
 
     def test_sentiment_collector_includes_depth_without_raising(self):
         with mock.patch.object(collectors, "_get", _depth_get):

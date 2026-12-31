@@ -53,12 +53,13 @@ INSTRUMENTS: dict[str, dict[str, str]] = {
 
 
 def _f(value: Any) -> float | None:
-    """Finite-float coercion for payload numbers; bool/NaN/inf → None."""
+    """Finite-float coercion for payload numbers; bool/NaN/inf → None.
+    Huge ints (10**400) raise OverflowError in float() -- also None."""
     if isinstance(value, bool):
         return None
     try:
         out = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return out if math.isfinite(out) else None
 
@@ -190,11 +191,14 @@ def parse_bitget_v3_liquidations(payload: Any) -> tuple[list[dict], bool]:
         if side not in ("buy", "sell") or amount is None or price is None \
                 or ts is None or amount <= 0 or price <= 0 or ts <= 0:
             continue
+        notional = amount * price
+        if not math.isfinite(notional) or notional <= 0:
+            continue  # overflowed product is not a liquidation size
         rows.append({
             "position": "long" if side == "buy" else "short",
             "amount_base": amount,
             "price_usd": price,
-            "notional_usd": round(amount * price, 2),
+            "notional_usd": round(notional, 2),
             "ts_ms": int(ts),
         })
     return rows, True
@@ -209,6 +213,12 @@ def parse_okx_liquidations(payload: Any, ctval: float | None) -> tuple[list[dict
     the row cannot be priced honestly and is skipped."""
     data = payload.get("data") if isinstance(payload, dict) else None
     if not isinstance(data, list):
+        return [], False
+    # Shape guard: a non-empty payload with NO details list anywhere
+    # is a shape change, not "zero liquidations" -- fail closed so
+    # aggregates never present invented zeros as a quiet market.
+    if data and not any(isinstance(e, dict) and isinstance(e.get("details"), list)
+                        for e in data):
         return [], False
     rows: list[dict] = []
     for entry in data:
@@ -229,14 +239,26 @@ def parse_okx_liquidations(payload: Any, ctval: float | None) -> tuple[list[dict
                     or ctval is None or ctval <= 0:
                 continue
             amount = sz * ctval
+            notional = amount * price
+            if not math.isfinite(notional) or notional <= 0:
+                continue
             rows.append({
                 "position": "long" if side == "sell" else "short",
                 "amount_base": amount,
                 "price_usd": price,
-                "notional_usd": round(amount * price, 2),
+                "notional_usd": round(notional, 2),
                 "ts_ms": int(ts),
             })
     return rows, True
+
+
+def _liq_limit(limit: Any) -> int:
+    """Sanitized page size for liquidation endpoints (never raises)."""
+    try:
+        n = int(limit)
+    except (TypeError, ValueError, OverflowError):
+        return 100
+    return max(1, min(500, n))
 
 
 def aggregate_liquidations(rows: list[dict], window_hours: float = 24) -> dict:
@@ -354,7 +376,7 @@ class OkxVenue(_VenueBase):
         ctval = parse_okx_ctval(self._get(spec_url), inst)
         url = ("https://www.okx.com/api/v5/public/liquidation-orders"
                "?instType=SWAP&instId=" + urllib.parse.quote(inst, safe="")
-               + f"&limit={int(limit)}")
+               + f"&limit={_liq_limit(limit)}")
         rows, ok = parse_okx_liquidations(self._get(url), ctval)
         return rows, ok, (None if ok else "unavailable")
 
@@ -404,7 +426,7 @@ class BitgetVenue(_VenueBase):
         sym = INSTRUMENTS[base]["bitget"]
         url = ("https://api.bitget.com/api/v3/market/liquidations"
                "?category=USDT-FUTURES&symbol=" + urllib.parse.quote(sym, safe="")
-               + f"&limit={int(limit)}")
+               + f"&limit={_liq_limit(limit)}")
         rows, ok = parse_bitget_v3_liquidations(self._get(url))
         return rows, ok, (None if ok else "unavailable")
 
