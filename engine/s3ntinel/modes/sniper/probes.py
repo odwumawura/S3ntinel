@@ -53,6 +53,8 @@ _TOKEN2022_DANGER_KEYWORDS = (
 
 
 def _float_or(value: Any) -> float | None:
+    if isinstance(value, bool):
+        return None  # JSON true/false is never a valid amount/percent
     try:
         return float(value)
     except (TypeError, ValueError):
@@ -155,6 +157,11 @@ def parse_rugcheck_probes(rug_data: dict | None) -> dict[str, Any]:
         "creator_address": None,
         "creator_holdings_pct": None,
         "holders_verified": False,
+        # C4 dev-watch assignment inputs (donor priority: creator >
+        # insider > largest holder). Owner addresses only; None when
+        # the payload carries no such holder.
+        "top_holder_address": None,
+        "insider_address": None,
     }
     if not isinstance(rug_data, dict) or not rug_data:
         return out
@@ -182,8 +189,11 @@ def parse_rugcheck_probes(rug_data: dict | None) -> dict[str, Any]:
                     break
             if pct is None:
                 continue
-            owner = str(h.get("owner") or h.get("address") or h.get("wallet") or "")
+            owner = str(h.get("owner") or h.get("address") or h.get("wallet") or "").strip()
             pairs.append((owner, max(0.0, min(100.0, pct))))
+            # C4: first flagged insider holder (donor watch tier 2).
+            if out["insider_address"] is None and owner and h.get("insider"):
+                out["insider_address"] = owner
         pcts = [pct for _, pct in pairs]
         if pcts and max(pcts) <= 1.0 and sum(pcts) <= 1.0:
             # Fraction-shaped values (0.05 = 5%): RugCheck surfaces
@@ -203,6 +213,9 @@ def parse_rugcheck_probes(rug_data: dict | None) -> dict[str, Any]:
             out["holders_verified"] = True
             out["top10_holder_pct"] = round(sum(pcts_sorted[:10]), 1)
             out["top1_holder_pct"] = round(pcts_sorted[0], 1)
+            top_owner = max(pairs, key=lambda p: p[1])[0] if pairs else ""
+            if top_owner:
+                out["top_holder_address"] = top_owner
             if isinstance(creator, str) and creator:
                 out["creator_address"] = creator
                 out["creator_holdings_pct"] = (

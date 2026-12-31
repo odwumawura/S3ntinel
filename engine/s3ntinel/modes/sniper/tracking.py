@@ -792,6 +792,40 @@ def build_tracking_card(record: MemeTokenRecord, milestone: str, price: float | 
     return text, keyboard
 
 
+def build_dev_sell_card(symbol, name, address, watch_wallet, watch_reason,
+                        sells, current_price_usd=None) -> str:
+    """C4 emergency advisory (vision §13.4): the watched wallet
+    (creator / insider / largest holder) SOLD the held token after
+    entry. Advisory ONLY in C4 — the Moonbag Law still governs
+    exits; enforcement is decided after a shadow observation
+    period over accumulated DEV_SELL_ADVISORY evidence."""
+    symbol = _esc(symbol or "TOKEN")
+    name = _esc(name or "Unknown Token")
+    wallet = str(watch_wallet or "")
+    wallet_short = _esc(f"{wallet[:6]}…" if wallet else "unknown")
+    reason = _esc(watch_reason or "watch wallet")
+    lines = [
+        "🚨 <b>DEV SELL DETECTED — ADVISORY</b>",
+        "",
+        f"<b>Token:</b> {name} (<code>${symbol}</code>)",
+        f"<b>Watched wallet ({reason}):</b> <code>{wallet_short}</code> sold this token after your entry.",
+    ]
+    for s in (sells or [])[:5]:
+        amt = s.get("amount") if isinstance(s, dict) else None
+        amt_s = f"{amt:,.2f}" if isinstance(amt, (int, float)) \
+            and not isinstance(amt, bool) else "?"
+        stype = _esc(s.get("type") or "SELL") if isinstance(s, dict) else "SELL"
+        lines.append(f"• {stype} {amt_s} tokens")
+    price = _as_float(current_price_usd)
+    if price:
+        lines.append(f"<b>Current price:</b> ${price:.8f}")
+    lines.append("<i>Advisory only (C4 shadow observation) — your Moonbag "
+                 "exits still govern. Enforcement is decided on "
+                 "accumulated evidence.</i>")
+    lines.append(f"<b>Token address:</b> <code>{_esc(address or '')}</code>")
+    return "\n".join(lines)
+
+
 # ---------------------------------------------------------------------
 # Callback handling (shared by the worker loop and telegram_bot)
 # ---------------------------------------------------------------------

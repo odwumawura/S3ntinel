@@ -43,6 +43,9 @@ class TokenAuditReport:
     top10_holder_pct: float | None = None
     creator_address: str | None = None
     creator_holdings_pct: float | None = None
+    # C4 dev-watch assignment inputs (probes parser).
+    top_holder_address: str | None = None
+    insider_address: str | None = None
     # C3 detector inputs (DexScreener pair micro-data): 5m trade
     # counts/volume, 1h price change, pair age. None = the pair
     # payload carried no such field (unknown, never guessed);
@@ -343,6 +346,8 @@ def scan_onchain_token(token_address: str) -> TokenAuditReport:
         top10_holder_pct=probe_info["top10_holder_pct"],
         creator_address=probe_info["creator_address"],
         creator_holdings_pct=probe_info["creator_holdings_pct"],
+        top_holder_address=probe_info.get("top_holder_address"),
+        insider_address=probe_info.get("insider_address"),
         buys_5m=buys_5m,
         sells_5m=sells_5m,
         volume_5m_usd=volume_5m_usd,
