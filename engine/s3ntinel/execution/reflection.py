@@ -54,8 +54,8 @@ def build_postmortems(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for e in entries:
         if not isinstance(e, dict):
             continue
-        if e.get("season") or e.get("shadow_sleeve"):
-            continue  # Season (B2) + shadow (C3) evidence — own verdicts, not Reflection
+        if e.get("season") or e.get("shadow_sleeve") or e.get("futures_paper"):
+            continue  # Season (B2) + shadow (C3) + futures paper (D1) — own evidence, not Reflection
         ev = e.get("event")
         data = e.get("data") or {}
         if not isinstance(data, dict):

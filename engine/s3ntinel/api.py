@@ -447,6 +447,32 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                 self.wfile.write(json.dumps(
                     {"available": False, "error_type": type(e).__name__}).encode("utf-8"))
 
+        elif self.path == "/api/futures/status":
+            # Futures paper (D1): venue snapshots (OKX primary,
+            # Bitget failover) + open-position views + funding-
+            # costed evidence, computed on read. Fail-soft like
+            # /api/season/status — venue outages degrade fields to
+            # None with error labels, never invented numbers.
+            try:
+                from s3ntinel.execution import futures as _futures
+                from s3ntinel.execution.venues import get_snapshot as _venue_snapshot
+                from s3ntinel.modes.sniper.gate import read_journal_entries
+                _snaps = {inst: _venue_snapshot(inst) for inst in ("BTC", "ETH")}
+                _fstate = _futures.get_futures_state()
+                _entries, _corrupt = read_journal_entries()
+                self._set_headers(200)
+                self.wfile.write(json.dumps({
+                    "available": True,
+                    "venues": _snaps,
+                    "futures": _futures.futures_view(_fstate, _snaps),
+                    "evidence": _futures.futures_evidence(_entries),
+                    **_mode_echo(),
+                }).encode("utf-8"))
+            except Exception as e:
+                self._set_headers(200)
+                self.wfile.write(json.dumps(
+                    {"available": False, "error_type": type(e).__name__}).encode("utf-8"))
+
         elif self.path == "/api/risk/config":
             try:
                 self._set_headers(200)
@@ -1172,6 +1198,131 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                                                "sleeve": _verdicts["sleeve"]})
                 self._set_headers(200)
                 self.wfile.write(json.dumps({"status": "success", "season": _season, "verdicts": _verdicts, **_mode_echo()}).encode("utf-8"))
+
+        elif self.path == "/api/futures/paper/open":
+            # Futures paper open (D1). PAPER ONLY — no live order
+            # path exists. Snapshot fetched before the mutation
+            # lock (network latency must not serialize handlers);
+            # engine re-sanitizes + guards under the lock; journal
+            # after successful state apply (state-first law).
+            _length = _clamped_content_length(self.headers)
+            try:
+                _body = json.loads(self.rfile.read(_length).decode("utf-8")) if _length > 0 else {}
+            except Exception:
+                self._set_headers(400)
+                self.wfile.write(json.dumps({"status": "error", "error": "invalid_json", **_mode_echo()}).encode("utf-8"))
+                return
+            if not isinstance(_body, dict):
+                _body = {}
+            from s3ntinel.execution.venues import (get_snapshot as _venue_snapshot,
+                                                   normalize_instrument as _norm_inst)
+            _inst = _norm_inst(_body.get("instrument"))
+            if _inst is None:
+                self._set_headers(400)
+                self.wfile.write(json.dumps({"status": "error", "error": "unknown_instrument", **_mode_echo()}).encode("utf-8"))
+                return
+            _snap = _venue_snapshot(_inst)
+            if _snap.get("price_usd") is None:
+                self._set_headers(409)
+                self.wfile.write(json.dumps({"status": "error", "error": "venue_unavailable", "venue_errors": _snap.get("errors"), **_mode_echo()}).encode("utf-8"))
+                return
+            with _STATE_MUTATION_LOCK:
+                try:
+                    from s3ntinel.execution.futures import open_position as _fut_open
+                    _pos, _payload = _fut_open(
+                        instrument=_inst,
+                        side=_body.get("side"),
+                        leverage=_body.get("leverage", 1.0),
+                        margin_usd=_body.get("margin_usd"),
+                        price=_snap["price_usd"],
+                        venue=_snap["sources"].get("price"))
+                except ValueError as ve:
+                    self._set_headers(409)
+                    self.wfile.write(json.dumps({"status": "error", "error": str(ve), **_mode_echo()}).encode("utf-8"))
+                    return
+                except Exception as e:
+                    self._set_headers(500)
+                    self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+                    return
+                journal.log("FUTURES_OPENED", _payload)
+                self._set_headers(200)
+                self.wfile.write(json.dumps({"status": "success", "position": _pos, **_mode_echo()}).encode("utf-8"))
+
+        elif self.path == "/api/futures/paper/close":
+            # Futures paper close (D1). A mark that has crossed the
+            # liquidation price settles at liquidation even on a
+            # manual close request (engine-enforced).
+            _length = _clamped_content_length(self.headers)
+            try:
+                _body = json.loads(self.rfile.read(_length).decode("utf-8")) if _length > 0 else {}
+            except Exception:
+                self._set_headers(400)
+                self.wfile.write(json.dumps({"status": "error", "error": "invalid_json", **_mode_echo()}).encode("utf-8"))
+                return
+            if not isinstance(_body, dict):
+                _body = {}
+            _pid = _body.get("position_id")
+            if not isinstance(_pid, str) or not _pid:
+                self._set_headers(400)
+                self.wfile.write(json.dumps({"status": "error", "error": "position_id_required", **_mode_echo()}).encode("utf-8"))
+                return
+            from s3ntinel.execution import futures as _futures_mod
+            from s3ntinel.execution.venues import get_snapshot as _venue_snapshot
+            _known = next((p for p in _futures_mod.get_futures_state()["positions"]
+                           if p["id"] == _pid), None)
+            if _known is None or _known["status"] != "OPEN":
+                self._set_headers(409)
+                self.wfile.write(json.dumps({"status": "error", "error": "position not open", **_mode_echo()}).encode("utf-8"))
+                return
+            _snap = _venue_snapshot(_known["instrument"])
+            if _snap.get("price_usd") is None:
+                self._set_headers(409)
+                self.wfile.write(json.dumps({"status": "error", "error": "venue_unavailable", "venue_errors": _snap.get("errors"), **_mode_echo()}).encode("utf-8"))
+                return
+            with _STATE_MUTATION_LOCK:
+                try:
+                    _pos, _payload = _futures_mod.close_position(
+                        _pid,
+                        price=_snap["price_usd"],
+                        funding_rate=_snap.get("funding_rate"),
+                        venue=_snap["sources"].get("price"))
+                except ValueError as ve:
+                    self._set_headers(409)
+                    self.wfile.write(json.dumps({"status": "error", "error": str(ve), **_mode_echo()}).encode("utf-8"))
+                    return
+                except Exception as e:
+                    self._set_headers(500)
+                    self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+                    return
+                journal.log("FUTURES_CLOSED", _payload)
+                self._set_headers(200)
+                self.wfile.write(json.dumps({"status": "success", "position": _pos, **_mode_echo()}).encode("utf-8"))
+
+        elif self.path == "/api/futures/paper/mark":
+            # Futures paper mark (D1): accrue funding + liquidate
+            # crossed positions from fresh snapshots. This is the
+            # simulator's driver endpoint (tick-schedulable);
+            # unattended daemon wiring lands with D2.
+            _drain_body = _clamped_content_length(self.headers)
+            if _drain_body > 0:
+                self.rfile.read(_drain_body)
+            from s3ntinel.execution import futures as _futures_mod
+            from s3ntinel.execution.venues import get_snapshot as _venue_snapshot
+            _open_insts = sorted({p["instrument"]
+                                  for p in _futures_mod.get_futures_state()["positions"]
+                                  if p["status"] == "OPEN"})
+            _snaps = {inst: _venue_snapshot(inst) for inst in _open_insts}
+            with _STATE_MUTATION_LOCK:
+                try:
+                    _events = _futures_mod.mark_positions(_snaps)
+                except Exception as e:
+                    self._set_headers(500)
+                    self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+                    return
+                for _ev, _data in _events:
+                    journal.log(_ev, _data)
+                self._set_headers(200)
+                self.wfile.write(json.dumps({"status": "success", "liquidations": len(_events), **_mode_echo()}).encode("utf-8"))
 
         elif self.path == "/api/research/hypothesis":
             # Research Plane ledger (C3): owner adds a hypothesis
