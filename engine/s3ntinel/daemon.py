@@ -13,6 +13,7 @@ from s3ntinel.alerts.dispatcher import AlertDispatcher
 from s3ntinel.api import get_engine_state, save_engine_state
 from s3ntinel.brain.analyst import AnalystAgent
 from s3ntinel.brain.provider import get_llm_provider
+from s3ntinel.brain.reviewer import run_shadow_review
 from s3ntinel.config import settings
 from s3ntinel.core.collectors import collect_all_evidence
 from s3ntinel.core.market_data import MarketDataUnavailable, get_market_candles
@@ -343,6 +344,26 @@ def run_daemon_tick(auto_exec: bool = False) -> dict:
                 journal.log("BRAIN_REVIEW", {"symbol": target_sym, **brain_dec.to_dict()})
 
                 if brain_dec.decision == "APPROVE":
+                    # S1 shadow Reviewer (vision §12): fresh-context
+                    # verdict journaled for later judgement against
+                    # outcomes. Zero behaviour change -- isolated
+                    # try, verdict never gates anything here.
+                    try:
+                        _shadow = run_shadow_review(
+                            provider,
+                            strategy=strategy.name,
+                            signal=target_sig,
+                            regime=prime.regime,
+                            candle_stats=candle_stats,
+                            contradictions=contradictions,
+                            fused_decision=brain_dec.decision,
+                            fused_confidence=brain_dec.confidence,
+                        )
+                        if _shadow is not None:
+                            journal.log("REVIEWER_SHADOW",
+                                        {"symbol": target_sym, **_shadow})
+                    except Exception:
+                        pass
                     risk_dec = risk_manager.check_entry(
                         equity=st.get("wallet_balance", 100.0),
                         open_positions=len(surviving_positions),
