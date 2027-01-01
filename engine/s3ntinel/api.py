@@ -1081,6 +1081,35 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                 self.wfile.write(json.dumps(
                     {"available": False, "error_type": type(e).__name__}).encode("utf-8"))
 
+        elif self.path == "/api/agentic/eval":
+            # Eval harness scorecard (S5, §12 #9): per-role evidence
+            # gates + replay-set summary. Advisory reporting only --
+            # promotable never auto-promotes. Fail-soft envelope.
+            try:
+                from s3ntinel.brain.evalharness import build_eval_scorecard
+                from s3ntinel.modes.sniper.gate import read_journal_entries
+                _entries, _corrupt = read_journal_entries()
+                try:
+                    from s3ntinel.brain.strategist import list_proposals
+                    _proposals = list_proposals()
+                except Exception:
+                    _proposals = None
+                try:
+                    from s3ntinel.brain.tasks import list_jobs
+                    _tasks = list_jobs()
+                except Exception:
+                    _tasks = None
+                self._set_headers(200)
+                self.wfile.write(json.dumps({
+                    "available": True,
+                    "eval": build_eval_scorecard(_entries, _proposals, _tasks),
+                    **_mode_echo(),
+                }).encode("utf-8"))
+            except Exception as e:
+                self._set_headers(200)
+                self.wfile.write(json.dumps(
+                    {"available": False, "error_type": type(e).__name__}).encode("utf-8"))
+
         elif self.path == "/api/evidence-review":
             # Evidence review: shadow/paper accumulations vs their
             # promotion gates (read-only; recommendations for the

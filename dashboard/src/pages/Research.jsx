@@ -175,8 +175,8 @@ const NARRATION_STATE = {
 function AgenticLayerCard({ notify }) {
   const [state, setState] = useState({
     inventory: null, shadow: null, narration: null, llmKey: null,
-    calibration: null, digest: null, tasks: null,
-    pending: { inventory: true, shadow: true, narration: true, health: true, calibration: true, digest: true, tasks: true },
+    calibration: null, digest: null, tasks: null, evalScore: null,
+    pending: { inventory: true, shadow: true, narration: true, health: true, calibration: true, digest: true, tasks: true, eval: true },
   });
   const mountedRef = useRef(true);
   useEffect(() => {
@@ -197,7 +197,7 @@ function AgenticLayerCard({ notify }) {
         pending: { ...s.pending, ...patch.pending },
       }));
     };
-    apply({ pending: { inventory: true, shadow: true, narration: true, health: true, calibration: true, digest: true, tasks: true } });
+    apply({ pending: { inventory: true, shadow: true, narration: true, health: true, calibration: true, digest: true, tasks: true, eval: true } });
     api.agenticInventory()
       .then((v) => apply({ inventory: v?.available ? v.inventory : null, pending: { inventory: false } }))
       .catch(() => apply({ pending: { inventory: false } }));
@@ -219,6 +219,9 @@ function AgenticLayerCard({ notify }) {
     api.agenticTasks()
       .then((v) => apply({ tasks: v?.available ? (v.tasks || []) : null, pending: { tasks: false } }))
       .catch(() => apply({ pending: { tasks: false } }));
+    api.agenticEval()
+      .then((v) => apply({ evalScore: v?.available ? (v.eval || null) : null, pending: { eval: false } }))
+      .catch(() => apply({ pending: { eval: false } }));
   }, []);
 
   useEffect(() => { load(); }, [load]);
@@ -436,6 +439,39 @@ function AgenticLayerCard({ notify }) {
                 </li>
               ))}
             </ul>
+          </div>
+        )}
+
+        {(state.pending.eval || state.evalScore) && (
+          <div className="rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-2.5 text-xs">
+            <p className="flex flex-wrap items-center gap-2">
+              <b className="text-white">Eval scorecard — S5 promotion gates</b>
+              <span className={`${chip} border-violet-700 text-violet-300`}>advisory · never auto-promotes</span>
+              {state.evalScore?.replay_set && (
+                <span className="num text-slate-500 ml-auto">
+                  replay set: {state.evalScore.replay_set.cases ?? 0} cases ({state.evalScore.replay_set.wins ?? 0}W / {state.evalScore.replay_set.losses ?? 0}L)
+                </span>
+              )}
+            </p>
+            {state.pending.eval ? (
+              <p className="text-slate-500 mt-1 leading-relaxed">Scoring recorded roles against outcomes…</p>
+            ) : state.evalScore?.roles ? (
+              <ul className="mt-1.5 space-y-1">
+                {Object.entries(state.evalScore.roles).map(([role, r]) => (
+                  <li key={role} className="flex flex-wrap items-center gap-2">
+                    <span className="text-slate-300 num capitalize">{role.replace(/_/g, ' ')}</span>
+                    <span className={`${chip} ${r.promotable ? 'border-emerald-700 text-emerald-300' : 'border-slate-700 text-slate-400'}`}>
+                      {r.promotable ? 'evidence floor met' : 'not yet'}
+                    </span>
+                    {!r.promotable && r.blockers?.length > 0 && (
+                      <span className="text-slate-500 leading-relaxed">{r.blockers.join(' · ')}</span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-slate-500 mt-1 leading-relaxed">Eval endpoint unreachable.</p>
+            )}
           </div>
         )}
 

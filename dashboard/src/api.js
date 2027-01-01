@@ -86,6 +86,7 @@ export const api = {
   agenticStrategistTransition: (id, action) => post('/api/agentic/strategist/transition', { id, action }),
   agenticDigest: () => get('/api/agentic/digest'),
   agenticTasks: () => get('/api/agentic/tasks'),
+  agenticEval: () => get('/api/agentic/eval'),
   agenticTaskEnqueue: (payload) => post('/api/agentic/tasks', payload),
   researchCreateHypothesis: (statement, detector) => post('/api/research/hypothesis', { statement, detector }),
   researchTransition: (id, action) => post('/api/research/hypothesis/transition', { id, action }),
