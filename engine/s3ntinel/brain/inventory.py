@@ -227,6 +227,14 @@ def prompt_fingerprint(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def _tool_catalog() -> list:
+    try:
+        from s3ntinel.brain.tools import catalog
+        return catalog()
+    except Exception:
+        return []
+
+
 def _analyst_prompt_fingerprint() -> str:
     try:
         from s3ntinel.brain.analyst import SYSTEM_PROMPT
@@ -309,6 +317,9 @@ def build_inventory() -> dict[str, Any]:
         # frozen module-level contracts through a returned payload.
         "fused_brain": copy.deepcopy(FUSED_BRAIN),
         "roles": copy.deepcopy(list(ROLE_CONTRACTS)),
+        # Typed host-side tools (§12 #3): roles receive validated
+        # tool outputs as cited facts; they never call functions.
+        "tools": _tool_catalog(),
         "notes": [
             "Behaviour-neutral: nothing in the trading paths calls this module.",
             "Enforcement (advisory display, veto) is S2/S3, gated on S1 shadow evidence.",
