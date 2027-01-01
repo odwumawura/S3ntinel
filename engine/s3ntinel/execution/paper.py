@@ -2,6 +2,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import pandas as pd
 from s3ntinel.brain.analyst import AnalystAgent
+from s3ntinel.brain.reviewer import run_shadow_review
 from s3ntinel.config import Settings, settings
 from s3ntinel.execution.journal import ExecutionJournal
 from s3ntinel.risk.manager import RiskManager
@@ -154,6 +155,24 @@ class PaperEngine:
 
                 if brain_dec.decision == "APPROVE":
                     self.stats["approved_by_brain"] += 1
+
+                    # S1 shadow Reviewer (vision §12): journaled
+                    # evidence only; never gates this entry path.
+                    try:
+                        _shadow = run_shadow_review(
+                            self.analyst.provider,
+                            strategy=self.strategy.name,
+                            signal=target_signal,
+                            regime=regime,
+                            candle_stats=candle_stats,
+                            contradictions=contradictions,
+                            fused_decision=brain_dec.decision,
+                            fused_confidence=brain_dec.confidence,
+                        )
+                        if _shadow is not None:
+                            self.journal.log("REVIEWER_SHADOW", _shadow)
+                    except Exception:
+                        pass
 
                     # Step 2: Risk Manager Gate
                     risk_dec = self.risk.check_entry(

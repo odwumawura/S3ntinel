@@ -879,6 +879,33 @@ reasoning. `validate_citations` implements the §12 hand-off rule
 (claims citing numbers that don't match source records are void).
 Next: S1 shadow Reviewer against these contracts.
 
+### S1 built: shadow Reviewer logging (2026-12-31)
+
+`brain/reviewer.py` + wiring in the daemon tick and paper engine
+(the two systematic signal paths; the api user-instruction path is
+excluded — human-instructed one-offs, advisory display is S2).
+On every fused-brain APPROVE (the §12 cost guard), a fresh-context
+Reviewer receives only {claim, evidence bundle} — deterministic
+record ids (regime, candle stats when finite, numbered
+contradictions with pair+conflict) — never the fused decision,
+confidence, or rationale. Output schema-validated (decision
+APPROVE|VETO, finite confidence in [0,1], cited ids checked
+against the bundle; violations flagged `validator_ok=false` with
+offending citations, verdict still recorded in shadow for later
+judgement). Every failure degrades to a recorded UNAVAILABLE —
+the call is isolated in try/except at both call sites and can
+never break a tick or gate an entry. MockProvider abstains
+silently (rebrain precedent) so mock-mode deployments log nothing
+and evidence only accumulates under a real provider. Rows are
+journaled as REVIEWER_SHADOW {fused_*, reviewer_*, agreement,
+cited/invalid citations, provider, evidence_ids};
+`summarize_shadow_reviews` gives agreement/veto/unavailable
+counts. Judging vetoes against eventual trade outcomes is the
+S1 evaluation step before any S2 advisory display or S3 veto
+enforcement. +10 tests (incl. paper-engine integration proving a
+shadow VETO is logged yet the approved entry still opens).
+
+
 ---
 
 ## 13. Mem3rade convergence (owner, 2026-12-30 later) — PROPOSED
@@ -1874,3 +1901,26 @@ contract structures, so a caller mutating the payload corrupted
 the frozen contracts — now deep-copied. Worker-import side
 effects audited clean (constants only at import). +2 tests.
 Suite 756 OK.
+
+
+### Agentic S1 built: shadow Reviewer (2026-12-31)
+
+Per §12 step 3: fresh-context Reviewer in shadow on daemon +
+paper-engine fused-APPROVE signals, verdicts journaled as
+REVIEWER_SHADOW with citation/confidence validation; Mock
+abstains; failures record UNAVAILABLE and never affect the tick;
+zero behaviour change (integration-proven). +10 tests. Suite 766 OK.
+
+### S1 hardening (2026-12-31)
+
+Reproduce-first audit of the shadow-Reviewer diff (all clear
+after): (1) garbage signal types ("BUY"/None/list) raised
+ValueError/TypeError from the bundle's int coercion, breaking
+the helper's never-raise contract — signals now coerce safely
+to 0/FLAT; (2) signal 0 was mislabeled SELL_SHORT — now FLAT;
+(3) malformed `cited_evidence_ids` shapes (bare string,
+non-string entries, missing field) silently passed validation
+with citations dropped — now `validator_ok=false`; (4) the
+contradiction list was uncapped (10k records into one prompt) —
+now capped at 50 records, non-list inputs treated as empty.
++3 tests. Suite 769 OK.
