@@ -182,6 +182,11 @@ function ReflectionCard() {
                     {` · held ${fmtHold(p.hold_seconds)}`}
                     {p.signals_prepared_during_hold != null ? ` · ${p.signals_prepared_during_hold} signal${p.signals_prepared_during_hold === 1 ? '' : 's'} while open` : ''}
                   </p>
+                  {p.similar_cases?.length > 0 && (
+                    <p className="mt-0.5 text-[11px] text-slate-600 num">
+                      Similar past: {p.similar_cases.map(c => `${c.symbol} ${c.side || ''} ${c.pnl_r != null ? `${c.pnl_r >= 0 ? '+' : ''}${num(c.pnl_r, 2)}R` : (c.pnl_usd != null ? signedMoney(c.pnl_usd) : '—')}${c.exit_reason ? ` (${String(c.exit_reason).replace(/_/g, ' ')})` : ''}`).join(' · ')}
+                    </p>
+                  )}
                 </div>
               ))}
             </div>

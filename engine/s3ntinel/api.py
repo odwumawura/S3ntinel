@@ -915,6 +915,37 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                 self.wfile.write(json.dumps(
                     {"available": False, "error_type": type(e).__name__}).encode("utf-8"))
 
+        elif urlparse(self.path).path == "/api/agentic/cases":
+            # Cited case memory (§12 #2): similar past setups and
+            # their outcomes, queryable by symbol/side/exit/outcome.
+            # Fail-soft envelope like the other agentic reads.
+            try:
+                from s3ntinel.execution.case_memory import find_similar_cases
+                from s3ntinel.modes.sniper.gate import read_journal_entries
+                _qs = parse_qs(urlparse(self.path).query)
+                def _one(key):
+                    vals = _qs.get(key) or []
+                    return vals[0] if vals else None
+                try:
+                    _limit = int(_one("limit") or 5)
+                except (TypeError, ValueError):
+                    _limit = 5
+                _entries, _corrupt = read_journal_entries()
+                self._set_headers(200)
+                self.wfile.write(json.dumps({
+                    "available": True,
+                    "cases": find_similar_cases(
+                        _entries, symbol=_one("symbol"), side=_one("side"),
+                        exit_reason=_one("exit_reason"),
+                        outcome=_one("outcome"),
+                        limit=max(0, min(20, _limit))),
+                    **_mode_echo(),
+                }).encode("utf-8"))
+            except Exception as e:
+                self._set_headers(200)
+                self.wfile.write(json.dumps(
+                    {"available": False, "error_type": type(e).__name__}).encode("utf-8"))
+
         elif self.path == "/api/evidence-review":
             # Evidence review: shadow/paper accumulations vs their
             # promotion gates (read-only; recommendations for the
