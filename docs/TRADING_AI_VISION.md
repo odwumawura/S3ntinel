@@ -1910,3 +1910,17 @@ paper-engine fused-APPROVE signals, verdicts journaled as
 REVIEWER_SHADOW with citation/confidence validation; Mock
 abstains; failures record UNAVAILABLE and never affect the tick;
 zero behaviour change (integration-proven). +10 tests. Suite 766 OK.
+
+### S1 hardening (2026-12-31)
+
+Reproduce-first audit of the shadow-Reviewer diff (all clear
+after): (1) garbage signal types ("BUY"/None/list) raised
+ValueError/TypeError from the bundle's int coercion, breaking
+the helper's never-raise contract — signals now coerce safely
+to 0/FLAT; (2) signal 0 was mislabeled SELL_SHORT — now FLAT;
+(3) malformed `cited_evidence_ids` shapes (bare string,
+non-string entries, missing field) silently passed validation
+with citations dropped — now `validator_ok=false`; (4) the
+contradiction list was uncapped (10k records into one prompt) —
+now capped at 50 records, non-list inputs treated as empty.
++3 tests. Suite 769 OK.
