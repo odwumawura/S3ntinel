@@ -15,7 +15,9 @@ behind the §12 gates (S2/S3 evidence), never in this module.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
+import math
 from typing import Any
 
 SCHEMA_VERSION = 1
@@ -275,6 +277,16 @@ def validate_citations(claims: Any, evidence_by_id: Any) -> tuple[bool, list[str
         if isinstance(expected, bool) or not isinstance(expected, (int, float)):
             errors.append(f"evidence {cid!r} has no numeric value")
             continue
+        # NaN compares False to everything, so the tolerance check
+        # below would wave non-finite values through. Reject them
+        # explicitly on both sides (corrupt journal floats are the
+        # realistic source).
+        if not math.isfinite(float(value)):
+            errors.append(f"claim[{i}] value is not finite")
+            continue
+        if not math.isfinite(float(expected)):
+            errors.append(f"evidence {cid!r} value is not finite")
+            continue
         if expected == 0:
             if float(value) != 0.0:
                 errors.append(f"claim[{i}] value {value} != evidence {cid} value {expected}")
@@ -293,8 +305,10 @@ def build_inventory() -> dict[str, Any]:
             "analyst_system_prompt": _analyst_prompt_fingerprint(),
             "meme_rebrain_prompt": _rebrain_prompt_fingerprint(),
         },
-        "fused_brain": FUSED_BRAIN,
-        "roles": [dict(r) for r in ROLE_CONTRACTS],
+        # Deep copies: callers must never be able to mutate the
+        # frozen module-level contracts through a returned payload.
+        "fused_brain": copy.deepcopy(FUSED_BRAIN),
+        "roles": copy.deepcopy(list(ROLE_CONTRACTS)),
         "notes": [
             "Behaviour-neutral: nothing in the trading paths calls this module.",
             "Enforcement (advisory display, veto) is S2/S3, gated on S1 shadow evidence.",

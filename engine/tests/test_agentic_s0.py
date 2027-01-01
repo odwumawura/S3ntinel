@@ -96,6 +96,28 @@ class TestCitationValidator(unittest.TestCase):
         ok, _ = validate_citations([], "not-a-mapping")
         self.assertFalse(ok)
 
+    def test_non_finite_values_void_claims(self):
+        # NaN comparisons are always False, so a naive tolerance
+        # check waves them through; both sides must be finite.
+        for bad in (float("nan"), float("inf"), float("-inf")):
+            ok, errors = validate_citations(
+                [{"evidence_id": "e1", "value": bad}], {"e1": 12.5})
+            self.assertFalse(ok, bad)
+            self.assertTrue(any("not finite" in e for e in errors), bad)
+            ok, errors = validate_citations(
+                [{"evidence_id": "e1", "value": 12.5}], {"e1": bad})
+            self.assertFalse(ok, bad)
+            self.assertTrue(any("not finite" in e for e in errors), bad)
+
+    def test_returned_inventory_cannot_corrupt_contracts(self):
+        inv = build_inventory()
+        inv["roles"][0]["inputs"].append("INJECTED")
+        inv["fused_brain"]["call_sites"].append({"module": "evil.py"})
+        fresh = build_inventory()
+        self.assertNotIn("INJECTED", fresh["roles"][0]["inputs"])
+        self.assertNotIn("evil.py",
+                         {c["module"] for c in fresh["fused_brain"]["call_sites"]})
+
     def test_zero_evidence_requires_exact_zero(self):
         ok, _ = validate_citations([{"evidence_id": "z", "value": 0.0}], {"z": 0})
         self.assertTrue(ok)
