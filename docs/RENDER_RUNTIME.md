@@ -108,7 +108,9 @@ previously deferred item (owner word pending).
    `VITE_S3NTINEL_API_TOKEN` on Vercel, then redeploy both (Render
    restart picks up env; Vercel bakes `VITE_*` at build time). Unset
    ⇒ the engine refuses non-loopback `/api/*` calls (401, fail
-   closed); loopback/local dev needs neither. **Configured ⇒ the
+   closed); loopback/local dev needs neither (for local dev
+   *unset* the variable entirely — a set-but-blank token fails
+   closed everywhere, loopback included, by design). **Configured ⇒ the
    token is required on every call, loopback included** — do not
    reintroduce a loopback exemption for the configured case: on
    Render all requests arrive via a local proxy as `127.0.0.1`, so

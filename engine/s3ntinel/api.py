@@ -80,6 +80,15 @@ def _configured_api_token() -> str:
     return (os.getenv("S3NTINEL_API_TOKEN") or "").strip()
 
 
+def _api_token_env_present() -> bool:
+    """True when S3NTINEL_API_TOKEN exists in the env at all (even
+    blank). Distinguishes 'unset' (local dev) from 'set but blank'
+    (misconfiguration): the latter must fail closed everywhere,
+    because treating it as unset reopens the loopback path that
+    Render's proxy makes public."""
+    return os.getenv("S3NTINEL_API_TOKEN") is not None
+
+
 def _provided_api_token(headers) -> str:
     raw = headers.get("X-API-Token") or ""
     if raw and str(raw).strip():
@@ -644,6 +653,12 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
             provided = _provided_api_token(self.headers)
             return hmac.compare_digest(provided.encode("utf-8", "replace"),
                                        token.encode("utf-8"))
+        if _api_token_env_present():
+            # Set but blank/whitespace: misconfiguration -- fail
+            # closed rather than falling through to the loopback
+            # path (public behind Render's proxy). For local dev,
+            # unset the variable entirely.
+            return False
         # No token configured (local dev): loopback only.
         return self._client_is_loopback()
 
@@ -651,7 +666,7 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
         """F1 gate: returns True to proceed; writes 401 otherwise."""
         if self._is_authorized():
             return True
-        reason = "token unset on engine" if not _configured_api_token() \
+        reason = "token unset/blank on engine" if not _configured_api_token() \
             else "missing/invalid token"
         try:
             where = self.client_address[0]

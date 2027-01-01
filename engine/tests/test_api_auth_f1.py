@@ -81,6 +81,19 @@ class TestApiAuthLogic(unittest.TestCase):
             self.assertTrue(_handler("127.0.0.1", good)._is_authorized())
 
     # --- hardening (reproduce-first audit of the F1 diff) ---
+    def test_blank_token_fails_closed_everywhere(self):
+        # Set-but-blank is misconfiguration, not "unset": it must
+        # fail closed even from loopback -- behind Render's proxy
+        # loopback == the whole internet, so falling through to the
+        # dev path would reopen the bypass fixed above.
+        for blank in ("", "   "):
+            with mock.patch.dict(os.environ, {"S3NTINEL_API_TOKEN": blank}):
+                self.assertFalse(_handler("127.0.0.1")._is_authorized(), repr(blank))
+                self.assertFalse(_handler("203.0.113.9")._is_authorized(), repr(blank))
+                any_header = Message(); any_header["X-API-Token"] = "anything"
+                self.assertFalse(
+                    _handler("127.0.0.1", any_header)._is_authorized(), repr(blank))
+
     def test_nonascii_token_header_denied_not_crash(self):
         # compare_digest(str) raises TypeError on non-ASCII -- an
         # attacker-controlled header must never crash the auth check.
@@ -126,6 +139,12 @@ class TestApiAuthIntegration(unittest.TestCase):
             status, _body = _get(port, "/api/status",
                                   headers={"X-API-Token": TOKEN})
         self.assertEqual(status, 200)
+
+    def test_blank_token_is_401_even_from_loopback(self):
+        with mock.patch.dict(os.environ, {"S3NTINEL_API_TOKEN": "  "}), _Server() as port:
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                _get(port, "/api/status")
+        self.assertEqual(ctx.exception.code, 401)
 
     def test_dead_report_endpoint_is_404(self):
         with _Server() as port:
