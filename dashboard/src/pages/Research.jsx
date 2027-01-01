@@ -77,6 +77,7 @@ const VERDICT_META = {
    only — nothing here promotes or enforces anything. */
 function EvidenceReviewCard({ notify }) {
   const [state, setState] = useState({ phase: 'loading', review: null, error: null });
+  const [refreshing, setRefreshing] = useState(false);
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
@@ -87,8 +88,8 @@ function EvidenceReviewCard({ notify }) {
     try {
       const res = await api.evidenceReview();
       if (!mountedRef.current) return;
-      if (!res.available) {
-        setState({ phase: 'error', review: null, error: `Evidence review unavailable (${res.error_type || 'engine error'}).` });
+      if (!res || !res.available || !res.review) {
+        setState({ phase: 'error', review: null, error: `Evidence review unavailable (${res?.error_type || 'engine error'}).` });
         return;
       }
       setState({ phase: 'ready', review: res.review, error: null });
@@ -106,11 +107,11 @@ function EvidenceReviewCard({ notify }) {
       <div className="flex items-center gap-2">
         <h3 className="font-bold text-slate-100">Evidence review — shadow vs gates</h3>
         <button
-          onClick={() => { load(); notify('Evidence review refreshing…'); }}
+          onClick={() => { setRefreshing(true); load().finally(() => setRefreshing(false)); notify('Evidence review refreshing…'); }}
           aria-label="Reload evidence review"
           className="ml-auto min-h-[36px] min-w-[36px] rounded-full bg-slate-800 border border-slate-700 text-slate-300 inline-flex items-center justify-center"
         >
-          <RefreshCw className={`w-4 h-4 ${state.phase === 'loading' ? 'animate-spin' : ''}`} />
+          <RefreshCw className={`w-4 h-4 ${state.phase === 'loading' || refreshing ? 'animate-spin' : ''}`} />
         </button>
       </div>
       <p className="mt-1 text-xs text-slate-500 leading-relaxed">
@@ -132,7 +133,7 @@ function EvidenceReviewCard({ notify }) {
                   <b className="text-white">{s.system}</b>
                   <span className={`${chip} ${meta.cls}`}>{meta.label}</span>
                   <span className="num text-slate-400 ml-auto">
-                    {s.samples} / {s.required_samples} samples
+                    {s.samples ?? 0} / {s.required_samples ?? 0} samples
                     {exp != null ? ` · expectancy ${signedUsd(exp)}/trade` : ''}
                   </span>
                 </p>
