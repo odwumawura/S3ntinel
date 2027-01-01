@@ -226,6 +226,76 @@ def _mode_echo() -> dict:
     }
 
 
+def _s2_advisory_enabled() -> bool:
+    """S2 advisory display (§12): shadow Reviewer verdicts shown on
+    Co-Pilot cards. Display only -- enforcement stays S3-gated and
+    nothing reads this to allow/block/size. Default ON
+    (owner-directed build-all, 2027-01-01); opt out with
+    S3NTINEL_S2_ADVISORY=0."""
+    return str(os.getenv("S3NTINEL_S2_ADVISORY", "1")).strip() != "0"
+
+
+def _pending_signal_since(pending: dict) -> float:
+    """Lower-bound epoch for the shadow join, parsed from the
+    pending signal id (SIG-YYYYMMDD-HHMM, UTC) minus tolerance.
+    Falls back to 24h ago when the id is unparseable."""
+    m = re.match(r"SIG-(\d{8})-(\d{4})", str(pending.get("id") or ""))
+    if m:
+        try:
+            dt = datetime.strptime(
+                m.group(1) + m.group(2), "%Y%m%d%H%M").replace(
+                tzinfo=timezone.utc)
+            return dt.timestamp() - 300
+        except Exception:
+            pass
+    return datetime.now(timezone.utc).timestamp() - 86400
+
+
+def _shadow_review_for_pending(pending: dict) -> dict | None:
+    """Latest validator-sound REVIEWER_SHADOW row for the pending
+    symbol at/after the signal's creation (S2 advisory join)."""
+    symbol = str(pending.get("symbol") or "")
+    if not symbol:
+        return None
+    from s3ntinel.modes.sniper.gate import read_journal_entries
+    entries, _corrupt = read_journal_entries(max_lines=2000)
+    since = _pending_signal_since(pending)
+    best: dict | None = None
+    best_ts: float | None = None
+    for e in entries:
+        if not isinstance(e, dict) or e.get("event") != "REVIEWER_SHADOW":
+            continue
+        data = e.get("data") or {}
+        if not isinstance(data, dict):
+            continue
+        if str(data.get("symbol") or "") != symbol:
+            continue
+        if data.get("validator_ok") is not True:
+            continue
+        if str(data.get("reviewer_decision") or "").upper() not in ("APPROVE", "VETO"):
+            continue
+        try:
+            ts = datetime.fromisoformat(
+                str(e.get("timestamp") or "").replace("Z", "+00:00")).timestamp()
+        except Exception:
+            continue
+        if ts < since:
+            continue
+        if best_ts is None or ts >= best_ts:
+            best, best_ts = data, ts
+    if best is None:
+        return None
+    return {
+        "decision": str(best.get("reviewer_decision") or "").upper(),
+        "confidence": best.get("reviewer_confidence"),
+        "rationale": str(best.get("reviewer_rationale") or "")[:200],
+        "regime": best.get("regime"),
+        "provider": best.get("provider"),
+        "validator_ok": True,
+        "advisory": True,
+    }
+
+
 def get_engine_state() -> dict:
     if STATE_FILE.exists():
         try:
@@ -722,6 +792,21 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                 payload["majors_tick"] = get_tick_status()
             except Exception:
                 payload["majors_tick"] = {"available": False}
+            # S2 advisory (§12): attach the shadow Reviewer's verdict
+            # to the pending signal for display. Advisory only --
+            # never persisted into state, never read by any gate.
+            if isinstance(payload.get("pending_signal"), dict) \
+                    and _s2_advisory_enabled():
+                try:
+                    _shadow = _shadow_review_for_pending(
+                        payload["pending_signal"])
+                except Exception:
+                    _shadow = None
+                if _shadow:
+                    payload["pending_signal"] = {
+                        **payload["pending_signal"],
+                        "shadow_review": _shadow,
+                    }
             try:
                 # Live listing-watch block (the dashboard's Listing
                 # page + Copilot briefing read it from THIS payload).
