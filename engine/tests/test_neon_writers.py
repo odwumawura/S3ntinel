@@ -25,6 +25,7 @@ class _FakeCursor:
 
     def execute(self, query, params=None):
         self._records.append((query, params))
+        self.rowcount = 1
 
     def fetchone(self):
         return (0,)
@@ -148,8 +149,68 @@ class TestNeonWriters(unittest.TestCase):
             )
             synced = self.client.sync_journal_file(str(path))
         self.assertEqual(synced, 2)
-        # INSERT params are (mode, event, symbol, details); legacy = paper.
-        self._assert_shapes(["live", "paper"])
+        inserts = self._inserts()
+        self.assertEqual(len(inserts), 2)
+        for query, params in inserts:
+            self.assertEqual(query.count("%s"), len(params), query)
+            self.assertIn("ON CONFLICT", query)
+            self.assertEqual(len(params[0]), 64)  # client_id sha256 hex
+        # Params are (client_id, timestamp, mode, event, symbol, details);
+        # legacy row (no mode field) stamps paper.
+        self.assertEqual([p[2] for _, p in inserts], ["live", "paper"])
+        self.assertEqual([p[3] for _, p in inserts], ["A", "B"])
+
+    def test_journal_client_id_stable_and_content_sensitive(self):
+        from s3ntinel.db.neon import _journal_client_id
+        row = {"event": "A", "timestamp": "2026-12-31T00:00:00+00:00", "data": {"x": 1}}
+        same = {"data": {"x": 1}, "timestamp": "2026-12-31T00:00:00+00:00", "event": "A"}
+        diff = {"event": "A", "timestamp": "2026-12-31T00:00:01+00:00", "data": {"x": 1}}
+        self.assertEqual(_journal_client_id(row), _journal_client_id(same))
+        self.assertNotEqual(_journal_client_id(row), _journal_client_id(diff))
+
+    def test_restore_journal_rebuilds_union_sorted(self):
+        from contextlib import contextmanager
+        from s3ntinel.db.neon import _journal_client_id
+
+        r1 = {"event": "A", "timestamp": "2026-12-31T00:00:00+00:00", "data": {"i": 1}}
+        r2 = {"event": "B", "timestamp": "2026-12-31T01:00:00+00:00", "data": {"i": 2}}
+        r3 = {"event": "C", "timestamp": "2026-12-31T02:00:00+00:00", "data": {"i": 3}}
+        remote_rows = [(_journal_client_id(r), r) for r in (r1, r2)]
+
+        class _Cur:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def execute(self, query, params=None):
+                pass
+
+            def fetchall(self):
+                return list(remote_rows)
+
+        class _Conn:
+            def cursor(self, **kw):
+                return _Cur()
+
+        @contextmanager
+        def fake_connection():
+            yield _Conn()
+
+        self.client.connection = fake_connection
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "journal.jsonl"
+            # Local has r3 (newer, unsynced) + a torn line.
+            path.write_text(json.dumps(r3) + "\n{corrupt\n", encoding="utf-8")
+            added = self.client.restore_journal_file(str(path))
+            self.assertEqual(added, 2)
+            lines = path.read_text(encoding="utf-8").splitlines()
+            self.assertEqual([json.loads(l)["event"] for l in lines], ["A", "B", "C"])
+            # Second restore is a no-op (byte-identical file).
+            before = path.read_bytes()
+            self.assertEqual(self.client.restore_journal_file(str(path)), 0)
+            self.assertEqual(path.read_bytes(), before)
 
     def test_recent_ticks_rows_are_json_safe(self):
         # Regression sweep after the /api/tokens/tracked Decimal 500:

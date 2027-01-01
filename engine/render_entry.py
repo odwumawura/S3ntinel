@@ -318,6 +318,27 @@ def main():
     print(f"   HTTP Port: {port} | Poll Interval: {interval}s")
     print("=" * 65)
 
+    # 0. Journal durability (before any writer thread starts): Render's
+    # disk is ephemeral, so restore rows archived in Neon, then push
+    # anything local not yet archived. Best-effort — a Neon outage
+    # must never block startup; periodic worker syncs catch up later.
+    try:
+        from s3ntinel.config import settings as _settings
+        from s3ntinel.db.neon import get_neon_client as _get_neon_client
+        _neon = _get_neon_client()
+        if _neon.is_configured:
+            _journal_path = str(_settings.output_dir / "journal.jsonl")
+            _restored = _neon.restore_journal_file(_journal_path)
+            _pushed = _neon.sync_journal_file(_journal_path)
+            if _restored or _pushed:
+                print(f"[render] journal durability: restored {_restored} row(s) "
+                      f"from Neon, pushed {_pushed}.")
+            else:
+                print("[render] journal durability: local journal already in sync.")
+    except Exception as _journal_err:
+        print(f"[render] journal durability skipped: "
+              f"{type(_journal_err).__name__}: {_journal_err}")
+
     # 1. Start continuous meme hunter in background thread
     worker_thread = threading.Thread(
         target=run_continuous_meme_worker,
