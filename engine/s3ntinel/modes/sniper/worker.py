@@ -233,8 +233,40 @@ def _telegram_ok(dispatcher, text: str, keyboard: dict) -> bool:
         return False
 
 
+_WASH_JOURNALED: set[str] = set()
+
+
+def _journal_wash_flag(gem) -> None:
+    """F1 wash incidence -> durable journal evidence, once per token
+    per process (a restart may re-journal a token once; the evidence
+    section counts distinct tokens primarily). Without this the
+    wash flag lived only on transient scan reports and its evidence
+    section could never score. Fail-soft via the caller."""
+    if getattr(gem, "wash_suspect", None) is not True:
+        return
+    address = str(getattr(gem, "address", "") or "")
+    if not address or address in _WASH_JOURNALED:
+        return
+    from s3ntinel.execution.journal import ExecutionJournal
+    ExecutionJournal().log("WASH_SUSPECT", {
+        "address": address,
+        "symbol": getattr(gem, "symbol", None),
+        "wash_suspect": True,
+        "volume_liq_ratio_24h": getattr(gem, "volume_liq_ratio_24h", None),
+        "buys_1h": getattr(gem, "buys_1h", None),
+        "sells_1h": getattr(gem, "sells_1h", None),
+        "volume_24h_usd": getattr(gem, "volume_24h_usd", None),
+        "liquidity_usd": getattr(gem, "liquidity_usd", None),
+    })
+    _WASH_JOURNALED.add(address)
+
+
 def _persist_audit(neon, gem, execution_mode: str) -> bool:
     """Persist the audit row to Neon when configured (checked, audit B2)."""
+    try:
+        _journal_wash_flag(gem)
+    except Exception:
+        pass  # journaling wash evidence must never break auditing
     if neon is None or not getattr(neon, "is_configured", False):
         return True
     return bool(neon.record_token_audit(

@@ -418,23 +418,43 @@ def reviewer_section(entries: Any) -> dict:
 # ------------------------------------------------------------------ #
 
 def wash_section(entries: Any) -> dict:
-    # Scan audits (TokenAuditReport) are surfaced on approval screens
-    # but not journaled as rows, so incidence is not countable from
-    # durable evidence today. Claiming a count would invent it.
-    journaled = any(
-        isinstance(e, dict) and isinstance(_data(e).get("wash_suspect"), bool)
-        for e in (entries or []))
-    if journaled:
-        return _section("wash_suspect", VERDICT_INSUFFICIENT, 0,
-                        REVIEW_MIN_SAMPLES, {"journaled": True},
-                        "Wash flags appear in journal rows but are not "
-                        "yet aggregated here — thresholds still unscored.")
+    # The meme worker journals WASH_SUSPECT rows (once per token per
+    # process) from the audit choke point, so incidence is durable
+    # evidence. Distinct tokens are the sample unit; thresholds
+    # remain unscored until incidence says they bite.
+    rows = [e for e in (entries or []) if isinstance(e, dict)]
+    flagged = [e for e in rows if _data(e).get("wash_suspect") is True]
+    if not flagged:
+        journaled_any = any(
+            isinstance(_data(e).get("wash_suspect"), bool) for e in rows)
+        if journaled_any:
+            return _section("wash_suspect", VERDICT_INSUFFICIENT, 0,
+                            REVIEW_MIN_SAMPLES, {"journaled": True},
+                            "Wash flags appear in journal rows but none "
+                            "are flagged suspect yet — thresholds still "
+                            "unscored.")
+        return _section(
+            "wash_suspect", VERDICT_INSUFFICIENT, 0, REVIEW_MIN_SAMPLES,
+            {"journaled": False},
+            "No WASH_SUSPECT journal rows yet — incidence is not "
+            "durable evidence until the worker flags a token in "
+            "the wild.",
+        )
+    tokens = {str(_data(e).get("address") or "") for e in flagged} - {""}
+    stamps = sorted(str(e.get("timestamp") or "") for e in flagged)
+    metrics = {
+        "journaled": True,
+        "flagged_audits": len(flagged),
+        "distinct_tokens": len(tokens),
+        "first_at": stamps[0] or None,
+        "last_at": stamps[-1] or None,
+    }
     return _section(
-        "wash_suspect", VERDICT_INSUFFICIENT, 0, REVIEW_MIN_SAMPLES,
-        {"journaled": False},
-        "F1 wash-sanity flags live on scan reports, not in the "
-        "journal — incidence is not durable evidence yet. Journal "
-        "the flag (or audit rows) before any scoring/enforcement.",
+        "wash_suspect", VERDICT_INSUFFICIENT, len(tokens),
+        REVIEW_MIN_SAMPLES, metrics,
+        "Wash-suspect incidence from journaled worker audits "
+        "(distinct tokens). Thresholds deliberately unscored — "
+        "incidence observation only until the owner decides.",
     )
 
 

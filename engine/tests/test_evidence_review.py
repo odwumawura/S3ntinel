@@ -41,6 +41,26 @@ class TestEmptyAndCorrupt(unittest.TestCase):
             self.assertEqual(sec["samples"], 0, name)
         self.assertFalse(review["sections"]["wash_suspect"]["metrics"]["journaled"])
 
+    def test_wash_section_aggregates_journaled_incidence(self):
+        entries = [
+            _row("WASH_SUSPECT", {"address": "A1", "wash_suspect": True},
+                 ts="2026-12-30T00:00:00+00:00"),
+            _row("WASH_SUSPECT", {"address": "A1", "wash_suspect": True},
+                 ts="2026-12-31T00:00:00+00:00"),
+            _row("WASH_SUSPECT", {"address": "B2", "wash_suspect": True},
+                 ts="2026-12-31T12:00:00+00:00"),
+            _row("SOME_EVENT", {"address": "C3", "wash_suspect": False}),
+        ]
+        sec = _review(entries)["sections"]["wash_suspect"]
+        self.assertTrue(sec["metrics"]["journaled"])
+        self.assertEqual(sec["metrics"]["flagged_audits"], 3)
+        self.assertEqual(sec["metrics"]["distinct_tokens"], 2)
+        self.assertEqual(sec["samples"], 2)
+        self.assertEqual(sec["metrics"]["first_at"], "2026-12-30T00:00:00+00:00")
+        self.assertEqual(sec["metrics"]["last_at"], "2026-12-31T12:00:00+00:00")
+        # Incidence only: thresholds stay unscored regardless of count.
+        self.assertEqual(sec["verdict"], "INSUFFICIENT_EVIDENCE")
+
     def test_corrupt_rows_skipped_without_raising(self):
         entries = [None, "junk", 42, {"event": "SHADOW_EXITED"},
                    _row("SHADOW_EXITED", {"shadow_sleeve": "copy_trade",

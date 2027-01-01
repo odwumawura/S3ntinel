@@ -340,6 +340,52 @@ class TestCards(unittest.TestCase):
         self.assertIn("DEAD / RUGGED", text)
 
 
+class TestWashJournaling(unittest.TestCase):
+    """F1 wash incidence becomes durable journal evidence at the
+    audit choke point (_persist_audit), once per token per process."""
+
+    def setUp(self):
+        worker._WASH_JOURNALED.clear()
+
+    def _gem(self, **kw):
+        base = dict(address="AddrWash", symbol="WASH", wash_suspect=True,
+                    volume_liq_ratio_24h=150.0, buys_1h=40, sells_1h=38,
+                    volume_24h_usd=900000.0, liquidity_usd=6000.0)
+        base.update(kw)
+        return SimpleNamespace(**base)
+
+    def test_flagged_audit_journals_once_per_token(self):
+        logged = []
+
+        class _FakeJournal:
+            def log(self, event, data):
+                logged.append((event, data))
+
+        with mock.patch("s3ntinel.execution.journal.ExecutionJournal",
+                        lambda: _FakeJournal()):
+            self.assertTrue(worker._persist_audit(None, self._gem(), "paper"))
+            self.assertTrue(worker._persist_audit(None, self._gem(), "paper"))
+        self.assertEqual(len(logged), 1)  # deduped within the process
+        event, data = logged[0]
+        self.assertEqual(event, "WASH_SUSPECT")
+        self.assertEqual(data["address"], "AddrWash")
+        self.assertIs(data["wash_suspect"], True)
+        self.assertEqual(data["volume_liq_ratio_24h"], 150.0)
+
+    def test_unflagged_audit_journals_nothing(self):
+        logged = []
+
+        class _FakeJournal:
+            def log(self, event, data):
+                logged.append((event, data))
+
+        with mock.patch("s3ntinel.execution.journal.ExecutionJournal",
+                        lambda: _FakeJournal()):
+            worker._persist_audit(None, self._gem(wash_suspect=False), "paper")
+            worker._persist_audit(None, self._gem(wash_suspect=None), "paper")
+        self.assertEqual(logged, [])
+
+
 class TestWorkerTrackingPass(unittest.TestCase):
     def _setup(self, tmp):
         reg = _registry(tmp)
