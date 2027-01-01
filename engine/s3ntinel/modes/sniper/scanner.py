@@ -78,6 +78,20 @@ class TokenAuditReport:
     # None = inputs missing (unknown, never guessed).
     wash_suspect: bool | None = None
     volume_liq_ratio_24h: float | None = None
+    # Wider perception (§12 backlog #1, probe-gated EVIDENCE ONLY):
+    # identity/presence fields parsed from the same DexScreener pair
+    # payload (info/socials/websites/image, boosts, labels) plus a
+    # txn-activity acceleration ratio. None = absent from payload
+    # (unknown, never guessed). These NEVER enter risk_score and are
+    # never triggers -- enforcement would need its own probe pass +
+    # shadow evidence first. Link URLs are counted, never fetched:
+    # no social/news ingestion in the meme lane.
+    social_link_count: int | None = None
+    website_present: bool | None = None
+    has_image: bool | None = None
+    boost_active: bool | None = None
+    pair_labels: list[str] | None = None
+    activity_acceleration: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -172,6 +186,81 @@ def compute_momentum(price_change_1h_pct: Any = None,
     return round(score, 1) if seen else None
 
 
+def compute_activity_acceleration(buys_1h: Any = None, sells_1h: Any = None,
+                                  buys_24h: Any = None,
+                                  sells_24h: Any = None) -> float | None:
+    """Txn pace now vs the 24h average pace (evidence only).
+
+    (buys+sells over 1h) * 24 / (buys+sells over 24h). 1.0 = steady
+    pace; >1 = accelerating. None when any input is missing,
+    non-finite, negative, or the 24h total is zero -- unknown pace
+    is never guessed. NOT scored into risk or momentum.
+    """
+    vals = (buys_1h, sells_1h, buys_24h, sells_24h)
+    if not all(_finite_num(v) and float(v) >= 0 for v in vals):
+        return None
+    total_24h = float(buys_24h) + float(sells_24h)
+    if total_24h <= 0:
+        return None
+    ratio = ((float(buys_1h) + float(sells_1h)) * 24.0) / total_24h
+    if not math.isfinite(ratio):
+        return None
+    return round(ratio, 2)
+
+
+def _count_link_entries(entries: Any) -> int | None:
+    """Count entries carrying a non-empty url; None when the field
+    itself is absent/not a list (unknown, not zero). Present-but-
+    empty list is a measured 0."""
+    if not isinstance(entries, list):
+        return None
+    count = 0
+    for e in entries:
+        if isinstance(e, dict):
+            url = e.get("url")
+            if isinstance(url, str) and url.strip():
+                count += 1
+    return count
+
+
+def parse_perception_fields(pair: Any) -> dict[str, Any]:
+    """Wider-perception evidence fields from one DexScreener pair
+    payload. Pure parser -- every shape surprise degrades to None
+    (unknown), never to a guessed presence/absence. Evidence only:
+    callers must not score or trigger on these.
+    """
+    out: dict[str, Any] = {
+        "social_link_count": None, "website_present": None,
+        "has_image": None, "boost_active": None, "pair_labels": None,
+    }
+    if not isinstance(pair, dict):
+        return out
+    info = pair.get("info")
+    if isinstance(info, dict):
+        if "socials" in info:
+            out["social_link_count"] = _count_link_entries(info.get("socials"))
+        if "websites" in info:
+            n = _count_link_entries(info.get("websites"))
+            out["website_present"] = (n > 0) if n is not None else None
+        if "imageUrl" in info:
+            out["has_image"] = bool(
+                isinstance(info.get("imageUrl"), str)
+                and str(info.get("imageUrl")).strip())
+    boosts = pair.get("boosts")
+    if isinstance(boosts, dict) and _finite_num(boosts.get("active")):
+        out["boost_active"] = float(boosts["active"]) > 0
+    labels = pair.get("labels")
+    if isinstance(labels, list):
+        cleaned: list[str] = []
+        for lab in labels:
+            if isinstance(lab, str) and lab.strip():
+                cleaned.append(lab.strip()[:40])
+            if len(cleaned) >= 10:
+                break
+        out["pair_labels"] = cleaned
+    return out
+
+
 def scan_onchain_token(token_address: str) -> TokenAuditReport:
     """
     Scans a token contract address across DexScreener and RugCheck.
@@ -247,6 +336,16 @@ def scan_onchain_token(token_address: str) -> TokenAuditReport:
     _sells1 = _opt_float(_txns1.get("sells"))
     buys_1h = int(_buys1) if _buys1 is not None else None
     sells_1h = int(_sells1) if _sells1 is not None else None
+    _txns24 = (best_pair.get("txns") or {}).get("h24") or {}
+    _buys24 = _opt_float(_txns24.get("buys"))
+    _sells24 = _opt_float(_txns24.get("sells"))
+    buys_24h = int(_buys24) if _buys24 is not None else None
+    sells_24h = int(_sells24) if _sells24 is not None else None
+    activity_acceleration = compute_activity_acceleration(
+        buys_1h, sells_1h, buys_24h, sells_24h)
+    # Wider perception evidence (§12 #1): same payload, presence
+    # only -- never scored (see TokenAuditReport field notes).
+    perception = parse_perception_fields(best_pair)
     momentum_score = compute_momentum(
         price_change_1h_pct, price_change_6h_pct, price_change_24h_pct,
         volume_1h_usd, volume_24h, buys_1h, sells_1h)
@@ -478,4 +577,10 @@ def scan_onchain_token(token_address: str) -> TokenAuditReport:
         momentum_score=momentum_score,
         wash_suspect=wash_suspect,
         volume_liq_ratio_24h=volume_liq_ratio,
+        social_link_count=perception["social_link_count"],
+        website_present=perception["website_present"],
+        has_image=perception["has_image"],
+        boost_active=perception["boost_active"],
+        pair_labels=perception["pair_labels"],
+        activity_acceleration=activity_acceleration,
     )

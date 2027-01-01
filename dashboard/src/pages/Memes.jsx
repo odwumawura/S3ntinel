@@ -288,7 +288,15 @@ export default function MemesPage({ U, items, toggleStar, notify, go, online, re
               {' · '}Top-10 holders: {r.top10_holder_pct != null ? `${Math.round(r.top10_holder_pct)}%` : 'unknown'}
               {' · '}Creator: {r.creator_address ? `${String(r.creator_address).slice(0, 6)}… (${r.creator_holdings_pct != null ? `${Number(r.creator_holdings_pct).toFixed(1)}%` : 'share unknown'})` : 'unknown'}
               {r.token_2022_danger == null ? ' · Token-2022 extensions: unknown' : ''}
-              {' '}“Unknown” is shown as unknown — unverified tokens are blocked, never guessed safe.
+              <br />
+              Perception (evidence only — never scored, never a trigger): social links {r.social_link_count != null ? r.social_link_count : 'unknown'} ·
+              {' '}website {r.website_present == null ? 'unknown' : r.website_present ? 'present' : 'none listed'} ·
+              {' '}image {r.has_image == null ? 'unknown' : r.has_image ? 'present' : 'none'} ·
+              {' '}boosted {r.boost_active == null ? 'unknown' : r.boost_active ? 'active' : 'no'} ·
+              {' '}activity pace {r.activity_acceleration != null ? `${Number(r.activity_acceleration).toFixed(2)}× vs 24h avg` : 'unknown'}
+              {r.pair_labels?.length ? ` · labels: ${r.pair_labels.join(', ')}` : ''}
+              <br />
+              {'Unknown is shown as unknown — unverified tokens are blocked, never guessed safe.'}
             </p>
 
             {executed ? (
