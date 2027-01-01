@@ -343,5 +343,57 @@ class TestWorkerMoonbagWiring(unittest.TestCase):
                 self.assertEqual(fake_journal.rows, [])
 
 
+class TestReadJournalTail(unittest.TestCase):
+    """Tail-read equivalence: last-N semantics, corrupt tolerance."""
+
+    def _write(self, td, lines: list[str], trailing_newline=True):
+        p = Path(td) / "journal.jsonl"
+        text = "\n".join(lines) + ("\n" if trailing_newline and lines else "")
+        p.write_text(text, encoding="utf-8")
+        return p
+
+    def _row(self, i):
+        return json.dumps({"event": "X", "data": {"i": i}})
+
+    def test_last_n_exact_with_corrupt_counted_in_slice(self):
+        with TemporaryDirectory() as td:
+            lines = [self._row(i) for i in range(50)]
+            lines[47] = "CORRUPT{"
+            p = self._write(td, lines)
+            entries, corrupt = read_journal_entries(p, max_lines=5)
+            self.assertEqual([e["data"]["i"] for e in entries], [45, 46, 48, 49])
+            self.assertEqual(corrupt, 1)
+
+    def test_fewer_lines_than_limit_and_no_trailing_newline(self):
+        with TemporaryDirectory() as td:
+            p = self._write(td, [self._row(0), self._row(1)], trailing_newline=False)
+            entries, corrupt = read_journal_entries(p, max_lines=20)
+            self.assertEqual([e["data"]["i"] for e in entries], [0, 1])
+            self.assertEqual(corrupt, 0)
+
+    def test_empty_and_missing_files(self):
+        with TemporaryDirectory() as td:
+            p = self._write(td, [])
+            self.assertEqual(read_journal_entries(p), ([], 0))
+            self.assertEqual(read_journal_entries(Path(td) / "nope.jsonl"), ([], 0))
+
+    def test_nonpositive_limit_returns_nothing(self):
+        with TemporaryDirectory() as td:
+            p = self._write(td, [self._row(0)])
+            self.assertEqual(read_journal_entries(p, max_lines=0), ([], 0))
+            self.assertEqual(read_journal_entries(p, max_lines=-3), ([], 0))
+
+    def test_large_journal_tail_matches_whole_file_slice(self):
+        with TemporaryDirectory() as td:
+            lines = [self._row(i) for i in range(5000)]
+            lines[100] = "{bad json"
+            p = self._write(td, lines)
+            entries, corrupt = read_journal_entries(p, max_lines=2000)
+            self.assertEqual(len(entries), 2000)
+            self.assertEqual(corrupt, 0)  # corrupt line is outside the slice
+            self.assertEqual(entries[0]["data"]["i"], 3000)
+            self.assertEqual(entries[-1]["data"]["i"], 4999)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1968,3 +1968,21 @@ section reported samples as total joined, reading 20/20 while
 INSUFFICIENT on a 19/1 cohort split — samples now report the
 smaller cohort against the per-cohort floor, with total joined
 kept in metrics. +2 tests. Suite 778 OK.
+
+### Post-merge hardening sweep: journal tail-read + card guards (2027-01-01)
+
+Coverage check first: every merged engine slice since Phase F
+(#64 evidence review, #65 S0 + journal-pollution fix, #66 S1
+shadow, #67 S1 evaluation) already carried a hardening pass.
+The genuinely unhardened surface was (a) `read_journal_entries`,
+which read and decoded the *entire* append-only journal on every
+call just to keep the last N lines (43MB synthetic journal:
+0.15–0.43s + full heap churn per endpoint hit, growing forever),
+and (b) the Research-page Evidence Review card (PR #64, lint/
+build-only verification). Fixes: journal reads now tail-read
+from EOF in 64KB blocks with byte-identical last-N/corrupt-count
+semantics, and `max_lines<=0` returns nothing instead of the
+`[-0:]` slice trap returning the whole file; the card treats a
+missing `review` payload as an honest error (was a silent empty
+"ready"), guards sample counts, and spins during manual refresh.
++5 tests. Suite 783 OK; dashboard lint + build clean.

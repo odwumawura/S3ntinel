@@ -256,11 +256,41 @@ def build_meme_gate_report(entries: list[dict[str, Any]], *, now: float | None =
 
 def read_journal_entries(path: Path | None = None, max_lines: int = 20000) -> tuple[list[dict[str, Any]], int]:
     """Reads parsed journal entries (last ``max_lines``), tolerating
-    corrupt/torn lines. Returns ``(entries, corrupt_line_count)``."""
+    corrupt/torn lines. Returns ``(entries, corrupt_line_count)``.
+
+    Tail-reads from EOF in blocks: the journal is append-only and
+    grows without bound, and this runs on hot endpoints — reading
+    the whole file per call just to keep the last N lines wastes
+    memory/time proportional to total history. Semantics match the
+    whole-file read exactly (last ``max_lines`` lines, corrupt
+    lines counted within that slice); ``max_lines <= 0`` yields no
+    entries (the old ``[-0:]`` slice trap returned everything).
+    """
     journal_path = path or (settings.output_dir / "journal.jsonl")
-    if not journal_path.exists():
+    try:
+        limit = int(max_lines)
+    except (TypeError, ValueError):
         return [], 0
-    lines = journal_path.read_text(encoding="utf-8", errors="ignore").splitlines()[-max_lines:]
+    if limit <= 0:
+        return [], 0
+    try:
+        size = journal_path.stat().st_size
+        block = 65536
+        chunks: list[bytes] = []
+        newlines = 0
+        pos = size
+        with open(journal_path, "rb") as fh:
+            while pos > 0 and newlines <= limit:
+                step = min(block, pos)
+                pos -= step
+                fh.seek(pos)
+                chunk = fh.read(step)
+                chunks.append(chunk)
+                newlines += chunk.count(b"\n")
+        text = b"".join(reversed(chunks)).decode("utf-8", errors="ignore")
+    except OSError:
+        return [], 0
+    lines = text.splitlines()[-limit:]
     entries: list[dict[str, Any]] = []
     corrupt = 0
     for line in lines:
