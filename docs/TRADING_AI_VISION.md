@@ -1986,3 +1986,19 @@ semantics, and `max_lines<=0` returns nothing instead of the
 missing `review` payload as an honest error (was a silent empty
 "ready"), guards sample counts, and spins during manual refresh.
 +5 tests. Suite 783 OK; dashboard lint + build clean.
+
+### Bugfix: /api/tokens/tracked 500 on Neon Decimal rows (2027-01-01)
+
+Owner-reported live 500 (`GET /api/tokens/tracked`). Root cause:
+the tracking tables' price/liquidity columns are NUMERIC, so
+psycopg returns Decimal; `_row_to_record` passed them raw into
+records, and `list_by_state`'s local backfill then crashed
+`json.dumps` (Object of type Decimal is not JSON serializable) —
+worst on fresh deploys where every starred record is Neon-only.
+Existing tests missed it because the fake Neon stored floats.
+Fix: `MemeTokenRecord.from_dict` (the single choke point for
+Neon + local paths) now normalizes float/int/time fields and
+list/dict shapes; backfill upserts in `get`/`list_by_state` are
+guarded so a failed local save can never crash a read (the
+registry's own docstring contract). Reproduced with a
+Decimal-emulating fake Neon before fixing. +3 tests. Suite 786 OK.
