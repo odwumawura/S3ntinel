@@ -1956,3 +1956,15 @@ labelled 10-per-cohort floor, surfaced as the evidence-review
 (from merged S1) is now the long pole before S2 can be judged.
 Decision-ready still only ever means owner-may-decide. +8 tests.
 Suite 777 OK.
+
+### S1-evaluation hardening (2026-12-31)
+
+Reproduce-first audit of the evaluation diff (all clear after):
+(1) numeric-string PnL on closes ("2.50") was coerced and paired —
+now strict numeric-only, matching journal-stats discipline;
+(2) lowercase reviewer decisions ("veto") counted as unavailable —
+case-normalised in evaluator and summarizer; (3) the evidence
+section reported samples as total joined, reading 20/20 while
+INSUFFICIENT on a 19/1 cohort split — samples now report the
+smaller cohort against the per-cohort floor, with total joined
+kept in metrics. +2 tests. Suite 778 OK.
