@@ -2086,3 +2086,42 @@ Four owner-approved items, built in dependency order:
    cleanliness (`allow_nan=False`).
 
 Suite 805+ OK (see commits). Live trading remains locked.
+
+### Live verification + F1 auth-bypass fix + visible Agentic panel (2027-01-01)
+
+Owner challenged visibility ("in the UI or just decorations?") —
+answered by verifying the production deploy directly instead of
+asserting from code:
+
+- **Tracked endpoint:** `GET /api/tokens/tracked` returns 200
+  with normalized data live — the #69 fix proven in production.
+- **LLM:** `llm_api_key: true` in live env presence — the brain
+  is a real provider (default DeepSeek), not the mock. S1/S4 are
+  armed; both were simply starved (0 shadow reviews after 1 tick
+  cycle; narration abstaining `no_closed_trades` because the
+  journal was wiped at that deploy — first-run bootstrap of
+  durability: archive empty, accumulation + 10-min syncs start
+  immediately, restore proof arrives at the next deploy).
+- **🔴 F1 bypass (serious):** all unauthenticated external reads
+  succeeded despite a configured token. Root cause: the old
+  `_is_authorized` checked loopback first, and behind Render's
+  local proxy every client arrives as `127.0.0.1` — the exemption
+  authorized the whole internet, POSTs included (execute keeps
+  its separate approval-token check). Fix: a configured token is
+  now required on **every** request, loopback included; loopback
+  access remains only for the no-token local-dev case. Tests
+  updated at logic + HTTP level (headerless loopback → 401);
+  runbook gained a curl smoke check. **Owner action:** ensure
+  `VITE_S3NTINEL_API_TOKEN` on Vercel matches `S3NTINEL_API_TOKEN`
+  on Render (same value), else the dashboard 401s after deploy.
+- **Agentic panel:** S0 inventory was API-only with zero
+  dashboard usage — decoration from the owner's seat. The
+  Research page now carries an "Agentic layer — S0–S4" card:
+  live-wiring tiles (LLM key configured?, S1 reviews/vetoes/
+  joined outcomes + verdict, S4 narration state) from
+  system-health / evidence-review / reflection, the fused-brain
+  failure mode + call sites + known gaps, and all 9 role
+  contracts with failure modes. Every source fails soft
+  independently; absence renders as unknown, never a guess.
+
+Suite 806 OK; dashboard build + lint clean. Live trading locked.
