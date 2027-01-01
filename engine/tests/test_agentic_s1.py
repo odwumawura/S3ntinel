@@ -109,6 +109,28 @@ class TestShadowReview(unittest.TestCase):
         self.assertEqual(row["invalid_citations"], ["contradiction:9"])
         self.assertFalse(row["validator_ok"])
 
+    def test_garbage_signal_never_raises(self):
+        for bad in ("BUY", None, [1], {"x": 1}):
+            row = _run(FakeProvider(), signal=bad)
+            self.assertEqual(row["signal"], 0, bad)
+            self.assertEqual(row["signal_side"], "FLAT", bad)
+
+    def test_malformed_citation_shapes_fail_validation(self):
+        for bad_cited in ("regime", 42, ["regime", 7], None):
+            provider = FakeProvider(payload={
+                "decision": "APPROVE", "confidence": 0.7, "rationale": "x",
+                "cited_evidence_ids": bad_cited})
+            row = _run(provider)
+            self.assertFalse(row["validator_ok"], bad_cited)
+            self.assertEqual(row["reviewer_decision"], "APPROVE", bad_cited)
+
+    def test_contradiction_records_capped(self):
+        many = [{"conflict": "x"} for _ in range(500)]
+        bundle = build_evidence_bundle("s", 1, "range", {}, many)
+        contra = [r for r in bundle["evidence"] if r["kind"] == "contradiction"]
+        self.assertEqual(len(contra), 50)
+        self.assertEqual(contra[-1]["id"], "contradiction:49")
+
     def test_non_finite_or_out_of_range_confidence_voided(self):
         for bad in (float("nan"), float("inf"), 1.5, -0.2, "high"):
             provider = FakeProvider(payload={

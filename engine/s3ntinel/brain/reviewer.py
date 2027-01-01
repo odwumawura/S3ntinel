@@ -39,6 +39,18 @@ Reply with ONLY valid JSON in this exact schema:
 
 _CANDLE_FIELDS = ("close", "rsi", "zscore", "vol_spike")
 
+# Prompt-size guard: radar produces a handful of contradictions;
+# the cap keeps a pathological caller from blowing up one prompt.
+MAX_CONTRADICTION_RECORDS = 50
+
+
+def _signal_int(value: Any) -> int:
+    """Coerce a signal to int; garbage degrades to 0 (FLAT), never raises."""
+    if isinstance(value, bool):
+        return int(value)
+    f = _finite_float(value)
+    return int(f) if f is not None else 0
+
 
 def _finite_float(value: Any) -> float | None:
     if isinstance(value, bool):
@@ -72,7 +84,8 @@ def build_evidence_bundle(
         value = _finite_float(stats.get(field))
         if value is not None:
             records.append({"id": field, "kind": "candle_stat", "value": value})
-    for i, item in enumerate(contradictions or []):
+    items = contradictions if isinstance(contradictions, (list, tuple)) else []
+    for i, item in enumerate(items[:MAX_CONTRADICTION_RECORDS]):
         if isinstance(item, dict):
             text = str(item.get("conflict") or "")[:500]
             pair = item.get("pair")
@@ -85,12 +98,13 @@ def build_evidence_bundle(
             "value": text,
             "pair": str(pair) if pair else None,
         })
-    sig = int(signal)
+    sig = _signal_int(signal)
     return {
         "claim": {
             "strategy": str(strategy),
             "signal": sig,
-            "signal_side": "BUY_LONG" if sig > 0 else "SELL_SHORT",
+            "signal_side": ("BUY_LONG" if sig > 0
+                            else "SELL_SHORT" if sig < 0 else "FLAT"),
         },
         "evidence": records,
         "evidence_ids": [r["id"] for r in records],
@@ -127,12 +141,18 @@ class ShadowReviewer:
             decision = str(out.get("decision", "")).upper()
             conf = _finite_float(out.get("confidence"))
             cited_raw = out.get("cited_evidence_ids")
-            cited = ([c for c in cited_raw if isinstance(c, str)]
-                     if isinstance(cited_raw, list) else [])
+            # Malformed citation shapes (bare string, non-string
+            # entries) are validation failures, not silently
+            # dropped: a reviewer that cannot cite properly has
+            # not earned validator_ok.
+            cited_shape_ok = isinstance(cited_raw, list) and all(
+                isinstance(c, str) for c in cited_raw)
+            cited = [c for c in cited_raw if isinstance(c, str)] if cited_shape_ok else []
             known = set(bundle.get("evidence_ids") or [])
             invalid = [c for c in cited if c not in known]
             validator_ok = (
-                decision in ("APPROVE", "VETO")
+                cited_shape_ok
+                and decision in ("APPROVE", "VETO")
                 and conf is not None and 0.0 <= conf <= 1.0
                 and not invalid
             )
@@ -180,7 +200,7 @@ def run_shadow_review(
         agreement = reviewer_decision == str(fused_decision).upper()
     return {
         "strategy": str(strategy),
-        "signal": int(signal),
+        "signal": _signal_int(signal),
         "signal_side": bundle["claim"]["signal_side"],
         "regime": str(regime),
         "fused_decision": str(fused_decision),
