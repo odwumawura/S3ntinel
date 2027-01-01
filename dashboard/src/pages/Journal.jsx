@@ -76,6 +76,7 @@ function tradeDetail(t) {
 /* S4 Reflector narration states, in the engine's own words. */
 const NARRATION_REASONS = {
   no_llm_provider: 'no LLM provider configured (the deterministic mock brain abstains by design)',
+  role_disabled: 'the Reflector role is kill-switched off (S3NTINEL_DISABLE_ROLES)',
   no_closed_trades: 'no closed trades to narrate yet',
   provider_error: 'the LLM provider could not be reached',
   validator_failed: 'the draft narration contained numbers not in the journal facts, so it was withheld',

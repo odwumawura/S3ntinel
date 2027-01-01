@@ -35,6 +35,7 @@ import threading
 from typing import Any
 
 from s3ntinel.brain.provider import MockProvider, get_llm_provider
+from s3ntinel.brain.safety import role_disabled
 
 NARRATION_LABEL = (
     "AI commentary (S4 Reflector) — narration over deterministic "
@@ -245,6 +246,8 @@ def narrate_reflection(report: dict[str, Any], provider: Any = None) -> dict[str
 
         prov = provider if provider is not None else get_llm_provider()
         provider_name = str(getattr(prov, "name", "") or "unknown")
+        if role_disabled("reflector"):
+            return _unavailable("role_disabled", provider_name, facts_hash)
         if isinstance(prov, MockProvider) or provider_name == "mock":
             return _unavailable("no_llm_provider", provider_name, facts_hash)
 

@@ -163,6 +163,7 @@ const ROLE_KIND_CLS = {
 
 const NARRATION_STATE = {
   no_llm_provider: 'no LLM provider (mock brain abstains)',
+  role_disabled: 'role kill-switched off (S3NTINEL_DISABLE_ROLES)',
   no_closed_trades: 'waiting for closed trades to narrate',
   provider_error: 'provider unreachable on last attempt',
   validator_failed: 'last draft withheld (unpinned numbers)',
