@@ -803,6 +803,28 @@ class TestBatchedSync(unittest.TestCase):
                 out = reg.list_by_state(STATE_STARRED)
             self.assertEqual([r.address for r in out], [rec.address])
 
+    def test_list_backfill_is_one_save_not_n(self):
+        # Regression: list_by_state backfilled per record (each did a
+        # full load + whole-file save -> O(n²) on populated Neon).
+        with TemporaryDirectory() as tmp:
+            neon = _FakeNeon()
+            reg = _sync_registry(tmp, neon)
+            recs = [_record(address=f"ADDR{i}", state=STATE_STARRED)
+                    for i in range(25)]
+            for rec in recs:
+                neon.store[rec.address] = tuple(reg._record_params(rec))
+            with mock.patch.object(reg, "_local_save",
+                                   wraps=reg._local_save) as save:
+                out = reg.list_by_state(STATE_STARRED)
+            self.assertEqual(len(out), 25)
+            self.assertEqual(save.call_count, 1)
+            self.assertEqual(len(reg._local_load()), 25)
+            # Nothing new to backfill on the next read: no save at all.
+            with mock.patch.object(reg, "_local_save",
+                                   wraps=reg._local_save) as save2:
+                reg.list_by_state(STATE_STARRED)
+            self.assertEqual(save2.call_count, 0)
+
     def test_from_dict_normalizes_types(self):
         from datetime import datetime, timezone
         from decimal import Decimal
