@@ -257,6 +257,22 @@ class TestNeonWriters(unittest.TestCase):
         self.assertEqual(rows[0]["timestamp_utc"], "2026-12-31T12:00:00+00:00")
         json.dumps(rows)  # must not raise
 
+    def test_json_safe_neutralizes_non_finite_numbers(self):
+        # #69/#70 audit: Decimal('Infinity') -> float('inf') still
+        # emits bare Infinity/NaN tokens that strict JSON parsers
+        # (browsers) reject. Non-finite degrades to None everywhere.
+        from decimal import Decimal
+        from s3ntinel.db.neon import _json_safe
+
+        for poisoned in (Decimal("Infinity"), Decimal("-Infinity"),
+                         Decimal("NaN"), Decimal("1e999"),
+                         float("inf"), float("-inf"), float("nan")):
+            self.assertIsNone(_json_safe(poisoned), poisoned)
+        self.assertEqual(_json_safe(Decimal("2.5")), 2.5)
+        self.assertEqual(_json_safe({"a": [Decimal("Infinity"), 3]}),
+                         {"a": [None, 3]})
+        json.dumps(_json_safe({"x": Decimal("NaN")}), allow_nan=False)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,6 +1,7 @@
 from __future__ import annotations
 import hashlib
 import json
+import math
 import os
 from contextlib import contextmanager
 from datetime import date, datetime, timezone
@@ -36,11 +37,25 @@ def _json_safe(value: Any) -> Any:
     boundary: NUMERIC → float (Decimal), TIMESTAMPTZ → ISO string.
     Anything else passes through. This is the same Decimal trap
     that 500'd /api/tokens/tracked (tracking.py now normalizes on
-    its side too); readers here must never leak raw types."""
+    its side too); readers here must never leak raw types.
+    Non-finite numbers (Infinity/NaN stored in NUMERIC/FLOAT
+    columns) become None: json.dumps would otherwise emit bare
+    Infinity/NaN tokens that strict JSON parsers (browsers)
+    reject — the same failure class, one layer deeper."""
     if isinstance(value, Decimal):
-        return float(value)
+        try:
+            f = float(value)
+        except (OverflowError, ValueError):
+            return None
+        return f if math.isfinite(f) else None
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
     if isinstance(value, (datetime, date)):
         return value.isoformat()
+    if isinstance(value, dict):
+        return {k: _json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(v) for v in value]
     return value
 
 

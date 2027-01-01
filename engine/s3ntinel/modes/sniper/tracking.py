@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import html
 import json
+import math
 import time
 import urllib.parse
 from dataclasses import dataclass, field
@@ -247,7 +248,13 @@ class MemeTokenRecord:
             if f in values:
                 values[f] = _epoch(values[f])
         if "milestones" in values and not isinstance(values["milestones"], list):
-            values["milestones"] = []
+            # Drivers may hand back tuples for array-ish columns;
+            # preserve them losslessly instead of resetting to [].
+            # Strings/other junk still safely reset (never list("2x")).
+            values["milestones"] = (
+                list(values["milestones"])
+                if isinstance(values["milestones"], tuple) else []
+            )
         if "audit_details" in values and not isinstance(values["audit_details"], dict):
             values["audit_details"] = {}
         return cls(**values)
@@ -255,20 +262,33 @@ class MemeTokenRecord:
 
 def _as_float(value) -> float | None:
     try:
-        return float(value) if value is not None else None
-    except (TypeError, ValueError):
+        f = float(value) if value is not None else None
+    except (TypeError, ValueError, OverflowError):
         return None
+    # Neon NUMERIC can hold Infinity/NaN: a non-finite value written
+    # to local JSON emits bare Infinity/NaN tokens (invalid strict
+    # JSON — browsers reject them) and poisons every later read.
+    # Non-finite degrades to unknown (None), never a stored lie.
+    return f if (f is None or math.isfinite(f)) else None
 
 
 def _as_int(value) -> int | None:
     try:
         return int(value) if value is not None else None
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
+        # int(Decimal('Infinity')) raises OverflowError (not caught
+        # by the old handler): an infinite risk score must degrade
+        # to None, never crash the read path.
         return None
 
 
 def _dt(epoch: float | None):
-    return datetime.fromtimestamp(epoch, tz=timezone.utc) if epoch else None
+    if not epoch:
+        return None
+    try:
+        return datetime.fromtimestamp(epoch, tz=timezone.utc)
+    except (OverflowError, ValueError, OSError):
+        return None
 
 
 def _epoch(value) -> float | None:

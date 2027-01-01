@@ -2043,3 +2043,46 @@ endpoint it would 500 on json.dumps. It now coerces via a shared
 `_json_safe` helper at the client boundary (Decimal→float,
 datetime→ISO), and counts are int()-wrapped. Reproduced with a
 Decimal/datetime fake cursor before fixing. +1 test. Suite 787 OK.
+
+### Build batch: journal durability, S4 narration, backfill batching,
+### #69/#70 audit (2027-01-01)
+
+Four owner-approved items, built in dependency order:
+
+1. **Journal durability wiring.** `sync_journal_file`/
+   `record_journal_entry` existed with tests but zero production
+   callers — every Render redeploy (ephemeral disk) silently
+   wiped `journal.jsonl`, resetting trade history, the meme-gate
+   evidence clock and S1 shadow cohorts. Sync now dedupes by
+   sha256 content hash (`client_id` + partial unique index +
+   `ON CONFLICT DO NOTHING`) instead of the old `COUNT(*)`
+   offset, which refused to sync a restarted local file until
+   it outgrew Neon's row count; the full row is stored in
+   `details` so a new `restore_journal_file` rebuilds the local
+   file exactly (union by hash, local rows always survive,
+   atomic tmp+replace). Wiring: the worker's existing sync
+   cycle pushes new rows every `MEME_TRACK_SYNC_SECONDS`;
+   `render_entry` restores+pushes before any writer thread
+   starts. Both best-effort/fail-quiet.
+2. **S4 Reflector narration** — see the S4 subsection in §12.
+3. **Tracking backfill batching.** `list_by_state` backfilled
+   Neon records one by one, each doing a full local load +
+   whole-file save — O(n²) on a populated Neon. New
+   `_local_upsert_many` (one load, one save) mirrors
+   `pull_from_neon`; merge semantics unchanged, backfill
+   failure still never breaks listing.
+4. **#69/#70 diff audit (reproduce-first).** Confirmed by probe:
+   `Decimal('Infinity')` in an INT field crashed `from_dict`
+   with uncaught `OverflowError` (`int()` OverflowError was not
+   in the except tuple); float inf/NaN leaked through both
+   normalizers into JSON as bare `Infinity`/`NaN` tokens that
+   strict parsers (browsers) reject; tuple `milestones` from
+   drivers were silently dropped to `[]`; `_dt(huge)` raised
+   `OverflowError` in the Neon-write path. Fixes: `_as_float`
+   finite-or-None, `_as_int` catches `OverflowError`, `_dt`
+   guarded, tuple milestones preserved as lists, and neon
+   `_json_safe` maps non-finite Decimal/float to `None`
+   (recursing containers). +3 tests asserting strict-JSON
+   cleanliness (`allow_nan=False`).
+
+Suite 805+ OK (see commits). Live trading remains locked.

@@ -825,6 +825,34 @@ class TestBatchedSync(unittest.TestCase):
                 reg.list_by_state(STATE_STARRED)
             self.assertEqual(save2.call_count, 0)
 
+    def test_from_dict_neutralizes_non_finite_numbers(self):
+        # #69/#70 audit: int(Decimal('Infinity')) raises OverflowError
+        # (uncaught -> read-path crash) and float inf/nan leaked into
+        # local JSON as bare Infinity/NaN tokens. All degrade to None.
+        from decimal import Decimal
+        rec = MemeTokenRecord.from_dict({
+            "address": "A1", "state": STATE_STARRED,
+            "first_seen_price": Decimal("Infinity"),
+            "last_price": Decimal("NaN"),
+            "first_risk_score": Decimal("Infinity"),
+            "alert_count": Decimal("Infinity"),
+            "first_seen_at": Decimal("Infinity"),
+        })
+        self.assertIsNone(rec.first_seen_price)
+        self.assertIsNone(rec.last_price)
+        self.assertIsNone(rec.first_risk_score)
+        self.assertIsNone(rec.alert_count)
+        self.assertIsNone(rec.first_seen_at)
+        json.dumps(rec.to_dict(), allow_nan=False)  # strict-JSON clean
+
+    def test_from_dict_preserves_tuple_milestones(self):
+        # Some drivers hand back tuples for array-ish columns; the
+        # #69 normalizer silently dropped them to []. Preserve.
+        rec = MemeTokenRecord.from_dict({
+            "address": "A1", "milestones": ("2x", "5x"),
+        })
+        self.assertEqual(rec.milestones, ["2x", "5x"])
+
     def test_from_dict_normalizes_types(self):
         from datetime import datetime, timezone
         from decimal import Decimal
