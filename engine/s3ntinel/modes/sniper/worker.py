@@ -1304,11 +1304,12 @@ def run_continuous_meme_worker(
                 # Reporter daily digest (§12): journaled once per
                 # UTC day from the sync cycle (deduped by journal
                 # scan, so restarts within a day never re-post).
+                _dentries = None  # tasks block must not NameError if the read fails
                 try:
                     from s3ntinel.brain.digest import journal_daily_digest
                     from s3ntinel.brain.provider import get_llm_provider
                     from s3ntinel.modes.sniper.gate import read_journal_entries
-                    _dentries, _dcorrupt = read_journal_entries(max_lines=5000)
+                    _dentries, _dcorrupt = read_journal_entries()
                     _digest = journal_daily_digest(_dentries, get_llm_provider())
                     if _digest.get("journaled"):
                         print(f"[worker] daily digest journaled for {_digest.get('date')}.")
@@ -1317,13 +1318,17 @@ def run_continuous_meme_worker(
                 # Sidecar agent tasks (§12 #7): ensure today's
                 # Strategist mining is queued, then run due jobs
                 # (bounded, persisted, audited per transition).
+                # Jobs need journal facts: skip execution (still
+                # enqueue today's mining) when the read failed,
+                # rather than running roles over an empty journal.
                 try:
                     from s3ntinel.brain.tasks import (
                         ensure_daily_strategist,
                         run_due_tasks,
                     )
                     ensure_daily_strategist()
-                    _ran = run_due_tasks(_dentries, get_llm_provider())
+                    _ran = (run_due_tasks(_dentries, get_llm_provider())
+                            if _dentries is not None else [])
                     if _ran:
                         print("[worker] agent tasks executed: " + ", ".join(
                             f"{j.get('kind')}:{j.get('status')}" for j in _ran) + ".")

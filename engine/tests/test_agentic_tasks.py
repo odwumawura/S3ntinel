@@ -63,6 +63,14 @@ class TestEnqueue(unittest.TestCase):
             with self.assertRaises(ValueError):
                 enqueue("strategist_mine",
                         payload={"blob": "x" * 3000}, store_path=store)
+            # Hardening: non-finite floats are not strict JSON and
+            # must never reach the store / API responses.
+            with self.assertRaises(ValueError):
+                enqueue("strategist_mine",
+                        payload={"x": float("inf")}, store_path=store)
+            with self.assertRaises(ValueError):
+                enqueue("strategist_mine",
+                        payload={"x": float("nan")}, store_path=store)
 
     def test_dedupe_returns_existing_active_job(self):
         with TemporaryDirectory() as tmp:

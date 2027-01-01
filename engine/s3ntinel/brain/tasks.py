@@ -80,7 +80,7 @@ def enqueue(kind: str, payload: Any = None, dedupe_key: str | None = None,
         if not isinstance(payload, dict):
             raise ValueError("payload_invalid")
         try:
-            dumped = json.dumps(payload)
+            dumped = json.dumps(payload, allow_nan=False)
         except (TypeError, ValueError):
             raise ValueError("payload_invalid") from None
         if len(dumped) > 2000:
