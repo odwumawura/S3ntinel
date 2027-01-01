@@ -151,6 +151,51 @@ class TestNeonWriters(unittest.TestCase):
         # INSERT params are (mode, event, symbol, details); legacy = paper.
         self._assert_shapes(["live", "paper"])
 
+    def test_recent_ticks_rows_are_json_safe(self):
+        # Regression sweep after the /api/tokens/tracked Decimal 500:
+        # get_recent_ticks must not leak Decimal/datetime row values
+        # to API serialization.
+        from contextlib import contextmanager
+        from datetime import datetime, timezone
+        from decimal import Decimal
+
+        rows_in = [{
+            "id": 7,
+            "timestamp_utc": datetime(2026, 12, 31, 12, 0, tzinfo=timezone.utc),
+            "duration_seconds": Decimal("1.50"), "status": "success",
+            "mode": "paper", "feeds_synced": 4,
+            "btc_price": Decimal("97400.25"), "summary": "ok",
+        }]
+
+        class _Cur:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def execute(self, query, params=None):
+                pass
+
+            def fetchall(self):
+                return list(rows_in)
+
+        class _Conn:
+            def cursor(self, **kwargs):
+                return _Cur()
+
+        @contextmanager
+        def fake_connection():
+            yield _Conn()
+
+        self.client.connection = fake_connection
+        rows = self.client.get_recent_ticks(limit=5)
+        self.assertEqual(rows[0]["duration_seconds"], 1.5)
+        self.assertIsInstance(rows[0]["duration_seconds"], float)
+        self.assertEqual(rows[0]["btc_price"], 97400.25)
+        self.assertEqual(rows[0]["timestamp_utc"], "2026-12-31T12:00:00+00:00")
+        json.dumps(rows)  # must not raise
+
 
 if __name__ == "__main__":
     unittest.main()

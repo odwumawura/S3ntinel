@@ -2002,3 +2002,18 @@ list/dict shapes; backfill upserts in `get`/`list_by_state` are
 guarded so a failed local save can never crash a read (the
 registry's own docstring contract). Reproduced with a
 Decimal-emulating fake Neon before fixing. +3 tests. Suite 786 OK.
+
+### Decimal sweep: remaining Neon read paths hardened (2027-01-01)
+
+Follow-up trace after the /api/tokens/tracked 500 (PR #69): every
+Neon read path audited. tracking.py's three fetch sites all funnel
+through `_row_to_record`→`from_dict` (fixed in #69); `get_table_
+counts` returns COUNT ints; `get_engine_setting` is TEXT;
+`/api/telemetry` never touches Neon rows; writers only adapt
+values on the way in. One latent trap remained: `get_recent_ticks`
+returned raw RealDictCursor rows (Decimal numerics + datetime
+timestamps) with no production callers today — wired to any
+endpoint it would 500 on json.dumps. It now coerces via a shared
+`_json_safe` helper at the client boundary (Decimal→float,
+datetime→ISO), and counts are int()-wrapped. Reproduced with a
+Decimal/datetime fake cursor before fixing. +1 test. Suite 787 OK.
