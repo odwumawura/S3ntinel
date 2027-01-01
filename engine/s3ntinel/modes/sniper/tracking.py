@@ -228,8 +228,29 @@ class MemeTokenRecord:
 
     @classmethod
     def from_dict(cls, data: dict) -> "MemeTokenRecord":
+        # Normalize every field type here — this is the single choke
+        # point for both persisted JSON and Neon rows. Neon NUMERIC
+        # columns come back as Decimal (psycopg) and TIMESTAMPTZ as
+        # datetime; leaving them raw crashes json.dumps in local
+        # backfill saves and API serialization (the /api/tokens/
+        # tracked 500). _as_float/_as_int/_epoch are defined below
+        # (runtime-resolved).
         allowed = {f for f in cls.__dataclass_fields__}  # noqa: SLF001
-        return cls(**{k: v for k, v in (data or {}).items() if k in allowed})
+        values = {k: v for k, v in (data or {}).items() if k in allowed}
+        for f in _FLOAT_FIELDS:
+            if f in values:
+                values[f] = _as_float(values[f])
+        for f in _INT_FIELDS:
+            if f in values:
+                values[f] = _as_int(values[f])
+        for f in _TIME_FIELDS:
+            if f in values:
+                values[f] = _epoch(values[f])
+        if "milestones" in values and not isinstance(values["milestones"], list):
+            values["milestones"] = []
+        if "audit_details" in values and not isinstance(values["audit_details"], dict):
+            values["audit_details"] = {}
+        return cls(**values)
 
 
 def _as_float(value) -> float | None:
@@ -277,6 +298,15 @@ _SELECT_COLS = ", ".join(_COLUMNS)
 _TIME_FIELDS = {
     "first_seen_at", "last_seen_at", "last_alert_at", "starred_at",
     "skipped_at", "archived_at", "last_realert_attempt_at",
+}
+_FLOAT_FIELDS = {
+    "first_seen_price", "baseline_price", "last_price", "peak_price",
+    "first_liquidity_usd", "last_liquidity_usd",
+    "skip_price", "skip_liquidity_usd",
+}
+_INT_FIELDS = {
+    "first_risk_score", "last_risk_score", "skip_risk_score",
+    "alert_count", "ai_realert_count",
 }
 
 
@@ -332,7 +362,10 @@ class MemeTokenRegistry:
             return local
         remote = self._neon_get(address)
         if remote is not None:
-            self._local_upsert(remote)  # backfill; clean (Neon has it)
+            try:
+                self._local_upsert(remote)  # backfill; clean (Neon has it)
+            except Exception:
+                pass  # a failed backfill must never crash a read
         return remote
 
     def upsert(self, record: MemeTokenRecord, sync: bool = False) -> None:
@@ -352,7 +385,10 @@ class MemeTokenRegistry:
             local = merged.get(remote.address)
             if local is None or _recency(remote) > _recency(local):
                 merged[remote.address] = remote
-                self._local_upsert(remote)  # backfill; clean
+                try:
+                    self._local_upsert(remote)  # backfill; clean
+                except Exception:
+                    pass  # backfill failure never breaks listing
         out = [r for r in merged.values() if r.state == state]
         out.sort(key=lambda r: r.first_seen_at or 0.0, reverse=True)
         return out

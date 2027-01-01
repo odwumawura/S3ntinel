@@ -764,6 +764,64 @@ class TestBatchedSync(unittest.TestCase):
             self.assertEqual(reg.pull_from_neon(), 0)
             self.assertEqual(reg.list_by_state(STATE_STARRED)[0].address, "AddrABC123")
 
+    def test_decimal_neon_row_does_not_crash_listing(self):
+        # Regression (/api/tokens/tracked 500 in production): real
+        # psycopg returns Decimal for NUMERIC columns. A Neon-only
+        # starred record (fresh deploy, empty local file) crashed
+        # list_by_state's local backfill on json.dumps(Decimal).
+        from decimal import Decimal
+        from s3ntinel.modes.sniper.tracking import _COLUMNS
+        with TemporaryDirectory() as tmp:
+            neon = _FakeNeon()
+            reg = _sync_registry(tmp, neon)
+            rec = _record(state=STATE_STARRED)
+            params = list(reg._record_params(rec))
+            for col in ("first_seen_price", "baseline_price", "last_price",
+                        "peak_price", "first_liquidity_usd",
+                        "last_liquidity_usd", "skip_price",
+                        "skip_liquidity_usd"):
+                i = _COLUMNS.index(col)
+                if params[i] is not None:
+                    params[i] = Decimal(str(params[i]))
+            neon.store[rec.address] = tuple(params)
+            out = reg.list_by_state(STATE_STARRED)  # must not raise
+            self.assertEqual(len(out), 1)
+            self.assertIsInstance(out[0].first_seen_price, float)
+            self.assertIsInstance(out[0].multiple(), float)
+            # Endpoint-shaped payload serializes cleanly.
+            json.dumps({"tokens": [{**out[0].to_dict(),
+                                     "multiple": out[0].multiple()}]})
+
+    def test_backfill_failure_never_breaks_listing(self):
+        with TemporaryDirectory() as tmp:
+            neon = _FakeNeon()
+            reg = _sync_registry(tmp, neon)
+            rec = _record(state=STATE_STARRED)
+            neon.store[rec.address] = tuple(reg._record_params(rec))
+            with mock.patch.object(reg, "_local_save",
+                                   side_effect=OSError("disk full")):
+                out = reg.list_by_state(STATE_STARRED)
+            self.assertEqual([r.address for r in out], [rec.address])
+
+    def test_from_dict_normalizes_types(self):
+        from datetime import datetime, timezone
+        from decimal import Decimal
+        rec = MemeTokenRecord.from_dict({
+            "address": "A1", "state": STATE_STARRED,
+            "first_seen_price": Decimal("0.25"), "last_price": "2.5",
+            "first_risk_score": Decimal(7), "alert_count": "3",
+            "first_seen_at": datetime(2026, 12, 31, tzinfo=timezone.utc),
+            "milestones": "junk", "audit_details": ["not", "a", "dict"],
+        })
+        self.assertEqual(rec.first_seen_price, 0.25)
+        self.assertEqual(rec.last_price, 2.5)
+        self.assertEqual(rec.first_risk_score, 7)
+        self.assertEqual(rec.alert_count, 3)
+        self.assertIsInstance(rec.first_seen_at, float)
+        self.assertEqual(rec.milestones, [])
+        self.assertEqual(rec.audit_details, {})
+        json.dumps(rec.to_dict())  # serializable end-to-end
+
     def test_parse_sync_interval(self):
         self.assertEqual(parse_sync_interval(None), 600)
         self.assertEqual(parse_sync_interval("abc"), 600)
