@@ -147,6 +147,225 @@ function EvidenceReviewCard({ notify }) {
   );
 }
 
+/* Agentic layer (S0–S4, vision §12): makes the AI roles visible —
+   the S0 inventory contracts plus LIVE wiring facts (LLM key
+   configured?, shadow reviews actually produced?, narration
+   actually produced?) instead of hiding them behind API-only
+   endpoints. Read-only: nothing here trades, and nothing here
+   enforces — S2/S3 stay owner/evidence-gated. Each source fails
+   soft independently; missing data renders as unknown, never
+   as a guess. */
+const ROLE_KIND_CLS = {
+  llm: 'border-violet-700 text-violet-300',
+  code: 'border-emerald-700 text-emerald-300',
+  deterministic: 'border-cyan-700 text-cyan-300',
+};
+
+const NARRATION_STATE = {
+  no_llm_provider: 'no LLM provider (mock brain abstains)',
+  no_closed_trades: 'waiting for closed trades to narrate',
+  provider_error: 'provider unreachable on last attempt',
+  validator_failed: 'last draft withheld (unpinned numbers)',
+  bad_payload: 'provider returned an unusable response',
+  bad_report: 'reflection report unavailable',
+  internal_error: 'narration failed internally',
+};
+
+function AgenticLayerCard({ notify }) {
+  const [state, setState] = useState({
+    inventory: null, shadow: null, narration: null, llmKey: null,
+    pending: { inventory: true, shadow: true, narration: true, health: true },
+  });
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
+  /* Progressive load: each source lands independently and flips
+     its own tile out of the reading state. The reflection leg in
+     particular can take seconds on a cold narration cache (one
+     real LLM call) -- it must not stall the whole panel behind
+     Promise.allSettled. */
+  const load = useCallback(() => {
+    const apply = (patch) => {
+      if (!mountedRef.current) return;
+      setState((s) => ({
+        ...s, ...patch,
+        pending: { ...s.pending, ...patch.pending },
+      }));
+    };
+    apply({ pending: { inventory: true, shadow: true, narration: true, health: true } });
+    api.agenticInventory()
+      .then((v) => apply({ inventory: v?.available ? v.inventory : null, pending: { inventory: false } }))
+      .catch(() => apply({ pending: { inventory: false } }));
+    api.evidenceReview()
+      .then((v) => apply({ shadow: v?.review?.sections?.reviewer_shadow || null, pending: { shadow: false } }))
+      .catch(() => apply({ pending: { shadow: false } }));
+    api.reflection()
+      .then((v) => apply({ narration: v?.narration || null, pending: { narration: false } }))
+      .catch(() => apply({ pending: { narration: false } }));
+    api.systemHealth()
+      .then((v) => apply({ llmKey: v?.env_presence?.llm_api_key ?? null, pending: { health: false } }))
+      .catch(() => apply({ pending: { health: false } }));
+  }, []);
+
+  useEffect(() => { load(); }, [load]);
+
+  const inv = state.inventory;
+  const fused = inv?.fused_brain;
+  const shadowM = state.shadow?.metrics;
+  const verdictMeta = VERDICT_META[state.shadow?.verdict] || VERDICT_META.INSUFFICIENT_EVIDENCE;
+  const narration = state.narration;
+  const tileCls = 'rounded-xl bg-slate-950/70 border border-slate-800 py-2 px-3';
+  const settled = !Object.values(state.pending).some(Boolean);
+  const agreement = shadowM?.agreement_rate_pct;
+
+  return (
+    <section aria-label="Agentic layer" className="rounded-3xl border border-slate-800 bg-slate-900/80 p-4">
+      <div className="flex items-center gap-2">
+        <h3 className="font-bold text-slate-100">Agentic layer — S0–S4, live wiring</h3>
+        <button
+          onClick={() => { load(); notify('Agentic layer refreshing…'); }}
+          aria-label="Reload agentic layer status"
+          className="ml-auto min-h-[36px] min-w-[36px] rounded-full bg-slate-800 border border-slate-700 text-slate-300 inline-flex items-center justify-center"
+        >
+          <RefreshCw className={`w-4 h-4 ${settled ? '' : 'animate-spin'}`} />
+        </button>
+      </div>
+      <p className="mt-1 text-xs text-slate-500 leading-relaxed">
+        The AI role contracts (S0), whether a real LLM is wired, and what the
+        shadow Reviewer (S1) and Reflector (S4) have actually produced.
+        Advisory only — nothing here trades or enforces.
+      </p>
+      {settled && !inv && !state.shadow && !narration && (
+        <p className="mt-3 text-xs text-rose-300">Agentic layer status unavailable. The panel stays empty rather than guessing — hit refresh to retry.</p>
+      )}
+      <div className="mt-3 space-y-3">
+        <div className="grid gap-2 sm:grid-cols-3">
+          <div className={tileCls}>
+            <p className="text-[10px] uppercase tracking-widest text-slate-500">LLM provider</p>
+            {state.pending.health ? (
+              <>
+                <p className="text-sm font-extrabold text-white num mt-0.5">…</p>
+                <p className="text-[11px] text-slate-500 leading-relaxed mt-0.5">Reading system health…</p>
+              </>
+            ) : (
+              <>
+                <p className="text-sm font-extrabold text-white num mt-0.5">
+                  {state.llmKey === true ? 'Key configured' : state.llmKey === false ? 'Mock brain' : 'Unknown'}
+                </p>
+                <p className="text-[11px] text-slate-500 leading-relaxed mt-0.5">
+                  {state.llmKey === true
+                    ? 'Real provider answers the fused brain, shadow Reviewer and narrator.'
+                    : state.llmKey === false
+                      ? 'No LLM_API_KEY on the engine — deterministic mock stands in (shadow review and narration abstain).'
+                      : 'System-health endpoint unreachable.'}
+                </p>
+              </>
+            )}
+          </div>
+          <div className={tileCls}>
+            <p className="text-[10px] uppercase tracking-widest text-slate-500">S1 shadow Reviewer</p>
+            {state.pending.shadow ? (
+              <>
+                <p className="text-sm font-extrabold text-white num mt-0.5">…</p>
+                <p className="text-[11px] text-slate-500 leading-relaxed mt-0.5">Reading evidence…</p>
+              </>
+            ) : state.shadow ? (
+              <>
+                <p className="text-sm font-extrabold text-white num mt-0.5">
+                  {shadowM?.total_reviews ?? 0} reviews · {shadowM?.reviewer_vetoes ?? 0} vetoes
+                </p>
+                <p className="flex flex-wrap items-center gap-1.5 mt-1">
+                  <span className={`${chip} ${verdictMeta.cls}`}>{verdictMeta.label}</span>
+                  <span className="text-[11px] text-slate-500 num">
+                    {shadowM?.joined_outcomes ?? 0} joined outcomes
+                    {agreement != null ? ` · ${Number(agreement).toFixed(1)}% agreement` : ''}
+                  </span>
+                </p>
+              </>
+            ) : (
+              <p className="text-[11px] text-slate-500 leading-relaxed mt-0.5">Evidence review unreachable.</p>
+            )}
+          </div>
+          <div className={tileCls}>
+            <p className="text-[10px] uppercase tracking-widest text-slate-500">S4 Reflector narration</p>
+            {state.pending.narration ? (
+              <>
+                <p className="text-sm font-extrabold text-white num mt-0.5">…</p>
+                <p className="text-[11px] text-slate-500 leading-relaxed mt-0.5">Reading reflection… (a cold narration can take a few seconds).</p>
+              </>
+            ) : narration ? (
+              <>
+                <p className="text-sm font-extrabold text-white num mt-0.5">
+                  {narration.available ? 'Live' : 'Not yet'}
+                </p>
+                <p className="text-[11px] text-slate-500 leading-relaxed mt-0.5">
+                  {narration.available
+                    ? `Narrating over pinned journal facts${narration.provider ? ` · ${narration.provider}` : ''}.`
+                    : (NARRATION_STATE[narration.reason] || narration.reason || 'unavailable') + '.'}
+                </p>
+              </>
+            ) : (
+              <p className="text-[11px] text-slate-500 leading-relaxed mt-0.5">Reflection report unreachable.</p>
+            )}
+          </div>
+        </div>
+
+        {fused && (
+          <div className="rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-2.5 text-xs">
+            <p className="flex flex-wrap items-center gap-2">
+              <b className="text-white">Fused brain today</b>
+              <span className={`${chip} border-violet-700 text-violet-300`}>researcher + reviewer fused</span>
+            </p>
+            <p className="text-slate-400 mt-1 leading-relaxed">{fused.failure_mode}</p>
+            {fused.call_sites?.length > 0 && (
+              <ul className="mt-1.5 space-y-0.5">
+                {fused.call_sites.map((cs, i) => (
+                  <li key={i} className="text-slate-500 leading-relaxed">
+                    <span className="text-slate-300 num">{cs.module}</span> — {cs.context}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {fused.known_gaps_vs_contracts?.length > 0 && (
+              <>
+                <p className="mt-2 font-bold text-slate-300">Known gaps (honest inventory)</p>
+                <ul className="mt-0.5 space-y-0.5">
+                  {fused.known_gaps_vs_contracts.map((g, i) => (
+                    <li key={i} className="text-slate-500 leading-relaxed">· {g}</li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </div>
+        )}
+
+        {inv?.roles?.length > 0 && (
+          <div className="space-y-1.5">
+            {inv.roles.map((r) => (
+              <div key={r.role} className="rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-2 text-xs">
+                <p className="flex flex-wrap items-center gap-2">
+                  <b className="text-white capitalize">{r.role}</b>
+                  <span className={`${chip} ${ROLE_KIND_CLS[r.kind] || ROLE_KIND_CLS.deterministic}`}>{r.kind}</span>
+                </p>
+                <p className="text-slate-400 mt-0.5 leading-relaxed">{r.purpose}</p>
+                <p className="text-slate-600 mt-0.5 leading-relaxed">Fails: {r.failure_mode}</p>
+              </div>
+            ))}
+          </div>
+        )}
+        {settled && !inv && (
+          <p className="text-[11px] text-slate-500 leading-relaxed">
+            Role contracts unavailable (inventory endpoint error) — live wiring above still reflects the other sources.
+          </p>
+        )}
+      </div>
+    </section>
+  );
+}
+
 export default function ResearchPage({ notify }) {
   const [state, setState] = useState({ phase: 'loading', data: null, error: null });
   const [busyId, setBusyId] = useState(null);
@@ -273,6 +492,7 @@ export default function ResearchPage({ notify }) {
       </header>
 
       <EvidenceReviewCard notify={notify} />
+      <AgenticLayerCard notify={notify} />
 
       {sleeves.length > 0 && (
         <section aria-label="Shadow sleeves" className="grid gap-3 sm:grid-cols-2">

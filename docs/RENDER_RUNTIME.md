@@ -108,7 +108,17 @@ previously deferred item (owner word pending).
    `VITE_S3NTINEL_API_TOKEN` on Vercel, then redeploy both (Render
    restart picks up env; Vercel bakes `VITE_*` at build time). Unset
    ⇒ the engine refuses non-loopback `/api/*` calls (401, fail
-   closed); loopback/local dev needs neither. Never paste the value
+   closed); loopback/local dev needs neither (for local dev
+   *unset* the variable entirely — a set-but-blank token fails
+   closed everywhere, loopback included, by design). **Configured ⇒ the
+   token is required on every call, loopback included** — do not
+   reintroduce a loopback exemption for the configured case: on
+   Render all requests arrive via a local proxy as `127.0.0.1`, so
+   exempting loopback silently disabled the gate for the whole
+   internet (live-verified 2027-01-01; fixed same day). Quick check
+   after any deploy: `curl -s -o /dev/null -w '%{http_code}'
+   https://<service>.onrender.com/api/status` must print `401`
+   without the header. Never paste the value
    into chat/git/issues. Rotate on suspected leak: generate a new
    value, update both platforms, redeploy both. Note the `VITE_*`
    copy ships in the dashboard bundle — this is an owner shared

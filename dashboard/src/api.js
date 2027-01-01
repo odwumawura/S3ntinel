@@ -80,6 +80,7 @@ export const api = {
   seasonEnd: () => post('/api/season/end', {}),
   researchStatus: () => get('/api/research/status'),
   evidenceReview: () => get('/api/evidence-review'),
+  agenticInventory: () => get('/api/agentic/inventory'),
   researchCreateHypothesis: (statement, detector) => post('/api/research/hypothesis', { statement, detector }),
   researchTransition: (id, action) => post('/api/research/hypothesis/transition', { id, action }),
   smartMoneyStatus: () => get('/api/smartmoney/status'),

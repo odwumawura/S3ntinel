@@ -64,18 +64,29 @@ def _env_presence() -> dict:
 
 
 # --- F1 API authentication (vision §14-F1) ---
-# Shared-secret gate for /api/*: remote callers must present the
-# token configured in S3NTINEL_API_TOKEN (X-API-Token header or
-# Authorization: Bearer). Loopback callers (local dev + the Vite
-# proxy + tests) are exempt so development keeps working unauthenticated;
-# an UNSET token fails closed remotely -- a deployed engine without
-# S3NTINEL_API_TOKEN refuses non-loopback API calls instead of serving
-# the owner's journal/controls to anyone who finds the URL. The
-# dashboard sends VITE_S3NTINEL_API_TOKEN the same way (value lives in
-# the deployed bundle -- this is a single-owner shared secret, not
-# per-user accounts; that is F2).
+# Shared-secret gate for /api/*: when S3NTINEL_API_TOKEN is
+# configured, EVERY caller must present it (X-API-Token header or
+# Authorization: Bearer) -- loopback included. The earlier
+# loopback-first shortcut was live-verified broken on Render
+# (2027-01-01): requests arrive via Render's local proxy as
+# 127.0.0.1, so "loopback is exempt" authorized the entire internet
+# despite a configured token. Loopback-only access applies solely
+# when NO token is configured (local dev + Vite proxy + tests);
+# an unset token still fails closed for remote callers. The
+# dashboard sends VITE_S3NTINEL_API_TOKEN the same way (value lives
+# in the deployed bundle -- this is a single-owner shared secret,
+# not per-user accounts; that is F2).
 def _configured_api_token() -> str:
     return (os.getenv("S3NTINEL_API_TOKEN") or "").strip()
+
+
+def _api_token_env_present() -> bool:
+    """True when S3NTINEL_API_TOKEN exists in the env at all (even
+    blank). Distinguishes 'unset' (local dev) from 'set but blank'
+    (misconfiguration): the latter must fail closed everywhere,
+    because treating it as unset reopens the loopback path that
+    Render's proxy makes public."""
+    return os.getenv("S3NTINEL_API_TOKEN") is not None
 
 
 def _provided_api_token(headers) -> str:
@@ -631,23 +642,31 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
         return ip in ("127.0.0.1", "::1") or ip.startswith("127.")
 
     def _is_authorized(self) -> bool:
-        if self._client_is_loopback():
-            return True
         token = _configured_api_token()
-        if not token:
+        if token:
+            # Configured token => required from everyone, loopback
+            # included (see the F1 note above: behind Render's proxy
+            # all clients look loopback). Bytes compare:
+            # compare_digest on str raises TypeError for non-ASCII --
+            # an attacker-controlled header must never crash the
+            # auth check itself.
+            provided = _provided_api_token(self.headers)
+            return hmac.compare_digest(provided.encode("utf-8", "replace"),
+                                       token.encode("utf-8"))
+        if _api_token_env_present():
+            # Set but blank/whitespace: misconfiguration -- fail
+            # closed rather than falling through to the loopback
+            # path (public behind Render's proxy). For local dev,
+            # unset the variable entirely.
             return False
-        # Bytes compare: compare_digest on str raises TypeError for
-        # non-ASCII -- an attacker-controlled header must never crash
-        # the auth check itself.
-        provided = _provided_api_token(self.headers)
-        return hmac.compare_digest(provided.encode("utf-8", "replace"),
-                                   token.encode("utf-8"))
+        # No token configured (local dev): loopback only.
+        return self._client_is_loopback()
 
     def _require_authorized(self) -> bool:
         """F1 gate: returns True to proceed; writes 401 otherwise."""
         if self._is_authorized():
             return True
-        reason = "token unset on engine" if not _configured_api_token() \
+        reason = "token unset/blank on engine" if not _configured_api_token() \
             else "missing/invalid token"
         try:
             where = self.client_address[0]
