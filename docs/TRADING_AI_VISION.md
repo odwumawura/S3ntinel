@@ -1861,3 +1861,16 @@ the 15 committed fake rows were scrubbed, and the full suite no
 longer appends any fake trades (hash-stable across those files).
 Live worker pricing was audited clean (fresh scan per cycle,
 finite-only). Suite 754 OK.
+
+### S0 hardening (2026-12-31)
+
+Reproduce-first audit of the S0 diff (all clear after): (1) NaN
+claim values passed `validate_citations` — NaN comparisons are
+always False, so the tolerance check never fired; (2) NaN
+evidence records likewise passed; both now require finite values
+on both sides (corrupt journal floats are the realistic source);
+(3) `build_inventory` returned references to the module-level
+contract structures, so a caller mutating the payload corrupted
+the frozen contracts — now deep-copied. Worker-import side
+effects audited clean (constants only at import). +2 tests.
+Suite 756 OK.
