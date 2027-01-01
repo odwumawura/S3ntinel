@@ -66,12 +66,19 @@ class TestApiAuthLogic(unittest.TestCase):
             near = Message(); near["X-API-Token"] = TOKEN + "x"
             self.assertFalse(_handler("203.0.113.9", near)._is_authorized())
 
-    def test_loopback_exempt_with_or_without_token(self):
+    def test_loopback_exempt_only_when_no_token_configured(self):
+        # No token (local dev): loopback passes headerless.
         with mock.patch.dict(os.environ, {}, clear=True):
             self.assertTrue(_handler("127.0.0.1")._is_authorized())
             self.assertTrue(_handler("::1")._is_authorized())
+        # Token configured: loopback must present it too. Regression
+        # for the live-verified Render bypass -- behind Render's
+        # local proxy every external client arrives as 127.0.0.1, so
+        # a loopback exemption with a token set authorized anyone.
         with mock.patch.dict(os.environ, {"S3NTINEL_API_TOKEN": TOKEN}):
-            self.assertTrue(_handler("127.0.0.1")._is_authorized())
+            self.assertFalse(_handler("127.0.0.1")._is_authorized())
+            good = Message(); good["X-API-Token"] = TOKEN
+            self.assertTrue(_handler("127.0.0.1", good)._is_authorized())
 
     # --- hardening (reproduce-first audit of the F1 diff) ---
     def test_nonascii_token_header_denied_not_crash(self):
@@ -108,9 +115,16 @@ class TestApiAuthLogic(unittest.TestCase):
 
 
 class TestApiAuthIntegration(unittest.TestCase):
-    def test_loopback_still_served_when_token_configured(self):
+    def test_token_required_even_from_loopback_when_configured(self):
+        # Regression (live-verified bypass): token configured =>
+        # headerless loopback is 401 (the Render-proxy shape);
+        # with the header it serves 200.
         with mock.patch.dict(os.environ, {"S3NTINEL_API_TOKEN": TOKEN}), _Server() as port:
-            status, _body = _get(port, "/api/status")
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                _get(port, "/api/status")
+            self.assertEqual(ctx.exception.code, 401)
+            status, _body = _get(port, "/api/status",
+                                  headers={"X-API-Token": TOKEN})
         self.assertEqual(status, 200)
 
     def test_dead_report_endpoint_is_404(self):
