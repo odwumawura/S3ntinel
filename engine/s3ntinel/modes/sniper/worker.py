@@ -1314,6 +1314,21 @@ def run_continuous_meme_worker(
                         print(f"[worker] daily digest journaled for {_digest.get('date')}.")
                 except Exception as digest_err:
                     print(f"[worker sync error] daily digest: {type(digest_err).__name__}: {digest_err}")
+                # Sidecar agent tasks (§12 #7): ensure today's
+                # Strategist mining is queued, then run due jobs
+                # (bounded, persisted, audited per transition).
+                try:
+                    from s3ntinel.brain.tasks import (
+                        ensure_daily_strategist,
+                        run_due_tasks,
+                    )
+                    ensure_daily_strategist()
+                    _ran = run_due_tasks(_dentries, get_llm_provider())
+                    if _ran:
+                        print("[worker] agent tasks executed: " + ", ".join(
+                            f"{j.get('kind')}:{j.get('status')}" for j in _ran) + ".")
+                except Exception as task_err:
+                    print(f"[worker sync error] agent tasks: {type(task_err).__name__}: {task_err}")
                 next_sync_at = now_epoch + sync_interval
 
             # Hunt safe tokens scoring <= 25 risk (>= 75% Safety)
