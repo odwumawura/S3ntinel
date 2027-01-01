@@ -1259,6 +1259,16 @@ def run_continuous_meme_worker(
                         print(f"[worker sync] pushed {pushed} · pulled {pulled} record(s).")
                 except Exception as sync_err:
                     print(f"[worker sync error] {type(sync_err).__name__}: {sync_err}")
+                # Journal durability: archive new journal rows to Neon
+                # (restore happens at Render startup; see render_entry).
+                # Content-hash dedupe makes re-pushes harmless.
+                try:
+                    _jsynced = neon.sync_journal_file(
+                        str(settings.output_dir / "journal.jsonl"))
+                    if _jsynced:
+                        print(f"[worker sync] journal archived {_jsynced} new row(s) to Neon.")
+                except Exception as jsync_err:
+                    print(f"[worker sync error] journal: {type(jsync_err).__name__}: {jsync_err}")
                 next_sync_at = now_epoch + sync_interval
 
             # Hunt safe tokens scoring <= 25 risk (>= 75% Safety)

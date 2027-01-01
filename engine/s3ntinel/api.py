@@ -796,8 +796,24 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                 from s3ntinel.execution.reflection import build_report
                 from s3ntinel.modes.sniper.gate import read_journal_entries
                 entries, _corrupt = read_journal_entries()
+                report = build_report(entries)
+                # S4 Reflector narration (§12 step 5): labelled LLM
+                # commentary over the deterministic facts above.
+                # Numbers are pinned + validated inside; any failure
+                # degrades to narration.available=False and never
+                # touches the deterministic report. Successful
+                # narrations are cached by facts hash, so repeat
+                # loads cost no LLM calls.
+                try:
+                    from s3ntinel.brain.reflector import narrate_reflection
+                    report["narration"] = narrate_reflection(report)
+                except Exception:
+                    report["narration"] = {
+                        "available": False, "reason": "internal_error",
+                        "narration": None, "takeaways": [],
+                    }
                 self._set_headers(200)
-                self.wfile.write(json.dumps(build_report(entries)).encode("utf-8"))
+                self.wfile.write(json.dumps(report).encode("utf-8"))
             except Exception as e:
                 self._set_headers(200)
                 self.wfile.write(json.dumps(

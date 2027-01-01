@@ -1,9 +1,12 @@
 from __future__ import annotations
+import hashlib
 import json
+import math
 import os
 from contextlib import contextmanager
 from datetime import date, datetime, timezone
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 try:
@@ -34,12 +37,51 @@ def _json_safe(value: Any) -> Any:
     boundary: NUMERIC → float (Decimal), TIMESTAMPTZ → ISO string.
     Anything else passes through. This is the same Decimal trap
     that 500'd /api/tokens/tracked (tracking.py now normalizes on
-    its side too); readers here must never leak raw types."""
+    its side too); readers here must never leak raw types.
+    Non-finite numbers (Infinity/NaN stored in NUMERIC/FLOAT
+    columns) become None: json.dumps would otherwise emit bare
+    Infinity/NaN tokens that strict JSON parsers (browsers)
+    reject — the same failure class, one layer deeper."""
     if isinstance(value, Decimal):
-        return float(value)
+        try:
+            f = float(value)
+        except (OverflowError, ValueError):
+            return None
+        return f if math.isfinite(f) else None
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
     if isinstance(value, (datetime, date)):
         return value.isoformat()
+    if isinstance(value, dict):
+        return {k: _json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(v) for v in value]
     return value
+
+
+def _journal_client_id(row: dict[str, Any]) -> str:
+    """Stable content identity for a journal row (sha256 of its
+    canonical JSON). Journal sync/restore dedupe on this — unlike
+    the old COUNT(*) offset, it survives file wipes and divergent
+    local histories."""
+    canonical = json.dumps(row, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _journal_ts_iso(row: dict[str, Any]) -> str:
+    """Row timestamp as ISO for the TIMESTAMPTZ column; falls back
+    to now for missing/unparseable stamps (never NULL — the column
+    is NOT NULL)."""
+    raw = row.get("timestamp") if isinstance(row, dict) else None
+    if isinstance(raw, str) and raw.strip():
+        try:
+            dt = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.isoformat()
+        except ValueError:
+            pass
+    return datetime.now(timezone.utc).isoformat()
 
 
 class NeonClient:
@@ -134,6 +176,13 @@ class NeonClient:
                 r_multiple NUMERIC(8, 2),
                 details JSONB
             );
+            """,
+            """
+            ALTER TABLE trade_journal ADD COLUMN IF NOT EXISTS client_id VARCHAR(64);
+            """,
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_trade_journal_client_id
+                ON trade_journal(client_id) WHERE client_id IS NOT NULL;
             """,
             """
             CREATE TABLE IF NOT EXISTS token_audits (
@@ -397,45 +446,158 @@ class NeonClient:
             return False
 
     def sync_journal_file(self, journal_path: str) -> int:
-        """Syncs local outputs/journal.jsonl entries into Neon PostgreSQL."""
+        """Push local journal rows into Neon, deduped by content hash.
+
+        Each row's ``client_id`` (sha256 of its canonical JSON) is
+        unique-indexed, so re-syncs and post-wipe divergent files
+        converge instead of the old COUNT(*) offset (which stopped
+        syncing entirely once Neon held more rows than a restarted
+        local file). ``details`` stores the FULL journal row so
+        :meth:`restore_journal_file` can rebuild the file exactly.
+        Returns rows actually inserted. Fail-quiet: 0 on any error.
+        """
         if not self.is_configured or not os.path.exists(journal_path):
             return 0
         try:
             if not self._schema_initialized:
                 self.init_schema()
 
-            with open(journal_path, "r", encoding="utf-8") as f:
-                lines = [json.loads(l) for l in f if l.strip()]
-
-            if not lines:
+            rows: list[tuple[str, dict[str, Any]]] = []
+            seen: set[str] = set()
+            with open(journal_path, encoding="utf-8", errors="ignore") as f:
+                for line in f:
+                    if not line.strip():
+                        continue
+                    try:
+                        row = json.loads(line)
+                    except Exception:
+                        continue  # torn line: no durable content to sync
+                    if not isinstance(row, dict):
+                        continue
+                    cid = _journal_client_id(row)
+                    if cid in seen:
+                        continue
+                    seen.add(cid)
+                    rows.append((cid, row))
+            if not rows:
                 return 0
 
+            inserted = 0
             with self.connection() as conn:
                 if conn is None:
                     return 0
                 with conn.cursor() as cur:
-                    cur.execute("SELECT COUNT(*) FROM trade_journal;")
-                    existing_count = cur.fetchone()[0]
-
-                    if existing_count >= len(lines):
-                        return 0
-
-                    new_items = lines[existing_count:]
-                    query = """
-                    INSERT INTO trade_journal (timestamp_utc, mode, event_type, symbol, details)
-                    VALUES (NOW(), %s, %s, %s, %s);
-                    """
-                    for item in new_items:
-                        ev = item.get("event", "UNKNOWN")
-                        data = item.get("data", {})
-                        sym = data.get("symbol") or data.get("token") or "BTCUSDT"
+                    for cid, row in rows:
+                        data = row.get("data") if isinstance(row.get("data"), dict) else {}
+                        sym = data.get("symbol") or data.get("token") or None
                         # Journal rows stamp mode at write time; rows from
                         # before that field existed are implicitly paper.
-                        row_mode = item.get("mode") if item.get("mode") in VALID_MODES else "paper"
-                        cur.execute(query, (row_mode, ev, sym, json.dumps(data)))
-            return len(new_items)
+                        row_mode = row.get("mode") if row.get("mode") in VALID_MODES else "paper"
+                        cur.execute(
+                            """
+                            INSERT INTO trade_journal
+                                (client_id, timestamp_utc, mode, event_type, symbol, details)
+                            VALUES (%s, %s, %s, %s, %s, %s)
+                            ON CONFLICT (client_id) WHERE client_id IS NOT NULL DO NOTHING;
+                            """,
+                            (cid, _journal_ts_iso(row), row_mode,
+                             str(row.get("event") or "UNKNOWN"),
+                             str(sym)[:32] if sym else None,
+                             json.dumps(row)),
+                        )
+                        if getattr(cur, "rowcount", 0):
+                            inserted += 1
+            return inserted
         except Exception as e:
             print(f"[neon error] Could not sync journal file: {e}")
+            return 0
+
+    def restore_journal_file(self, journal_path: str, limit: int = 100000) -> int:
+        """Rebuild/merge the local journal from Neon-archived rows.
+
+        Startup counterpart to :meth:`sync_journal_file` (Render's
+        disk is ephemeral; without this, deploys wipe trade history
+        and all journal-derived evidence). Union by content hash —
+        local rows always survive (they may be newer than the last
+        sync), corrupt local lines are dropped on rewrite (they
+        carried no parseable data). Rows archived before client_id
+        existed (NULL) are not restored. Returns rows added locally.
+        Atomic tmp+replace; intended for startup before writers run.
+        Fail-quiet: 0 on any error.
+        """
+        if not self.is_configured:
+            return 0
+        try:
+            limit = int(limit)
+        except (TypeError, ValueError):
+            return 0
+        if limit <= 0:
+            return 0
+        try:
+            if not self._schema_initialized:
+                self.init_schema()
+
+            remote: dict[str, dict[str, Any]] = {}
+            with self.connection() as conn:
+                if conn is None:
+                    return 0
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        SELECT client_id, details FROM trade_journal
+                        WHERE client_id IS NOT NULL
+                        ORDER BY timestamp_utc ASC, id ASC
+                        LIMIT %s;
+                        """,
+                        (limit,),
+                    )
+                    fetched = cur.fetchall() or []
+            for fetched_row in fetched:
+                try:
+                    cid, details = fetched_row[0], fetched_row[1]
+                except Exception:
+                    continue
+                row = details
+                if isinstance(row, str):
+                    try:
+                        row = json.loads(row)
+                    except Exception:
+                        continue
+                if not isinstance(row, dict):
+                    continue
+                remote[str(cid) if cid else _journal_client_id(row)] = row
+            if not remote:
+                return 0
+
+            local: dict[str, dict[str, Any]] = {}
+            path = Path(journal_path)
+            if path.exists():
+                for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
+                    if not line.strip():
+                        continue
+                    try:
+                        row = json.loads(line)
+                    except Exception:
+                        continue
+                    if isinstance(row, dict):
+                        local.setdefault(_journal_client_id(row), row)
+
+            added = sum(1 for cid in remote if cid not in local)
+            if not added:
+                return 0
+            merged = {**remote, **local}
+            ordered = sorted(
+                merged.values(),
+                key=lambda r: (str(r.get("timestamp") or ""), _journal_client_id(r)),
+            )
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_name(path.name + ".restore.tmp")
+            tmp.write_text(
+                "".join(json.dumps(r) + "\n" for r in ordered), encoding="utf-8")
+            tmp.replace(path)
+            return added
+        except Exception as e:
+            print(f"[neon error] Could not restore journal file: {e}")
             return 0
 
     def get_table_counts(self) -> dict[str, int]:
