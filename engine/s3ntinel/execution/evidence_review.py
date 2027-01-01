@@ -378,8 +378,12 @@ def reviewer_section(entries: Any) -> dict:
 
     ev = evaluate_shadow_reviews(entries)
     summary = summarize_shadow_reviews(entries)
-    samples = int(ev.get("joined") or 0)
-    required = 2 * EVALUATION_MIN_PER_COHORT
+    # Samples = the smaller cohort: the gate needs BOTH cohorts at
+    # the floor, so the count must not read 20/20 on a 19/1 split.
+    cohorts = ev.get("cohorts") or {}
+    samples = min(int((cohorts.get("approve") or {}).get("n") or 0),
+                  int((cohorts.get("veto") or {}).get("n") or 0))
+    required = EVALUATION_MIN_PER_COHORT
     signal = ev.get("signal")
     if signal == "vetoes_help":
         verdict = VERDICT_READY
@@ -392,6 +396,7 @@ def reviewer_section(entries: Any) -> dict:
         {
             "expectancy_usd": None,  # cohorts carry the detail
             "evaluation_signal": signal,
+            "joined_outcomes": ev.get("joined"),
             "cohorts": ev.get("cohorts") or {},
             "total_reviews": ev.get("total_reviews"),
             "unavailable": ev.get("unavailable"),

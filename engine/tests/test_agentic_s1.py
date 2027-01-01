@@ -309,6 +309,17 @@ class TestOutcomeEvaluation(unittest.TestCase):
         self.assertEqual(ev["joined"], 1)
         self.assertEqual(ev["cohorts"]["veto"]["total_pnl_usd"], -2.0)
 
+    def test_string_pnl_and_lowercase_decision_strictness(self):
+        # Numeric-string PnL is a corrupt row (journal stats reject
+        # strings); decision case must not matter.
+        ev = evaluate_shadow_reviews([
+            self._shadow(0, "VETO"), self._close(0, "2.50")])
+        self.assertEqual(ev["joined"], 0)
+        ev = evaluate_shadow_reviews([
+            self._shadow(0, "veto"), self._close(0, -1.0)])
+        self.assertEqual(ev["joined"], 1)
+        self.assertEqual(ev["cohorts"]["veto"]["n"], 1)
+
     def test_garbage_entries_do_not_crash(self):
         ev = evaluate_shadow_reviews([None, "x", {"event": "REVIEWER_SHADOW"},
                                       {"event": "POSITION_CLOSED", "data": None}])
@@ -337,8 +348,16 @@ class TestEvidenceReviewSection(unittest.TestCase):
         help_entries = seq("APPROVE", 2.0, 10, 0) + seq("VETO", -3.0, 10, 10)
         sec = build_evidence_review(help_entries)["sections"]["reviewer_shadow"]
         self.assertEqual(sec["verdict"], "DECISION_READY")
-        self.assertEqual(sec["samples"], 20)
+        self.assertEqual(sec["samples"], 10)  # min cohort (10 approve / 10 veto)
+        self.assertEqual(sec["metrics"]["joined_outcomes"], 20)
         self.assertEqual(sec["metrics"]["evaluation_signal"], "vetoes_help")
+
+        lopsided = seq("APPROVE", 1.0, 19, 0) + seq("VETO", -1.0, 1, 19)
+        sec = build_evidence_review(lopsided)["sections"]["reviewer_shadow"]
+        self.assertEqual(sec["verdict"], "INSUFFICIENT_EVIDENCE")
+        self.assertEqual(sec["samples"], 1)  # min cohort, not total joined
+        self.assertEqual(sec["required_samples"], 10)
+        self.assertEqual(sec["metrics"]["joined_outcomes"], 20)
 
         empty = build_evidence_review([])["sections"]["reviewer_shadow"]
         self.assertEqual(empty["verdict"], "INSUFFICIENT_EVIDENCE")

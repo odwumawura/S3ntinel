@@ -280,7 +280,7 @@ def evaluate_shadow_reviews(entries: Any) -> dict[str, Any]:
             continue
         if event == "REVIEWER_SHADOW":
             result["total_reviews"] += 1
-            dec = str(d.get("reviewer_decision") or "")
+            dec = str(d.get("reviewer_decision") or "").upper()
             if dec not in ("APPROVE", "VETO"):
                 result["unavailable"] += 1
                 continue
@@ -297,7 +297,13 @@ def evaluate_shadow_reviews(entries: Any) -> dict[str, Any]:
         elif event == "POSITION_CLOSED":
             if e.get("season") or e.get("shadow_sleeve") or e.get("futures_paper"):
                 continue
-            pnl = _finite_float(d.get("pnl_usd"))
+            # Strict numeric only (journal.py stats discipline):
+            # a string PnL is a corrupt row, never coerced.
+            _raw_pnl = d.get("pnl_usd")
+            pnl = (float(_raw_pnl)
+                   if isinstance(_raw_pnl, (int, float))
+                   and not isinstance(_raw_pnl, bool)
+                   and math.isfinite(float(_raw_pnl)) else None)
             ts = _parse_ts(e.get("timestamp"))
             if pnl is None or ts is None:
                 continue
@@ -354,7 +360,7 @@ def summarize_shadow_reviews(entries: Any) -> dict[str, Any]:
         if not isinstance(d, dict):
             continue
         counts["total"] += 1
-        dec = str(d.get("reviewer_decision") or "")
+        dec = str(d.get("reviewer_decision") or "").upper()
         if dec == "APPROVE":
             counts["reviewer_approve"] += 1
         elif dec == "VETO":
