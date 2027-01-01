@@ -2,7 +2,8 @@ from __future__ import annotations
 import json
 import os
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from decimal import Decimal
 from typing import Any
 
 try:
@@ -26,6 +27,19 @@ def _resolve_execution_mode(explicit: str | None) -> str:
         return get_effective_mode()
     except Exception:
         return "paper"
+
+
+def _json_safe(value: Any) -> Any:
+    """Coerce psycopg row values to JSON-safe types at the client
+    boundary: NUMERIC → float (Decimal), TIMESTAMPTZ → ISO string.
+    Anything else passes through. This is the same Decimal trap
+    that 500'd /api/tokens/tracked (tracking.py now normalizes on
+    its side too); readers here must never leak raw types."""
+    if isinstance(value, Decimal):
+        return float(value)
+    if isinstance(value, (datetime, date)):
+        return value.isoformat()
+    return value
 
 
 class NeonClient:
@@ -438,7 +452,7 @@ class NeonClient:
                     for t in tables:
                         try:
                             cur.execute(f"SELECT COUNT(*) FROM {t};")
-                            counts[t] = cur.fetchone()[0]
+                            counts[t] = int(cur.fetchone()[0])
                         except Exception:
                             counts[t] = 0
             return counts
@@ -463,7 +477,7 @@ class NeonClient:
                 with conn.cursor(cursor_factory=RealDictCursor) as cur:
                     cur.execute(query, (limit,))
                     rows = cur.fetchall()
-            return [dict(r) for r in rows]
+            return [{k: _json_safe(v) for k, v in dict(r).items()} for r in rows]
         except Exception as e:
             print(f"[neon error] Could not fetch recent ticks: {e}")
             return []
