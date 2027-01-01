@@ -1301,6 +1301,19 @@ def run_continuous_meme_worker(
                         print(f"[worker sync] journal archived {_jsynced} new row(s) to Neon.")
                 except Exception as jsync_err:
                     print(f"[worker sync error] journal: {type(jsync_err).__name__}: {jsync_err}")
+                # Reporter daily digest (§12): journaled once per
+                # UTC day from the sync cycle (deduped by journal
+                # scan, so restarts within a day never re-post).
+                try:
+                    from s3ntinel.brain.digest import journal_daily_digest
+                    from s3ntinel.brain.provider import get_llm_provider
+                    from s3ntinel.modes.sniper.gate import read_journal_entries
+                    _dentries, _dcorrupt = read_journal_entries(max_lines=5000)
+                    _digest = journal_daily_digest(_dentries, get_llm_provider())
+                    if _digest.get("journaled"):
+                        print(f"[worker] daily digest journaled for {_digest.get('date')}.")
+                except Exception as digest_err:
+                    print(f"[worker sync error] daily digest: {type(digest_err).__name__}: {digest_err}")
                 next_sync_at = now_epoch + sync_interval
 
             # Hunt safe tokens scoring <= 25 risk (>= 75% Safety)

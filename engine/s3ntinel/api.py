@@ -962,6 +962,24 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                 self.wfile.write(json.dumps(
                     {"available": False, "error_type": type(e).__name__}).encode("utf-8"))
 
+        elif self.path == "/api/agentic/digest":
+            # Latest Reporter daily digest (journaled DAILY_DIGEST
+            # row; §12). Fail-soft envelope like other agentic reads.
+            try:
+                from s3ntinel.brain.digest import latest_digest
+                from s3ntinel.modes.sniper.gate import read_journal_entries
+                _entries, _corrupt = read_journal_entries()
+                self._set_headers(200)
+                self.wfile.write(json.dumps({
+                    "available": True,
+                    "digest": latest_digest(_entries),
+                    **_mode_echo(),
+                }).encode("utf-8"))
+            except Exception as e:
+                self._set_headers(200)
+                self.wfile.write(json.dumps(
+                    {"available": False, "error_type": type(e).__name__}).encode("utf-8"))
+
         elif self.path == "/api/evidence-review":
             # Evidence review: shadow/paper accumulations vs their
             # promotion gates (read-only; recommendations for the
