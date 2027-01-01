@@ -915,6 +915,22 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                 self.wfile.write(json.dumps(
                     {"available": False, "error_type": type(e).__name__}).encode("utf-8"))
 
+        elif self.path == "/api/agentic/strategist/proposals":
+            # Strategist proposals for owner adopt/reject (§12 #4).
+            # Fail-soft envelope like the other agentic reads.
+            try:
+                from s3ntinel.brain.strategist import list_proposals
+                self._set_headers(200)
+                self.wfile.write(json.dumps({
+                    "available": True,
+                    "proposals": list_proposals(),
+                    **_mode_echo(),
+                }).encode("utf-8"))
+            except Exception as e:
+                self._set_headers(200)
+                self.wfile.write(json.dumps(
+                    {"available": False, "error_type": type(e).__name__}).encode("utf-8"))
+
         elif urlparse(self.path).path == "/api/agentic/cases":
             # Cited case memory (§12 #2): similar past setups and
             # their outcomes, queryable by symbol/side/exit/outcome.
@@ -1977,6 +1993,35 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                     return
                 self._set_headers(200)
                 self.wfile.write(json.dumps({"status": "success", "hypothesis": _hyp, **_mode_echo()}).encode("utf-8"))
+
+        elif self.path == "/api/agentic/strategist/transition":
+            # Strategist proposal decision (§12 #4): adopt creates
+            # the ledger hypothesis (actor-stamped); reject drops
+            # it. Nothing self-applies -- the owner decides here.
+            _length = _clamped_content_length(self.headers)
+            try:
+                _body = json.loads(self.rfile.read(_length).decode("utf-8")) if _length > 0 else {}
+            except Exception:
+                self._set_headers(400)
+                self.wfile.write(json.dumps({"status": "error", "error": "invalid_json", **_mode_echo()}).encode("utf-8"))
+                return
+            if not isinstance(_body, dict):
+                _body = {}
+            with _STATE_MUTATION_LOCK:
+                try:
+                    from s3ntinel.brain.strategist import transition_proposal
+                    _proposal = transition_proposal(
+                        str(_body.get("id") or ""), str(_body.get("action") or ""))
+                except ValueError as ve:
+                    self._set_headers(409)
+                    self.wfile.write(json.dumps({"status": "error", "error": str(ve), **_mode_echo()}).encode("utf-8"))
+                    return
+                except Exception as e:
+                    self._set_headers(500)
+                    self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+                    return
+                self._set_headers(200)
+                self.wfile.write(json.dumps({"status": "success", "proposal": _proposal, **_mode_echo()}).encode("utf-8"))
 
         elif self.path == "/api/copilot/instruct":
             # Phase B1 two-way Copilot (TRADING_AI_VISION §1): human-
