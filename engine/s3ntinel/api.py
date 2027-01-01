@@ -845,6 +845,22 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                 self.wfile.write(json.dumps(
                     {"available": False, "error_type": type(e).__name__}).encode("utf-8"))
 
+        elif self.path == "/api/agentic/inventory":
+            # Agentic S0 inventory: fused-brain map + role contracts
+            # (behaviour-neutral, read-only). Fail-soft envelope.
+            try:
+                from s3ntinel.brain.inventory import build_inventory
+                self._set_headers(200)
+                self.wfile.write(json.dumps({
+                    "available": True,
+                    "inventory": build_inventory(),
+                    **_mode_echo(),
+                }).encode("utf-8"))
+            except Exception as e:
+                self._set_headers(200)
+                self.wfile.write(json.dumps(
+                    {"available": False, "error_type": type(e).__name__}).encode("utf-8"))
+
         elif self.path == "/api/evidence-review":
             # Evidence review: shadow/paper accumulations vs their
             # promotion gates (read-only; recommendations for the

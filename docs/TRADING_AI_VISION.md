@@ -792,6 +792,93 @@ structured extraction and sanitisation at the Scout boundary).
    conservative haircut (2.5% buy/sell + 1% fee); a Jupiter
    sell-sim/impact gate remains Phase C1.
 
+### What "agentic" means here + additions to consider (owner, 2026-12-31)
+
+Owner clarification recorded: when building the agentic layer, the
+recommendations that make the bot *smarter* must be considered
+explicitly — not bolted on later. Working definition adopted for
+this project: **agentic = the system can perceive new evidence,
+remember outcomes, form a hypothesis, gather/check more evidence
+with tools, have its thesis challenged, act only inside explicit
+permissions, then compare what it did against what would have
+happened otherwise and propose improvements for the owner to
+adopt.** It does *not* mean an LLM everywhere, confident chat as
+evidence, self-modifying rules, or unsupervised live trading.
+"Smarter" means better-calibrated decisions measured against
+outcomes (shadow-vs-realised, vetoes that helped, confidence that
+matched reality), never more fluent text.
+
+The loop this implies: perceive → remember → hypothesise →
+check with tools → propose → challenge (Reviewer) → Risk Officer
+allow/block (code) → deterministic paper execution → reflect with
+counterfactuals → owner adopts or rejects. Candidate additions to
+weigh into S0–S5 builds (considered backlog, not approved builds;
+each still needs its own probe/gate before influencing signals):
+
+1. **Wider perception, probe-gated.** Meme-lane sources audited
+   2026-12-31: DexScreener boosted/latest + pump.fun creations;
+   RugCheck/Jupiter probes; smart-money only via the owner
+   watchlist scored from Helius history. No news/social ingestion
+   in the meme lane today. Future candidates (mention velocity,
+   social-link presence, creator history, auto-discovered expert
+   wallets still verified from chain history) enter as labelled
+   evidence fields only — never direct triggers.
+2. **Memory with citations.** The journal is episodic memory;
+   add retrievable case memory ("similar past setups and their
+   outcomes") feeding Researcher/Reviewer, every claim citing
+   record ids so memory can be audited, not vibes.
+3. **Typed tool registry.** Agents act through contracted tools
+   (scan, replay, compute stats, backtest) with validators
+   between roles — the §12 hand-off discipline generalised.
+4. **Experiment loop.** Strategist mines the hypothesis ledger →
+   shadow sleeve → evidence review → graduation gates (the
+   research plane + evidence review now exist; the miner is the
+   missing piece).
+5. **Counterfactual/regret engine.** Generalise the evidence
+   review's time-stop pairing: what would veto/hold/exit rules
+   have done? Agent scorecards (Reviewer veto accuracy,
+   Researcher calibration) judged before more autonomy is granted.
+6. **Calibration & drift.** Confidence-vs-outcome tracking per
+   role/model, regime-change alerts, stale-evidence expiry.
+7. **Task queue for sidecars.** Background agent jobs with
+   budgets, rate limits, idempotency and a full audit trail —
+   the S1 shadow-Reviewer delivery mechanism.
+8. **Owner-in-the-loop UX.** Approval tiers, "why" explanations
+   pinned to computed numbers, one-tap adopt/reject of lessons;
+   chat Operator remains read-only/draft-only.
+9. **Evaluation harness.** Offline replay sets gate every role,
+   prompt, model or tool promotion (extends S5 beyond routing).
+10. **Safety boundary.** Prompt-injection defence for untrusted
+    news/social text (data, never instructions), fail-closed
+    fallbacks per role, per-role kill switches, BYOK secrets law.
+
+Explicitly not goals: LLM position sizing or execution, rules
+changing without owner adoption (§2.10), or autonomy granted on
+articulation rather than measured evidence.
+
+### S0 built: fused-brain inventory + role contracts (2026-12-31)
+
+`brain/inventory.py` (behaviour-neutral; no trading path calls it)
++ `GET /api/agentic/inventory` (fail-soft, read-only) + tests.
+The fused-brain map records as-code facts: one `AnalystAgent.review`
+prompt fusing Researcher+Reviewer; inputs are strategy/signal/
+regime + rounded candle stats + contradiction *strings* (no
+evidence record ids — the key S1 gap); output
+{decision, confidence, rationale<=300} with fail-closed VETO on
+any failure; providers Mock (deterministic rules) and
+OpenAI-compatible env presets (DeepSeek/OpenAI), temperature 0.1;
+call sites daemon tick, paper engine, api user-instruction path;
+separate meme re-brain (abstains on Mock, fail-closed, advisory
+only) and read-only chat Operator; consumers are the pending-signal
+Co-Pilot fields, BRAIN_REVIEW journal rows, the learner, and the
+brain-then-risk gate ordering. Prompt sha256 fingerprints detect
+drift. Role contracts freeze the §12 roster in/out/permissions:
+Risk Officer stays code, Executor stays deterministic (LLM
+sizing/execution forbidden), Reviewer never sees Researcher
+reasoning. `validate_citations` implements the §12 hand-off rule
+(claims citing numbers that don't match source records are void).
+Next: S1 shadow Reviewer against these contracts.
+
 ---
 
 ## 13. Mem3rade convergence (owner, 2026-12-30 later) — PROPOSED
@@ -1742,3 +1829,48 @@ time-stop shadow rows (legacy journal-retry shape) double-paired
 against a single eventual exit, inflating samples — exact
 duplicate shadows (token+timestamp+prices) now dedupe first, with
 `duplicate_shadow_rows_skipped` in metrics. +4 tests. Suite 742 OK.
+
+### Agentic definition + considered additions documented (2026-12-31)
+
+Owner asked how "agentic" is understood and requested that the
+chat and proposed solutions be documented: §12 now records the
+working definition (perceive → remember → hypothesise → check →
+challenge → risk-gated paper action → counterfactual reflection,
+smarter = calibrated-by-outcomes) and a 10-item considered backlog
+(probe-gated wider perception incl. meme-lane source audit,
+cited case memory, typed tool registry, experiment loop,
+counterfactual engine + agent scorecards, calibration/drift,
+sidecar task queue, owner-in-the-loop UX, evaluation harness,
+safety boundary) to weigh into S0–S5. Documentation only.
+
+
+### Agentic S0 built + fake-trade journal pollution fixed (2026-12-31)
+
+S0 shipped per §12 (inventory module + endpoint + role contracts +
+citation validator; +12 tests). Owner-reported anomaly — every
+trade reporting +$13.65 profit — traced to test pollution: the
+moonbag lifecycle tests drive the real executor, whose
+module-level journal appended deterministic fake Bonk trades
+($10 stake, fixed 2.1x/3.5x/2.8x multiple path, hence identical
++$13.65 exits) into the tracked `engine/outputs/journal.jsonl`,
+where the dashboard presented them as bot trades. Reproduced by
+hashing the journal across one lifecycle test (5->6 exits), then
+fixed: the six executor-driving test files now rebind
+`executor.journal` to a temp file (existing isolation pattern),
+the 15 committed fake rows were scrubbed, and the full suite no
+longer appends any fake trades (hash-stable across those files).
+Live worker pricing was audited clean (fresh scan per cycle,
+finite-only). Suite 754 OK.
+
+### S0 hardening (2026-12-31)
+
+Reproduce-first audit of the S0 diff (all clear after): (1) NaN
+claim values passed `validate_citations` — NaN comparisons are
+always False, so the tolerance check never fired; (2) NaN
+evidence records likewise passed; both now require finite values
+on both sides (corrupt journal floats are the realistic source);
+(3) `build_inventory` returned references to the module-level
+contract structures, so a caller mutating the payload corrupted
+the frozen contracts — now deep-copied. Worker-import side
+effects audited clean (constants only at import). +2 tests.
+Suite 756 OK.

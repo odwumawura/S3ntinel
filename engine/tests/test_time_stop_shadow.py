@@ -13,6 +13,13 @@ from unittest import mock
 
 from s3ntinel.modes.sniper import executor as ex_mod
 from s3ntinel.modes.sniper.executor import MoonbagPosition, MoonbagSniperExecutor
+from pathlib import Path as _JournalTestPath
+from tempfile import mkdtemp as _journal_test_tmp
+from s3ntinel.execution.journal import ExecutionJournal as _JournalTestWriter
+# Journal isolation: executor lifecycle tests must never append
+# fake trades to the real outputs/journal.jsonl (they surfaced
+# in the dashboard Journal as +$13.65 'bot trades').
+ex_mod.journal = _JournalTestWriter(_JournalTestPath(_journal_test_tmp()) / "journal.jsonl")
 
 
 def _stamp(hours_ago):
