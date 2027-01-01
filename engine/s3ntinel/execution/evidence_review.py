@@ -368,6 +368,52 @@ def futures_section(entries: Any) -> dict:
 
 
 # ------------------------------------------------------------------ #
+# Agentic Reviewer shadow (S1 evaluation)
+# ------------------------------------------------------------------ #
+
+def reviewer_section(entries: Any) -> dict:
+    from s3ntinel.brain.reviewer import (
+        EVALUATION_MIN_PER_COHORT, evaluate_shadow_reviews,
+        summarize_shadow_reviews)
+
+    ev = evaluate_shadow_reviews(entries)
+    summary = summarize_shadow_reviews(entries)
+    # Samples = the smaller cohort: the gate needs BOTH cohorts at
+    # the floor, so the count must not read 20/20 on a 19/1 split.
+    cohorts = ev.get("cohorts") or {}
+    samples = min(int((cohorts.get("approve") or {}).get("n") or 0),
+                  int((cohorts.get("veto") or {}).get("n") or 0))
+    required = EVALUATION_MIN_PER_COHORT
+    signal = ev.get("signal")
+    if signal == "vetoes_help":
+        verdict = VERDICT_READY
+    elif signal == "no_signal":
+        verdict = VERDICT_HOLD
+    else:
+        verdict = VERDICT_INSUFFICIENT
+    return _section(
+        "reviewer_shadow", verdict, samples, required,
+        {
+            "expectancy_usd": None,  # cohorts carry the detail
+            "evaluation_signal": signal,
+            "joined_outcomes": ev.get("joined"),
+            "cohorts": ev.get("cohorts") or {},
+            "total_reviews": ev.get("total_reviews"),
+            "unavailable": ev.get("unavailable"),
+            "invalid_decisioned": ev.get("invalid_decisioned"),
+            "agreement_rate_pct": summary.get("agreement_rate_pct"),
+            "reviewer_vetoes": summary.get("reviewer_veto"),
+        },
+        "S1 shadow Reviewer judged against eventual trade outcomes "
+        "(FIFO pairing, symbol/strategy-matched). DECISION_READY "
+        "means the veto cohort lost more than the approve cohort at "
+        f">= {EVALUATION_MIN_PER_COHORT} joined outcomes each — the "
+        "owner may consider S2 advisory display; veto enforcement "
+        "remains the separate S3 gate. Nothing enforces automatically.",
+    )
+
+
+# ------------------------------------------------------------------ #
 # Wash sanity (F1) -- not yet journaled
 # ------------------------------------------------------------------ #
 
@@ -405,6 +451,7 @@ def build_evidence_review(entries: Any,
     sections["time_stop_shadow"] = time_stop_section(entries)
     sections["dev_sell_advisory"] = dev_sell_section(entries)
     sections["futures_paper"] = futures_section(entries)
+    sections["reviewer_shadow"] = reviewer_section(entries)
     sections["wash_suspect"] = wash_section(entries)
 
     ready = [name for name, s in sections.items()

@@ -905,6 +905,25 @@ S1 evaluation step before any S2 advisory display or S3 veto
 enforcement. +10 tests (incl. paper-engine integration proving a
 shadow VETO is logged yet the approved entry still opens).
 
+### S1 evaluation built: shadow verdicts vs outcomes (2026-12-31)
+
+`evaluate_shadow_reviews` (brain/reviewer.py) joins each
+decisioned, validator-ok REVIEWER_SHADOW row FIFO to the first
+later POSITION_CLOSED on its lane key (symbol for daemon rows,
+strategy for paper rows — disjoint shapes, no cross-lane pairing;
+each close consumed once; season/shadow/futures-stamped and
+non-finite-PnL closes excluded). Cohorts: reviewer-APPROVE vs
+reviewer-VETO expectancy/win-rate over joined outcomes.
+Signal `vetoes_help` requires >=10 joined outcomes per cohort
+(labelled review judgement), negative veto-cohort expectancy,
+and veto underperforming approve — i.e. vetoed-but-executed
+trades actually lost more. Surfaced in the evidence review as
+the `reviewer_shadow` section (DECISION_READY only on
+`vetoes_help`, meaning: owner may consider S2 advisory display;
+S3 enforcement remains separately gated). Nothing enforces.
++8 tests. Suite 777 OK.
+
+
 
 ---
 
@@ -1924,3 +1943,28 @@ with citations dropped — now `validator_ok=false`; (4) the
 contradiction list was uncapped (10k records into one prompt) —
 now capped at 50 records, non-list inputs treated as empty.
 +3 tests. Suite 769 OK.
+
+
+### S1 outcome evaluation built (2026-12-31)
+
+Shadow verdicts now joinable to eventual trade PnL
+(`evaluate_shadow_reviews`: FIFO symbol/strategy pairing,
+validator-ok cohorts only, stamped closes excluded) with a
+deterministic vetoes_help/no_signal/insufficient signal at a
+labelled 10-per-cohort floor, surfaced as the evidence-review
+`reviewer_shadow` section. Accumulating real rows on Render
+(from merged S1) is now the long pole before S2 can be judged.
+Decision-ready still only ever means owner-may-decide. +8 tests.
+Suite 777 OK.
+
+### S1-evaluation hardening (2026-12-31)
+
+Reproduce-first audit of the evaluation diff (all clear after):
+(1) numeric-string PnL on closes ("2.50") was coerced and paired —
+now strict numeric-only, matching journal-stats discipline;
+(2) lowercase reviewer decisions ("veto") counted as unavailable —
+case-normalised in evaluator and summarizer; (3) the evidence
+section reported samples as total joined, reading 20/20 while
+INSUFFICIENT on a 19/1 cohort split — samples now report the
+smaller cohort against the per-cohort floor, with total joined
+kept in metrics. +2 tests. Suite 778 OK.

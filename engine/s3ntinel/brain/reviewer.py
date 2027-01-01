@@ -218,6 +218,128 @@ def run_shadow_review(
     }
 
 
+EVALUATION_MIN_PER_COHORT = 10  # labelled review judgement (§12 S1 eval gate)
+
+
+def _parse_ts(value: Any) -> float | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        from datetime import datetime
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+    except Exception:
+        return None
+
+
+def evaluate_shadow_reviews(entries: Any) -> dict[str, Any]:
+    """S1 outcome evaluation: shadow verdicts vs eventual trade PnL.
+
+    Pairing (documented approximation, same spirit as the evidence
+    review's time-stop pairing): each decisioned, validator-ok
+    REVIEWER_SHADOW row pairs FIFO with the first later
+    POSITION_CLOSED sharing its join key — ``symbol`` for daemon
+    rows, ``strategy`` for paper-engine rows (the two close shapes
+    are disjoint, so lanes cannot cross-pair). Each close is
+    consumed once. Season/shadow/futures-stamped closes and
+    non-finite PnL are excluded, mirroring journal stats discipline.
+    Only validator-ok verdicts enter cohorts (the behaviour S2
+    enforcement would have); invalid decisioned rows are counted
+    separately and never pair. UNAVAILABLE rows never pair.
+
+    Signal: ``vetoes_help`` when both cohorts have >=
+    EVALUATION_MIN_PER_COHORT joined outcomes, the veto cohort's
+    expectancy is negative, and it underperforms the approve
+    cohort — i.e. vetoed-but-executed trades actually lost more.
+    Otherwise ``no_signal``; below the cohort floor,
+    ``insufficient_evidence``.
+    """
+    result = {
+        "total_reviews": 0,
+        "unavailable": 0,
+        "invalid_decisioned": 0,
+        "joined": 0,
+        "signal": "insufficient_evidence",
+        "cohorts": {
+            "approve": {"n": 0, "expectancy_usd": None,
+                        "total_pnl_usd": 0.0, "win_rate_pct": None},
+            "veto": {"n": 0, "expectancy_usd": None,
+                     "total_pnl_usd": 0.0, "win_rate_pct": None},
+        },
+        "min_per_cohort": EVALUATION_MIN_PER_COHORT,
+    }
+    if not isinstance(entries, (list, tuple)):
+        return result
+    pending: dict[tuple[str, str], list[tuple[float, str]]] = {}
+    pnls: dict[str, list[float]] = {"APPROVE": [], "VETO": []}
+    for e in entries:
+        if not isinstance(e, dict):
+            continue
+        event = e.get("event")
+        d = e.get("data")
+        if not isinstance(d, dict):
+            continue
+        if event == "REVIEWER_SHADOW":
+            result["total_reviews"] += 1
+            dec = str(d.get("reviewer_decision") or "").upper()
+            if dec not in ("APPROVE", "VETO"):
+                result["unavailable"] += 1
+                continue
+            if d.get("validator_ok") is not True:
+                result["invalid_decisioned"] += 1
+                continue
+            ts = _parse_ts(e.get("timestamp"))
+            if ts is None:
+                continue  # unorderable: counted, never paired
+            symbol = d.get("symbol")
+            key = (("sym", str(symbol)) if symbol
+                   else ("strat", str(d.get("strategy") or "")))
+            pending.setdefault(key, []).append((ts, dec))
+        elif event == "POSITION_CLOSED":
+            if e.get("season") or e.get("shadow_sleeve") or e.get("futures_paper"):
+                continue
+            # Strict numeric only (journal.py stats discipline):
+            # a string PnL is a corrupt row, never coerced.
+            _raw_pnl = d.get("pnl_usd")
+            pnl = (float(_raw_pnl)
+                   if isinstance(_raw_pnl, (int, float))
+                   and not isinstance(_raw_pnl, bool)
+                   and math.isfinite(float(_raw_pnl)) else None)
+            ts = _parse_ts(e.get("timestamp"))
+            if pnl is None or ts is None:
+                continue
+            symbol = d.get("symbol")
+            key = (("sym", str(symbol)) if symbol
+                   else ("strat", str(d.get("strategy") or "")))
+            queue = pending.get(key)
+            if not queue:
+                continue
+            shadow_ts, dec = queue[0]
+            if shadow_ts > ts:
+                continue  # close predates the shadow: cannot pair
+            queue.pop(0)
+            pnls[dec].append(pnl)
+    for dec, name in (("APPROVE", "approve"), ("VETO", "veto")):
+        values = pnls[dec]
+        cohort = result["cohorts"][name]
+        cohort["n"] = len(values)
+        if values:
+            cohort["expectancy_usd"] = round(sum(values) / len(values), 2)
+            cohort["total_pnl_usd"] = round(sum(values), 2)
+            wins = sum(1 for v in values if v > 0)
+            cohort["win_rate_pct"] = round(wins / len(values) * 100.0, 1)
+    result["joined"] = len(pnls["APPROVE"]) + len(pnls["VETO"])
+    approve_exp = result["cohorts"]["approve"]["expectancy_usd"]
+    veto_exp = result["cohorts"]["veto"]["expectancy_usd"]
+    if (len(pnls["APPROVE"]) >= EVALUATION_MIN_PER_COHORT
+            and len(pnls["VETO"]) >= EVALUATION_MIN_PER_COHORT):
+        if veto_exp is not None and veto_exp < 0 and (
+                approve_exp is None or veto_exp < approve_exp):
+            result["signal"] = "vetoes_help"
+        else:
+            result["signal"] = "no_signal"
+    return result
+
+
 def summarize_shadow_reviews(entries: Any) -> dict[str, Any]:
     """Outcome-free summary so far: agreement/veto counts over rows.
 
@@ -238,7 +360,7 @@ def summarize_shadow_reviews(entries: Any) -> dict[str, Any]:
         if not isinstance(d, dict):
             continue
         counts["total"] += 1
-        dec = str(d.get("reviewer_decision") or "")
+        dec = str(d.get("reviewer_decision") or "").upper()
         if dec == "APPROVE":
             counts["reviewer_approve"] += 1
         elif dec == "VETO":
