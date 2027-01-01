@@ -18,7 +18,8 @@ import pandas as pd
 from s3ntinel.brain.analyst import AnalystAgent
 from s3ntinel.brain.provider import MockProvider
 from s3ntinel.brain.reviewer import (
-    build_evidence_bundle, run_shadow_review, summarize_shadow_reviews,
+    build_evidence_bundle, evaluate_shadow_reviews, run_shadow_review,
+    summarize_shadow_reviews,
 )
 from s3ntinel.execution.journal import ExecutionJournal
 from s3ntinel.execution.paper import PaperEngine
@@ -216,6 +217,132 @@ class TestPaperEngineWiring(unittest.TestCase):
             # Fresh context: fused rationale never reached the reviewer.
             self.assertEqual(len(provider.reviewer_users), 1)
             self.assertNotIn("FUSED_SENTINEL_RATIONALE", provider.reviewer_users[0])
+
+
+class TestOutcomeEvaluation(unittest.TestCase):
+    """S1 evaluation: shadow verdicts joined FIFO to later closes."""
+
+    def _shadow(self, i, decision, symbol="BTCUSDT", valid=True, strategy=None):
+        data = {"reviewer_decision": decision, "validator_ok": valid,
+                "strategy": strategy or "momentum_breakout"}
+        if symbol:
+            data["symbol"] = symbol
+        return {"event": "REVIEWER_SHADOW",
+                "timestamp": f"2026-12-31T00:{i:02d}:00+00:00", "data": data}
+
+    def _close(self, i, pnl, symbol="BTCUSDT", strategy=None, **stamps):
+        data = {"pnl_usd": pnl}
+        if symbol:
+            data["symbol"] = symbol
+        if strategy:
+            data["strategy"] = strategy
+        row = {"event": "POSITION_CLOSED",
+               "timestamp": f"2026-12-31T01:{i:02d}:00+00:00", "data": data}
+        row.update(stamps)
+        return row
+
+    def test_veto_cohort_losing_signals_vetoes_help(self):
+        entries = []
+        for i in range(10):
+            entries.append(self._shadow(i, "APPROVE"))
+            entries.append(self._close(i, 2.0))
+        for i in range(10, 20):
+            entries.append(self._shadow(i, "VETO"))
+            entries.append(self._close(i, -3.0))
+        ev = evaluate_shadow_reviews(entries)
+        self.assertEqual(ev["joined"], 20)
+        self.assertEqual(ev["cohorts"]["approve"]["expectancy_usd"], 2.0)
+        self.assertEqual(ev["cohorts"]["veto"]["expectancy_usd"], -3.0)
+        self.assertEqual(ev["cohorts"]["veto"]["win_rate_pct"], 0.0)
+        self.assertEqual(ev["signal"], "vetoes_help")
+
+    def test_veto_cohort_doing_fine_signals_no_signal(self):
+        entries = []
+        for i in range(10):
+            entries.append(self._shadow(i, "APPROVE"))
+            entries.append(self._close(i, -1.0))
+        for i in range(10, 20):
+            entries.append(self._shadow(i, "VETO"))
+            entries.append(self._close(i, 4.0))
+        self.assertEqual(evaluate_shadow_reviews(entries)["signal"], "no_signal")
+
+    def test_below_cohort_floor_is_insufficient(self):
+        entries = [self._shadow(0, "VETO"), self._close(0, -5.0)]
+        ev = evaluate_shadow_reviews(entries)
+        self.assertEqual(ev["joined"], 1)
+        self.assertEqual(ev["signal"], "insufficient_evidence")
+
+    def test_unavailable_and_invalid_never_pair(self):
+        entries = [
+            self._shadow(0, "UNAVAILABLE", valid=False),
+            self._shadow(1, "VETO", valid=False),
+            self._close(0, -9.0),
+        ]
+        ev = evaluate_shadow_reviews(entries)
+        self.assertEqual(ev["joined"], 0)
+        self.assertEqual(ev["unavailable"], 1)
+        self.assertEqual(ev["invalid_decisioned"], 1)
+
+    def test_fifo_one_close_consumed_once_and_lane_keys(self):
+        entries = [
+            self._shadow(0, "APPROVE", symbol="BTCUSDT"),
+            self._shadow(1, "VETO", symbol="BTCUSDT"),
+            self._close(0, 5.0),                      # pairs FIRST shadow
+            self._shadow(2, "VETO", symbol=None, strategy="trend_following"),
+            self._close(1, -8.0, symbol=None, strategy="trend_following"),
+            self._close(2, 99.0, symbol="ETHUSDT"),   # no pending ETH shadow
+        ]
+        ev = evaluate_shadow_reviews(entries)
+        self.assertEqual(ev["cohorts"]["approve"]["n"], 1)
+        self.assertEqual(ev["cohorts"]["veto"]["n"], 1)  # paper-lane veto
+        self.assertEqual(ev["cohorts"]["veto"]["total_pnl_usd"], -8.0)
+
+    def test_stamped_and_corrupt_closes_excluded(self):
+        entries = [
+            self._shadow(0, "VETO"),
+            self._close(0, -9.0, season=True),
+            self._close(1, "junk"),
+            self._close(2, float("nan")),
+            self._close(3, -2.0),
+        ]
+        ev = evaluate_shadow_reviews(entries)
+        self.assertEqual(ev["joined"], 1)
+        self.assertEqual(ev["cohorts"]["veto"]["total_pnl_usd"], -2.0)
+
+    def test_garbage_entries_do_not_crash(self):
+        ev = evaluate_shadow_reviews([None, "x", {"event": "REVIEWER_SHADOW"},
+                                      {"event": "POSITION_CLOSED", "data": None}])
+        self.assertEqual(ev["joined"], 0)
+        self.assertEqual(evaluate_shadow_reviews("junk")["signal"],
+                         "insufficient_evidence")
+
+
+class TestEvidenceReviewSection(unittest.TestCase):
+    def test_reviewer_section_maps_signal_to_verdict(self):
+        from s3ntinel.execution.evidence_review import build_evidence_review
+
+        def seq(dec, pnl, n, start):
+            out = []
+            for i in range(start, start + n):
+                out.append({"event": "REVIEWER_SHADOW",
+                            "timestamp": f"2026-12-31T00:{i:02d}:00+00:00",
+                            "data": {"symbol": "BTCUSDT",
+                                     "reviewer_decision": dec,
+                                     "validator_ok": True}})
+                out.append({"event": "POSITION_CLOSED",
+                            "timestamp": f"2026-12-31T01:{i:02d}:00+00:00",
+                            "data": {"symbol": "BTCUSDT", "pnl_usd": pnl}})
+            return out
+
+        help_entries = seq("APPROVE", 2.0, 10, 0) + seq("VETO", -3.0, 10, 10)
+        sec = build_evidence_review(help_entries)["sections"]["reviewer_shadow"]
+        self.assertEqual(sec["verdict"], "DECISION_READY")
+        self.assertEqual(sec["samples"], 20)
+        self.assertEqual(sec["metrics"]["evaluation_signal"], "vetoes_help")
+
+        empty = build_evidence_review([])["sections"]["reviewer_shadow"]
+        self.assertEqual(empty["verdict"], "INSUFFICIENT_EVIDENCE")
+        self.assertEqual(empty["samples"], 0)
 
 
 if __name__ == "__main__":
