@@ -896,6 +896,25 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                 self.wfile.write(json.dumps(
                     {"available": False, "error_type": type(e).__name__}).encode("utf-8"))
 
+        elif self.path == "/api/agentic/calibration":
+            # Fused-brain calibration scorecard (§12 #6): stated
+            # confidence vs realised outcomes over BRAIN_REVIEW rows.
+            # Fail-soft envelope like the inventory.
+            try:
+                from s3ntinel.brain.calibration import build_calibration
+                from s3ntinel.modes.sniper.gate import read_journal_entries
+                _entries, _corrupt = read_journal_entries()
+                self._set_headers(200)
+                self.wfile.write(json.dumps({
+                    "available": True,
+                    "calibration": build_calibration(_entries),
+                    **_mode_echo(),
+                }).encode("utf-8"))
+            except Exception as e:
+                self._set_headers(200)
+                self.wfile.write(json.dumps(
+                    {"available": False, "error_type": type(e).__name__}).encode("utf-8"))
+
         elif self.path == "/api/evidence-review":
             # Evidence review: shadow/paper accumulations vs their
             # promotion gates (read-only; recommendations for the
