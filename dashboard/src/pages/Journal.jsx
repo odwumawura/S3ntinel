@@ -73,8 +73,20 @@ function tradeDetail(t) {
   return parts.join(' · ');
 }
 
+/* S4 Reflector narration states, in the engine's own words. */
+const NARRATION_REASONS = {
+  no_llm_provider: 'no LLM provider configured (the deterministic mock brain abstains by design)',
+  no_closed_trades: 'no closed trades to narrate yet',
+  provider_error: 'the LLM provider could not be reached',
+  validator_failed: 'the draft narration contained numbers not in the journal facts, so it was withheld',
+  bad_payload: 'the LLM returned an unusable response',
+  bad_report: 'reflection report unavailable',
+  internal_error: 'narration failed internally',
+};
+
 /* Phase A2: deterministic reflection — postmortems + weekly digest
- * computed engine-side from journal rows only. */
+ * computed engine-side from journal rows only. S4 adds labelled AI
+ * commentary over those same facts (numbers pinned + validated). */
 function ReflectionCard() {
   const [state, setState] = useState({ phase: 'loading', data: null, error: null });
   const load = () => {
@@ -104,6 +116,33 @@ function ReflectionCard() {
                 <li key={i} className="text-sm text-slate-300 leading-relaxed">· {line}</li>
               ))}
             </ul>
+            {d.narration && (
+              <div className="mt-3 rounded-xl bg-slate-950/70 border border-slate-800 py-2 px-3">
+                <p className="flex items-center gap-2 text-[10px] font-extrabold uppercase tracking-widest text-sky-400">
+                  <Sparkles className="w-3 h-3" /> AI commentary
+                  {d.narration.available && d.narration.cached && <span className="normal-case tracking-normal text-slate-500">· cached</span>}
+                </p>
+                {d.narration.available ? (
+                  <>
+                    <p className="mt-1.5 text-sm text-slate-200 leading-relaxed">{d.narration.narration}</p>
+                    {d.narration.takeaways?.length > 0 && (
+                      <ul className="mt-1.5 space-y-0.5">
+                        {d.narration.takeaways.map((t, i) => (
+                          <li key={i} className="text-xs text-slate-400 leading-relaxed">· {t}</li>
+                        ))}
+                      </ul>
+                    )}
+                    <p className="mt-1.5 text-[10px] leading-relaxed text-slate-500">
+                      Numbers pinned to journal facts and machine-validated{d.narration.provider ? ` · provider ${d.narration.provider}` : ''}. Commentary only — it never changes a trade.
+                    </p>
+                  </>
+                ) : (
+                  <p className="mt-1.5 text-[11px] text-slate-500 leading-relaxed">
+                    AI narration unavailable: {NARRATION_REASONS[d.narration.reason] || d.narration.reason || 'unknown reason'}. The deterministic report above is unaffected.
+                  </p>
+                )}
+              </div>
+            )}
             <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
               {[
                 ['Avg expectancy', sum.expectancy_r != null ? `${sum.expectancy_r >= 0 ? '+' : ''}${num(sum.expectancy_r, 2)}R` : '—'],

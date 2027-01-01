@@ -923,6 +923,32 @@ the `reviewer_shadow` section (DECISION_READY only on
 S3 enforcement remains separately gated). Nothing enforces.
 +8 tests. Suite 777 OK.
 
+### S4 built: Reflector narration over A2 facts (2027-01-01)
+
+`brain/reflector.py` adds the step-5 narration layer as a strict
+separate from the deterministic A2 reflection module (whose
+docstring law it honours: no LLM in that layer; narration is
+labelled commentary over its facts). The narrator sees ONLY a
+condensed facts dict derived from the A2 report — never the raw
+journal. **Numbers are pinned**: a manual-scan validator extracts
+every numeric token from the prose (`1.5R` counts, `1000PEPE`
+symbol digits don't, unicode minus handled) and requires each to
+match a fact number within display-rounding tolerance
+(max 0.01 / 0.5%, sign-insensitive for "lost $X" phrasing). Any
+unpinned number voids the narration and it is withheld
+(`validator_failed`) — fail-closed. MockProvider abstains
+(`no_llm_provider`, mirroring the S1 precedent); no closed trades
+abstains; provider errors degrade to `provider_error`. Nothing
+reads narration to trade: advisory only. Successful narrations
+are memoized by facts hash (low-frequency by construction —
+repeat dashboard loads cost zero LLM calls until facts change);
+failures are never cached. Surfaced as `narration` on
+`GET /api/reflection/report` (attached fail-soft; the
+deterministic report is byte-untouched on any narration failure)
+and rendered in the Journal ReflectionCard under an "AI
+commentary" label with the unavailable reason shown honestly.
++13 tests (validator units, pinning/withhold, cache, endpoint).
+
 
 
 ---
