@@ -173,31 +173,41 @@ const NARRATION_STATE = {
 
 function AgenticLayerCard({ notify }) {
   const [state, setState] = useState({
-    phase: 'loading', inventory: null, shadow: null, narration: null, llmKey: null,
+    inventory: null, shadow: null, narration: null, llmKey: null,
+    pending: { inventory: true, shadow: true, narration: true, health: true },
   });
-  const [refreshing, setRefreshing] = useState(false);
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
     return () => { mountedRef.current = false; };
   }, []);
 
-  const load = useCallback(async () => {
-    const [inv, ev, ref, health] = await Promise.allSettled([
-      api.agenticInventory(), api.evidenceReview(), api.reflection(), api.systemHealth(),
-    ]);
-    if (!mountedRef.current) return;
-    const inventory = inv.status === 'fulfilled' && inv.value?.available
-      ? inv.value.inventory : null;
-    const shadow = ev.status === 'fulfilled'
-      ? (ev.value?.review?.sections?.reviewer_shadow || null) : null;
-    const narration = ref.status === 'fulfilled' ? (ref.value?.narration || null) : null;
-    const llmKey = health.status === 'fulfilled'
-      ? (health.value?.env_presence?.llm_api_key ?? null) : null;
-    setState({
-      phase: inventory || shadow || narration ? 'ready' : 'error',
-      inventory, shadow, narration, llmKey,
-    });
+  /* Progressive load: each source lands independently and flips
+     its own tile out of the reading state. The reflection leg in
+     particular can take seconds on a cold narration cache (one
+     real LLM call) -- it must not stall the whole panel behind
+     Promise.allSettled. */
+  const load = useCallback(() => {
+    const apply = (patch) => {
+      if (!mountedRef.current) return;
+      setState((s) => ({
+        ...s, ...patch,
+        pending: { ...s.pending, ...patch.pending },
+      }));
+    };
+    apply({ pending: { inventory: true, shadow: true, narration: true, health: true } });
+    api.agenticInventory()
+      .then((v) => apply({ inventory: v?.available ? v.inventory : null, pending: { inventory: false } }))
+      .catch(() => apply({ pending: { inventory: false } }));
+    api.evidenceReview()
+      .then((v) => apply({ shadow: v?.review?.sections?.reviewer_shadow || null, pending: { shadow: false } }))
+      .catch(() => apply({ pending: { shadow: false } }));
+    api.reflection()
+      .then((v) => apply({ narration: v?.narration || null, pending: { narration: false } }))
+      .catch(() => apply({ pending: { narration: false } }));
+    api.systemHealth()
+      .then((v) => apply({ llmKey: v?.env_presence?.llm_api_key ?? null, pending: { health: false } }))
+      .catch(() => apply({ pending: { health: false } }));
   }, []);
 
   useEffect(() => { load(); }, [load]);
@@ -208,17 +218,19 @@ function AgenticLayerCard({ notify }) {
   const verdictMeta = VERDICT_META[state.shadow?.verdict] || VERDICT_META.INSUFFICIENT_EVIDENCE;
   const narration = state.narration;
   const tileCls = 'rounded-xl bg-slate-950/70 border border-slate-800 py-2 px-3';
+  const settled = !Object.values(state.pending).some(Boolean);
+  const agreement = shadowM?.agreement_rate_pct;
 
   return (
     <section aria-label="Agentic layer" className="rounded-3xl border border-slate-800 bg-slate-900/80 p-4">
       <div className="flex items-center gap-2">
         <h3 className="font-bold text-slate-100">Agentic layer — S0–S4, live wiring</h3>
         <button
-          onClick={() => { setRefreshing(true); load().finally(() => setRefreshing(false)); notify('Agentic layer refreshing…'); }}
+          onClick={() => { load(); notify('Agentic layer refreshing…'); }}
           aria-label="Reload agentic layer status"
           className="ml-auto min-h-[36px] min-w-[36px] rounded-full bg-slate-800 border border-slate-700 text-slate-300 inline-flex items-center justify-center"
         >
-          <RefreshCw className={`w-4 h-4 ${state.phase === 'loading' || refreshing ? 'animate-spin' : ''}`} />
+          <RefreshCw className={`w-4 h-4 ${settled ? '' : 'animate-spin'}`} />
         </button>
       </div>
       <p className="mt-1 text-xs text-slate-500 leading-relaxed">
@@ -226,114 +238,130 @@ function AgenticLayerCard({ notify }) {
         shadow Reviewer (S1) and Reflector (S4) have actually produced.
         Advisory only — nothing here trades or enforces.
       </p>
-      {state.phase === 'loading' && <p className="mt-3 text-xs text-slate-400">Reading agentic layer status…</p>}
-      {state.phase === 'error' && (
+      {settled && !inv && !state.shadow && !narration && (
         <p className="mt-3 text-xs text-rose-300">Agentic layer status unavailable. The panel stays empty rather than guessing — hit refresh to retry.</p>
       )}
-      {state.phase === 'ready' && (
-        <div className="mt-3 space-y-3">
-          <div className="grid gap-2 sm:grid-cols-3">
-            <div className={tileCls}>
-              <p className="text-[10px] uppercase tracking-widest text-slate-500">LLM provider</p>
-              <p className="text-sm font-extrabold text-white num mt-0.5">
-                {state.llmKey === true ? 'Key configured' : state.llmKey === false ? 'Mock brain' : 'Unknown'}
-              </p>
-              <p className="text-[11px] text-slate-500 leading-relaxed mt-0.5">
-                {state.llmKey === true
-                  ? 'Real provider answers the fused brain, shadow Reviewer and narrator.'
-                  : state.llmKey === false
-                    ? 'No LLM_API_KEY on the engine — deterministic mock stands in (shadow review and narration abstain).'
-                    : 'System-health endpoint unreachable.'}
-              </p>
-            </div>
-            <div className={tileCls}>
-              <p className="text-[10px] uppercase tracking-widest text-slate-500">S1 shadow Reviewer</p>
-              {state.shadow ? (
-                <>
-                  <p className="text-sm font-extrabold text-white num mt-0.5">
-                    {shadowM?.total_reviews ?? 0} reviews · {shadowM?.reviewer_vetoes ?? 0} vetoes
-                  </p>
-                  <p className="flex flex-wrap items-center gap-1.5 mt-1">
-                    <span className={`${chip} ${verdictMeta.cls}`}>{verdictMeta.label}</span>
-                    <span className="text-[11px] text-slate-500 num">
-                      {shadowM?.joined_outcomes ?? 0} joined outcomes
-                      {shadowM?.agreement_rate_pct != null ? ` · ${shadowM.agreement_rate_pct}% agreement` : ''}
-                    </span>
-                  </p>
-                </>
-              ) : (
-                <p className="text-[11px] text-slate-500 leading-relaxed mt-0.5">Evidence review unreachable.</p>
-              )}
-            </div>
-            <div className={tileCls}>
-              <p className="text-[10px] uppercase tracking-widest text-slate-500">S4 Reflector narration</p>
-              {narration ? (
-                <>
-                  <p className="text-sm font-extrabold text-white num mt-0.5">
-                    {narration.available ? 'Live' : 'Not yet'}
-                  </p>
-                  <p className="text-[11px] text-slate-500 leading-relaxed mt-0.5">
-                    {narration.available
-                      ? `Narrating over pinned journal facts${narration.provider ? ` · ${narration.provider}` : ''}.`
-                      : (NARRATION_STATE[narration.reason] || narration.reason || 'unavailable') + '.'}
-                  </p>
-                </>
-              ) : (
-                <p className="text-[11px] text-slate-500 leading-relaxed mt-0.5">Reflection report unreachable.</p>
-              )}
-            </div>
+      <div className="mt-3 space-y-3">
+        <div className="grid gap-2 sm:grid-cols-3">
+          <div className={tileCls}>
+            <p className="text-[10px] uppercase tracking-widest text-slate-500">LLM provider</p>
+            {state.pending.health ? (
+              <>
+                <p className="text-sm font-extrabold text-white num mt-0.5">…</p>
+                <p className="text-[11px] text-slate-500 leading-relaxed mt-0.5">Reading system health…</p>
+              </>
+            ) : (
+              <>
+                <p className="text-sm font-extrabold text-white num mt-0.5">
+                  {state.llmKey === true ? 'Key configured' : state.llmKey === false ? 'Mock brain' : 'Unknown'}
+                </p>
+                <p className="text-[11px] text-slate-500 leading-relaxed mt-0.5">
+                  {state.llmKey === true
+                    ? 'Real provider answers the fused brain, shadow Reviewer and narrator.'
+                    : state.llmKey === false
+                      ? 'No LLM_API_KEY on the engine — deterministic mock stands in (shadow review and narration abstain).'
+                      : 'System-health endpoint unreachable.'}
+                </p>
+              </>
+            )}
           </div>
+          <div className={tileCls}>
+            <p className="text-[10px] uppercase tracking-widest text-slate-500">S1 shadow Reviewer</p>
+            {state.pending.shadow ? (
+              <>
+                <p className="text-sm font-extrabold text-white num mt-0.5">…</p>
+                <p className="text-[11px] text-slate-500 leading-relaxed mt-0.5">Reading evidence…</p>
+              </>
+            ) : state.shadow ? (
+              <>
+                <p className="text-sm font-extrabold text-white num mt-0.5">
+                  {shadowM?.total_reviews ?? 0} reviews · {shadowM?.reviewer_vetoes ?? 0} vetoes
+                </p>
+                <p className="flex flex-wrap items-center gap-1.5 mt-1">
+                  <span className={`${chip} ${verdictMeta.cls}`}>{verdictMeta.label}</span>
+                  <span className="text-[11px] text-slate-500 num">
+                    {shadowM?.joined_outcomes ?? 0} joined outcomes
+                    {agreement != null ? ` · ${Number(agreement).toFixed(1)}% agreement` : ''}
+                  </span>
+                </p>
+              </>
+            ) : (
+              <p className="text-[11px] text-slate-500 leading-relaxed mt-0.5">Evidence review unreachable.</p>
+            )}
+          </div>
+          <div className={tileCls}>
+            <p className="text-[10px] uppercase tracking-widest text-slate-500">S4 Reflector narration</p>
+            {state.pending.narration ? (
+              <>
+                <p className="text-sm font-extrabold text-white num mt-0.5">…</p>
+                <p className="text-[11px] text-slate-500 leading-relaxed mt-0.5">Reading reflection… (a cold narration can take a few seconds).</p>
+              </>
+            ) : narration ? (
+              <>
+                <p className="text-sm font-extrabold text-white num mt-0.5">
+                  {narration.available ? 'Live' : 'Not yet'}
+                </p>
+                <p className="text-[11px] text-slate-500 leading-relaxed mt-0.5">
+                  {narration.available
+                    ? `Narrating over pinned journal facts${narration.provider ? ` · ${narration.provider}` : ''}.`
+                    : (NARRATION_STATE[narration.reason] || narration.reason || 'unavailable') + '.'}
+                </p>
+              </>
+            ) : (
+              <p className="text-[11px] text-slate-500 leading-relaxed mt-0.5">Reflection report unreachable.</p>
+            )}
+          </div>
+        </div>
 
-          {fused && (
-            <div className="rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-2.5 text-xs">
-              <p className="flex flex-wrap items-center gap-2">
-                <b className="text-white">Fused brain today</b>
-                <span className={`${chip} border-violet-700 text-violet-300`}>researcher + reviewer fused</span>
-              </p>
-              <p className="text-slate-400 mt-1 leading-relaxed">{fused.failure_mode}</p>
-              {fused.call_sites?.length > 0 && (
-                <ul className="mt-1.5 space-y-0.5">
-                  {fused.call_sites.map((cs, i) => (
-                    <li key={i} className="text-slate-500 leading-relaxed">
-                      <span className="text-slate-300 num">{cs.module}</span> — {cs.context}
-                    </li>
+        {fused && (
+          <div className="rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-2.5 text-xs">
+            <p className="flex flex-wrap items-center gap-2">
+              <b className="text-white">Fused brain today</b>
+              <span className={`${chip} border-violet-700 text-violet-300`}>researcher + reviewer fused</span>
+            </p>
+            <p className="text-slate-400 mt-1 leading-relaxed">{fused.failure_mode}</p>
+            {fused.call_sites?.length > 0 && (
+              <ul className="mt-1.5 space-y-0.5">
+                {fused.call_sites.map((cs, i) => (
+                  <li key={i} className="text-slate-500 leading-relaxed">
+                    <span className="text-slate-300 num">{cs.module}</span> — {cs.context}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {fused.known_gaps_vs_contracts?.length > 0 && (
+              <>
+                <p className="mt-2 font-bold text-slate-300">Known gaps (honest inventory)</p>
+                <ul className="mt-0.5 space-y-0.5">
+                  {fused.known_gaps_vs_contracts.map((g, i) => (
+                    <li key={i} className="text-slate-500 leading-relaxed">· {g}</li>
                   ))}
                 </ul>
-              )}
-              {fused.known_gaps_vs_contracts?.length > 0 && (
-                <>
-                  <p className="mt-2 font-bold text-slate-300">Known gaps (honest inventory)</p>
-                  <ul className="mt-0.5 space-y-0.5">
-                    {fused.known_gaps_vs_contracts.map((g, i) => (
-                      <li key={i} className="text-slate-500 leading-relaxed">· {g}</li>
-                    ))}
-                  </ul>
-                </>
-              )}
-            </div>
-          )}
+              </>
+            )}
+          </div>
+        )}
 
-          {inv?.roles?.length > 0 && (
-            <div className="space-y-1.5">
-              {inv.roles.map((r) => (
-                <div key={r.role} className="rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-2 text-xs">
-                  <p className="flex flex-wrap items-center gap-2">
-                    <b className="text-white capitalize">{r.role}</b>
-                    <span className={`${chip} ${ROLE_KIND_CLS[r.kind] || ROLE_KIND_CLS.deterministic}`}>{r.kind}</span>
-                  </p>
-                  <p className="text-slate-400 mt-0.5 leading-relaxed">{r.purpose}</p>
-                  <p className="text-slate-600 mt-0.5 leading-relaxed">Fails: {r.failure_mode}</p>
-                </div>
-              ))}
-            </div>
-          )}
-          {!inv && (
-            <p className="text-[11px] text-slate-500 leading-relaxed">
-              Role contracts unavailable (inventory endpoint error) — live wiring above still reflects the other sources.
-            </p>
-          )}
-        </div>
-      )}
+        {inv?.roles?.length > 0 && (
+          <div className="space-y-1.5">
+            {inv.roles.map((r) => (
+              <div key={r.role} className="rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-2 text-xs">
+                <p className="flex flex-wrap items-center gap-2">
+                  <b className="text-white capitalize">{r.role}</b>
+                  <span className={`${chip} ${ROLE_KIND_CLS[r.kind] || ROLE_KIND_CLS.deterministic}`}>{r.kind}</span>
+                </p>
+                <p className="text-slate-400 mt-0.5 leading-relaxed">{r.purpose}</p>
+                <p className="text-slate-600 mt-0.5 leading-relaxed">Fails: {r.failure_mode}</p>
+              </div>
+            ))}
+          </div>
+        )}
+        {settled && !inv && (
+          <p className="text-[11px] text-slate-500 leading-relaxed">
+            Role contracts unavailable (inventory endpoint error) — live wiring above still reflects the other sources.
+          </p>
+        )}
+      </div>
     </section>
   );
 }

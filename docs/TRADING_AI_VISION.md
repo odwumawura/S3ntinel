@@ -2125,3 +2125,28 @@ asserting from code:
   independently; absence renders as unknown, never a guess.
 
 Suite 806 OK; dashboard build + lint clean. Live trading locked.
+
+### Hardening sweep of the auth fix + panel (same day)
+
+Reproduce-first audit of the two diffs above found:
+
+- **Set-but-blank token reopened the bypass.** `S3NTINEL_API_TOKEN`
+  set to `""`/`"   "` stripped to empty and fell through to the
+  loopback dev path — public behind Render's proxy. Now
+  `_api_token_env_present()` distinguishes unset (local dev) from
+  blank (misconfiguration → fail closed from every client).
+  +2 tests; runbook documents unset-vs-blank.
+- **Panel load could stall ~30s.** The card awaited
+  `Promise.allSettled` over four sources, one of which (reflection)
+  can block on a cold-cache LLM narration — freezing the whole
+  panel including the fast inventory. The card now loads
+  progressively: each source lands independently, tiles show
+  their own reading state, and the refresh spinner derives from
+  per-source pending flags. Agreement rate now renders at 1dp
+  instead of raw float.
+
+Accepted without change: the panel and EvidenceReviewCard each
+fetch evidence-review (pattern-consistent; server journal reads
+are EOF tail-reads); CORS `*` remains safe because the token gate
+is now actually enforced; `/health` stays public by design (no
+secrets in payload) as Render's health check requires it.
