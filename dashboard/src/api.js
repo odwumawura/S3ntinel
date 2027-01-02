@@ -7,19 +7,54 @@
  * the vite proxy (/api → localhost:8000).
  */
 const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
-// F1: shared-secret API token (engine env S3NTINEL_API_TOKEN). Sent
-// only when configured; local dev (Vite proxy / loopback) needs none.
-const API_TOKEN = (import.meta.env.VITE_S3NTINEL_API_TOKEN || '').trim();
+// F1: shared-secret API token (engine env S3NTINEL_API_TOKEN). Two
+// sources, device token wins:
+//  1. Device token — pasted by the owner in Settings, stored only in
+//     this browser's localStorage. Rotations need no redeploy, and
+//     the secret never ships inside the public JS bundle.
+//  2. Build token — legacy VITE_S3NTINEL_API_TOKEN baked at build
+//     time (kept as fallback so existing deployments keep working).
+// Local dev (Vite proxy / loopback, engine token unset) needs none.
+const API_TOKEN_KEY = 's3ntinel.apiToken';
+const BUILD_TOKEN = (import.meta.env.VITE_S3NTINEL_API_TOKEN || '').trim();
+
+export function storedApiToken() {
+  try { return (localStorage.getItem(API_TOKEN_KEY) || '').trim(); } catch { return ''; }
+}
+
+export function apiTokenSource() {
+  if (storedApiToken()) return 'device';
+  if (BUILD_TOKEN) return 'build';
+  return 'none';
+}
+
+export function setStoredApiToken(value) {
+  const clean = String(value || '').trim();
+  try {
+    if (clean) localStorage.setItem(API_TOKEN_KEY, clean);
+    else localStorage.removeItem(API_TOKEN_KEY);
+  } catch { /* private mode: token simply won't persist */ }
+  return clean;
+}
+
+export function clearStoredApiToken() {
+  try { localStorage.removeItem(API_TOKEN_KEY); } catch { /* ignore */ }
+}
+
+function currentApiToken() {
+  return storedApiToken() || BUILD_TOKEN;
+}
 
 async function request(path, opts = {}) {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 30000);
+  const token = currentApiToken();
   let res;
   try {
     res = await fetch(`${API_BASE}${path}`, {
       headers: {
         'Content-Type': 'application/json',
-        ...(API_TOKEN ? { 'X-API-Token': API_TOKEN } : {}),
+        ...(token ? { 'X-API-Token': token } : {}),
       },
       signal: ctl.signal,
       ...opts,
