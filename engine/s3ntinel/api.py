@@ -331,6 +331,17 @@ def save_engine_state(st: dict) -> None:
             tmp_path.unlink(missing_ok=True)
         except Exception:
             pass
+        return
+    # Durability (owner, 2027-01-02): mirror money/position fields to
+    # Neon so deploys on ephemeral disk don't reset the wallet to
+    # starting equity and orphan open positions. Throttled/hash-
+    # deduped and fail-soft inside state_snapshot; every writer
+    # (daemon, worker, API, telegram bot) funnels through here.
+    try:
+        from s3ntinel.execution.state_snapshot import push_state_snapshot
+        push_state_snapshot(st)
+    except Exception:
+        pass
 
 
 _CHAT_SYSTEM = (

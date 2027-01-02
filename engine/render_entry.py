@@ -339,6 +339,21 @@ def main():
         print(f"[render] journal durability skipped: "
               f"{type(_journal_err).__name__}: {_journal_err}")
 
+    # 0b. Engine-state durability (before any writer thread starts):
+    # restore the Neon money/position snapshot when it is newer than
+    # the local file — deploys must not reset the wallet to starting
+    # equity, orphan open positions, or clear the kill switch.
+    try:
+        from s3ntinel.config import settings as _settings2
+        from s3ntinel.execution.state_snapshot import restore_state_snapshot
+        _state_path = _settings2.state_dir / "engine_state.json"
+        if restore_state_snapshot(_state_path):
+            print("[render] engine state restored from Neon snapshot "
+                  "(wallet/positions/kill-switch preserved across deploy).")
+    except Exception as _state_err:
+        print(f"[render] engine state restore skipped: "
+              f"{type(_state_err).__name__}: {_state_err}")
+
     # 1. Start continuous meme hunter in background thread
     worker_thread = threading.Thread(
         target=run_continuous_meme_worker,
