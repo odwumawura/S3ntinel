@@ -195,6 +195,12 @@ export default function CopilotHome({ U, notify, go, isStarred, toggleStar, item
               <p className="rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-2 text-slate-300 flex gap-1.5">
                 <Check className="w-4 h-4 text-emerald-400 shrink-0" /><span className="num">{pendingHere.strategy} · {pendingHere.timeframe}</span>
               </p>
+              {pendingHere.shadow_review && (
+                <p className={`rounded-xl bg-slate-950/70 border px-3 py-2 text-slate-300 flex gap-1.5 sm:col-span-3 ${pendingHere.shadow_review.decision === 'VETO' ? 'border-rose-800' : 'border-cyan-800'}`}>
+                  <span className="shrink-0"><span className={`${chip} ${pendingHere.shadow_review.decision === 'VETO' ? 'border-rose-800 text-rose-300' : 'border-cyan-700 text-cyan-300'}`}>Shadow Reviewer · advisory</span></span>
+                  <span><b className={pendingHere.shadow_review.decision === 'VETO' ? 'text-rose-300' : 'text-cyan-300'}>{pendingHere.shadow_review.decision}</b>{pendingHere.shadow_review.confidence != null ? <span className="num"> at {Math.round(Number(pendingHere.shadow_review.confidence) * 100)}%</span> : null}{pendingHere.shadow_review.rationale ? <span className="text-slate-400"> — {pendingHere.shadow_review.rationale}</span> : null} <span className="text-slate-600">(S2 display only — not enforced, never blocks this suggestion.)</span></span>
+                </p>
+              )}
             </div>
           ) : pending ? (
             <p className="mt-3 text-xs text-slate-400 rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-2.5">
@@ -233,6 +239,7 @@ export default function CopilotHome({ U, notify, go, isStarred, toggleStar, item
                     {[
                       ['Strategy', [pending.strategy, pending.timeframe].filter(Boolean).join(' · ') || '—'],
                       ['Brain verdict', pending.deepseek_decision ? `${pending.deepseek_decision}${pending.deepseek_confidence != null ? ` at ${Math.round(pending.deepseek_confidence)}% confidence` : ''}` : '—'],
+                      ...(pending.shadow_review ? [['Shadow Reviewer (S2 advisory)', `${pending.shadow_review.decision}${pending.shadow_review.confidence != null ? ` at ${Math.round(Number(pending.shadow_review.confidence) * 100)}%` : ''} — display only, not enforced`]] : []),
                       ['Cross-checks', pending.contradiction_status || '—'],
                       ['Entry', pending.price != null ? money(pending.price, 2) : '—'],
                       ['Stop', pending.stop_loss != null ? `${money(pending.stop_loss, 2)}${pending.stop_distance_pct != null ? ` (${pending.stop_distance_pct}% away)` : ''}` : '—'],

@@ -16,6 +16,7 @@ from collections import Counter, defaultdict, deque
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from s3ntinel.execution.case_memory import attach_similar_cases
 from s3ntinel.execution.journal import merge_journal_summary, summarize_journal
 
 
@@ -124,6 +125,8 @@ def build_report(entries: list[dict[str, Any]]) -> dict[str, Any]:
     (reusing the M3 journal math), postmortem breakdowns, and a
     deterministic weekly digest computed from the same facts."""
     posts = build_postmortems(entries)
+    # Cited case memory (§12 #2): newest similar setups per postmortem.
+    attach_similar_cases(posts)
     base = merge_journal_summary(summarize_journal(entries), entries)
 
     exit_counts: Counter = Counter(p["exit_reason"] or "unknown" for p in posts)

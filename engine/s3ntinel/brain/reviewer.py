@@ -14,7 +14,8 @@ Contracts honored here (S0 inventory):
 - MockProvider abstains entirely (mirrors the meme re-brain
   precedent): mock verdicts would mimic the fused mock and poison
   the evidence, so run_shadow_review returns None and callers log
-  nothing.
+  nothing. The reviewer role can also be kill-switched off via
+  S3NTINEL_DISABLE_ROLES (brain/safety.py) — same abstention.
 - Every failure mode degrades to a recorded UNAVAILABLE verdict,
   never an exception into the caller's tick.
 - Deterministic validation: cited evidence ids must exist in the
@@ -30,6 +31,7 @@ import math
 from typing import Any
 
 from s3ntinel.brain.provider import MockProvider
+from s3ntinel.brain.safety import role_disabled, sanitize_untrusted
 
 REVIEWER_SYSTEM_PROMPT = """You are the independent Reviewer of the S3ntinel trading system.
 A Researcher has proposed a trade thesis. You receive ONLY the claim and the evidence records — no reasoning from the proposer — and your job is to attack the thesis: find contradictions, manipulation tells, regime mismatches, and reasons this specific trade fails.
@@ -87,10 +89,12 @@ def build_evidence_bundle(
     items = contradictions if isinstance(contradictions, (list, tuple)) else []
     for i, item in enumerate(items[:MAX_CONTRADICTION_RECORDS]):
         if isinstance(item, dict):
-            text = str(item.get("conflict") or "")[:500]
+            # Radar conflict strings are untrusted text (§12 #10):
+            # sanitised before they ever reach a prompt.
+            text = sanitize_untrusted(item.get("conflict") or "", 500)
             pair = item.get("pair")
         else:
-            text = str(item)[:500]
+            text = sanitize_untrusted(item, 500)
             pair = None
         records.append({
             "id": f"contradiction:{i}",
@@ -190,6 +194,8 @@ def run_shadow_review(
     their own fail-soft try. The reviewer's prompt payload never
     contains the fused decision, confidence, or rationale.
     """
+    if role_disabled("reviewer"):
+        return None  # kill-switched (§12 #10): abstains like Mock
     if isinstance(provider, MockProvider) or getattr(provider, "name", "") == "mock":
         return None
     bundle = build_evidence_bundle(strategy, signal, regime, candle_stats, contradictions)

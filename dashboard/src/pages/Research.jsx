@@ -163,6 +163,7 @@ const ROLE_KIND_CLS = {
 
 const NARRATION_STATE = {
   no_llm_provider: 'no LLM provider (mock brain abstains)',
+  role_disabled: 'role kill-switched off (S3NTINEL_DISABLE_ROLES)',
   no_closed_trades: 'waiting for closed trades to narrate',
   provider_error: 'provider unreachable on last attempt',
   validator_failed: 'last draft withheld (unpinned numbers)',
@@ -174,7 +175,8 @@ const NARRATION_STATE = {
 function AgenticLayerCard({ notify }) {
   const [state, setState] = useState({
     inventory: null, shadow: null, narration: null, llmKey: null,
-    pending: { inventory: true, shadow: true, narration: true, health: true },
+    calibration: null, digest: null, tasks: null, evalScore: null,
+    pending: { inventory: true, shadow: true, narration: true, health: true, calibration: true, digest: true, tasks: true, eval: true },
   });
   const mountedRef = useRef(true);
   useEffect(() => {
@@ -195,7 +197,7 @@ function AgenticLayerCard({ notify }) {
         pending: { ...s.pending, ...patch.pending },
       }));
     };
-    apply({ pending: { inventory: true, shadow: true, narration: true, health: true } });
+    apply({ pending: { inventory: true, shadow: true, narration: true, health: true, calibration: true, digest: true, tasks: true, eval: true } });
     api.agenticInventory()
       .then((v) => apply({ inventory: v?.available ? v.inventory : null, pending: { inventory: false } }))
       .catch(() => apply({ pending: { inventory: false } }));
@@ -208,6 +210,18 @@ function AgenticLayerCard({ notify }) {
     api.systemHealth()
       .then((v) => apply({ llmKey: v?.env_presence?.llm_api_key ?? null, pending: { health: false } }))
       .catch(() => apply({ pending: { health: false } }));
+    api.agenticCalibration()
+      .then((v) => apply({ calibration: v?.available ? v.calibration : null, pending: { calibration: false } }))
+      .catch(() => apply({ pending: { calibration: false } }));
+    api.agenticDigest()
+      .then((v) => apply({ digest: v?.available ? (v.digest ?? null) : null, pending: { digest: false } }))
+      .catch(() => apply({ pending: { digest: false } }));
+    api.agenticTasks()
+      .then((v) => apply({ tasks: v?.available ? (v.tasks || []) : null, pending: { tasks: false } }))
+      .catch(() => apply({ pending: { tasks: false } }));
+    api.agenticEval()
+      .then((v) => apply({ evalScore: v?.available ? (v.eval || null) : null, pending: { eval: false } }))
+      .catch(() => apply({ pending: { eval: false } }));
   }, []);
 
   useEffect(() => { load(); }, [load]);
@@ -220,6 +234,12 @@ function AgenticLayerCard({ notify }) {
   const tileCls = 'rounded-xl bg-slate-950/70 border border-slate-800 py-2 px-3';
   const settled = !Object.values(state.pending).some(Boolean);
   const agreement = shadowM?.agreement_rate_pct;
+  const calib = state.calibration;
+  const digest = state.digest;
+  const tasks = state.tasks;
+  const taskCounts = Array.isArray(tasks)
+    ? tasks.reduce((acc, t) => { acc[t.status] = (acc[t.status] || 0) + 1; return acc; }, {})
+    : null;
 
   return (
     <section aria-label="Agentic layer" className="rounded-3xl border border-slate-800 bg-slate-900/80 p-4">
@@ -311,6 +331,70 @@ function AgenticLayerCard({ notify }) {
               <p className="text-[11px] text-slate-500 leading-relaxed mt-0.5">Reflection report unreachable.</p>
             )}
           </div>
+          <div className={tileCls}>
+            <p className="text-[10px] uppercase tracking-widest text-slate-500">Fused-brain calibration</p>
+            {state.pending.calibration ? (
+              <>
+                <p className="text-sm font-extrabold text-white num mt-0.5">…</p>
+                <p className="text-[11px] text-slate-500 leading-relaxed mt-0.5">Reading journal…</p>
+              </>
+            ) : calib ? (
+              <>
+                <p className="text-sm font-extrabold text-white num mt-0.5">
+                  {calib.paired ?? 0} paired outcomes
+                </p>
+                <p className="text-[11px] text-slate-500 leading-relaxed mt-0.5">
+                  {calib.signal === 'scored'
+                    ? <>Win rate {calib.win_rate_pct != null ? `${Number(calib.win_rate_pct).toFixed(1)}%` : '—'} vs mean confidence {calib.mean_confidence != null ? `${(Number(calib.mean_confidence) * 100).toFixed(0)}%` : '—'}{calib.calibration_gap_pp != null ? ` · gap ${Number(calib.calibration_gap_pp).toFixed(1)}pp` : ''}.</>
+                    : `Insufficient evidence — needs ${calib.min_paired_for_signal ?? 30} paired APPROVE outcomes to score (have ${calib.paired ?? 0}).`}
+                </p>
+              </>
+            ) : (
+              <p className="text-[11px] text-slate-500 leading-relaxed mt-0.5">Calibration endpoint unreachable.</p>
+            )}
+          </div>
+          <div className={tileCls}>
+            <p className="text-[10px] uppercase tracking-widest text-slate-500">Reporter daily digest</p>
+            {state.pending.digest ? (
+              <>
+                <p className="text-sm font-extrabold text-white num mt-0.5">…</p>
+                <p className="text-[11px] text-slate-500 leading-relaxed mt-0.5">Reading journal…</p>
+              </>
+            ) : digest ? (
+              <>
+                <p className="text-sm font-extrabold text-white num mt-0.5">
+                  {digest.date || '—'} {digest.available ? '· narrated' : '· numbers only'}
+                </p>
+                <p className="text-[11px] text-slate-500 leading-relaxed mt-0.5">
+                  {digest.narration || (digest.reason ? `Narration unavailable (${digest.reason}); deterministic numbers journaled.` : 'No narration text recorded.')}
+                  {digest.closed_trades != null ? <span className="num"> · {digest.closed_trades} closed</span> : null}
+                </p>
+              </>
+            ) : (
+              <p className="text-[11px] text-slate-500 leading-relaxed mt-0.5">No digest journaled yet — the Reporter posts once per UTC day from the worker cycle.</p>
+            )}
+          </div>
+          <div className={tileCls}>
+            <p className="text-[10px] uppercase tracking-widest text-slate-500">Sidecar task queue</p>
+            {state.pending.tasks ? (
+              <>
+                <p className="text-sm font-extrabold text-white num mt-0.5">…</p>
+                <p className="text-[11px] text-slate-500 leading-relaxed mt-0.5">Reading queue…</p>
+              </>
+            ) : taskCounts ? (
+              <>
+                <p className="text-sm font-extrabold text-white num mt-0.5">
+                  {tasks.length} jobs tracked
+                </p>
+                <p className="text-[11px] text-slate-500 leading-relaxed mt-0.5 num">
+                  {Object.entries(taskCounts).map(([s, n]) => `${s} ${n}`).join(' · ') || 'queue empty'}
+                  {tasks[0] ? <><br />Latest: {tasks[0].kind} · {tasks[0].status}</> : null}
+                </p>
+              </>
+            ) : (
+              <p className="text-[11px] text-slate-500 leading-relaxed mt-0.5">Task endpoint unreachable.</p>
+            )}
+          </div>
         </div>
 
         {fused && (
@@ -342,6 +426,55 @@ function AgenticLayerCard({ notify }) {
           </div>
         )}
 
+        {inv?.tools?.length > 0 && (
+          <div className="rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-2.5 text-xs">
+            <p className="flex flex-wrap items-center gap-2">
+              <b className="text-white">Typed host tools</b>
+              <span className={`${chip} border-cyan-700 text-cyan-300`}>LLM roles read only — host runs, validates</span>
+            </p>
+            <ul className="mt-1.5 space-y-0.5">
+              {inv.tools.map((t) => (
+                <li key={t.name} className="text-slate-500 leading-relaxed">
+                  <span className="text-slate-300 num">{t.name}</span> — {t.description}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {(state.pending.eval || state.evalScore) && (
+          <div className="rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-2.5 text-xs">
+            <p className="flex flex-wrap items-center gap-2">
+              <b className="text-white">Eval scorecard — S5 promotion gates</b>
+              <span className={`${chip} border-violet-700 text-violet-300`}>advisory · never auto-promotes</span>
+              {state.evalScore?.replay_set && (
+                <span className="num text-slate-500 ml-auto">
+                  replay set: {state.evalScore.replay_set.cases ?? 0} cases ({state.evalScore.replay_set.wins ?? 0}W / {state.evalScore.replay_set.losses ?? 0}L)
+                </span>
+              )}
+            </p>
+            {state.pending.eval ? (
+              <p className="text-slate-500 mt-1 leading-relaxed">Scoring recorded roles against outcomes…</p>
+            ) : state.evalScore?.roles ? (
+              <ul className="mt-1.5 space-y-1">
+                {Object.entries(state.evalScore.roles).map(([role, r]) => (
+                  <li key={role} className="flex flex-wrap items-center gap-2">
+                    <span className="text-slate-300 num capitalize">{role.replace(/_/g, ' ')}</span>
+                    <span className={`${chip} ${r.promotable ? 'border-emerald-700 text-emerald-300' : 'border-slate-700 text-slate-400'}`}>
+                      {r.promotable ? 'evidence floor met' : 'not yet'}
+                    </span>
+                    {!r.promotable && r.blockers?.length > 0 && (
+                      <span className="text-slate-500 leading-relaxed">{r.blockers.join(' · ')}</span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-slate-500 mt-1 leading-relaxed">Eval endpoint unreachable.</p>
+            )}
+          </div>
+        )}
+
         {inv?.roles?.length > 0 && (
           <div className="space-y-1.5">
             {inv.roles.map((r) => (
@@ -362,6 +495,115 @@ function AgenticLayerCard({ notify }) {
           </p>
         )}
       </div>
+    </section>
+  );
+}
+
+const PROPOSAL_META = {
+  proposed: { label: 'Proposed — awaiting your call', cls: 'border-amber-700 text-amber-300' },
+  adopted: { label: 'Adopted into ledger', cls: 'border-emerald-700 text-emerald-300' },
+  rejected: { label: 'Rejected', cls: 'border-slate-700 text-slate-500' },
+};
+
+/* Strategist miner (§12 #4): LLM hypothesis proposals over typed
+   host facts. Every number in a proposal is pin-validated against
+   journal facts before storage; nothing here self-applies —
+   Adopt writes the hypothesis ledger, Reject drops it. */
+function StrategistProposalsCard({ notify }) {
+  const [state, setState] = useState({ phase: 'loading', proposals: [], error: null });
+  const [busyId, setBusyId] = useState(null);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
+  const load = useCallback(async () => {
+    try {
+      const res = await api.agenticStrategistProposals();
+      if (!mountedRef.current) return;
+      if (!res || !res.available) {
+        setState({ phase: 'error', proposals: [], error: `Strategist proposals unavailable (${res?.error_type || 'engine error'}).` });
+        return;
+      }
+      setState({ phase: 'ready', proposals: res.proposals || [], error: null });
+    } catch (e) {
+      if (!mountedRef.current) return;
+      setState({ phase: 'error', proposals: [], error: errText(e, 'Strategist proposals failed.') });
+    }
+  }, []);
+
+  useEffect(() => { load(); }, [load]);
+
+  const decide = async (p, action) => {
+    if (busyId) return;
+    setBusyId(p.id);
+    try {
+      await api.agenticStrategistTransition(p.id, action);
+      if (!mountedRef.current) return;
+      notify(action === 'adopt' ? 'Proposal adopted into the hypothesis ledger below.' : 'Proposal rejected.');
+      await load();
+    } catch (e) {
+      if (mountedRef.current) notify(errText(e, 'Decision failed.'));
+    } finally {
+      if (mountedRef.current) setBusyId(null);
+    }
+  };
+
+  return (
+    <section aria-label="Strategist proposals" className="rounded-3xl border border-slate-800 bg-slate-900/80 p-4">
+      <div className="flex items-center gap-2">
+        <h3 className="font-bold text-slate-100">Strategist proposals — LLM-mined hypotheses</h3>
+        <button
+          onClick={() => { load(); notify('Strategist proposals refreshing…'); }}
+          aria-label="Reload strategist proposals"
+          className="ml-auto min-h-[36px] min-w-[36px] rounded-full bg-slate-800 border border-slate-700 text-slate-300 inline-flex items-center justify-center"
+        >
+          <RefreshCw className={`w-4 h-4 ${state.phase === 'loading' ? 'animate-spin' : ''}`} />
+        </button>
+      </div>
+      <p className="mt-1 text-xs text-slate-500 leading-relaxed">
+        Mined daily by the Strategist role from journal facts (numbers pin-validated, Mock
+        abstains). Proposals never apply themselves — Adopt creates the ledger hypothesis,
+        Reject drops it. Worker runs mining via the sidecar task queue.
+      </p>
+      {state.phase === 'loading' && <p className="mt-3 text-xs text-slate-400">Reading proposals…</p>}
+      {state.phase === 'error' && <p className="mt-3 text-xs text-rose-300">{state.error}</p>}
+      {state.phase === 'ready' && state.proposals.length === 0 && (
+        <p className="mt-3 text-xs text-slate-500 leading-relaxed">
+          No proposals yet. The miner runs once per UTC day (worker task queue); with few
+          closed trades it may legitimately propose nothing.
+        </p>
+      )}
+      {state.phase === 'ready' && state.proposals.length > 0 && (
+        <div className="mt-3 space-y-2">
+          {state.proposals.slice(0, 10).map((p) => {
+            const meta = PROPOSAL_META[p.status] || PROPOSAL_META.proposed;
+            return (
+              <div key={p.id} className="rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-2.5 text-xs">
+                <p className="flex flex-wrap items-center gap-2">
+                  <span className={`${chip} ${meta.cls}`}>{meta.label}</span>
+                  {p.detector && <span className={`${chip} border-slate-700 text-slate-300`}>{p.detector}</span>}
+                  <span className="num text-slate-500 ml-auto">{p.provider || ''} · {String(p.created_at || '').replace('T', ' ').slice(0, 16)}</span>
+                </p>
+                <p className="text-slate-200 mt-1.5 leading-relaxed">{p.statement}</p>
+                {p.rationale && <p className="text-slate-500 mt-1 leading-relaxed">{p.rationale}</p>}
+                {p.status === 'proposed' && (
+                  <div className="mt-2 flex gap-2">
+                    <button onClick={() => decide(p, 'adopt')} disabled={busyId != null} className={`${btnPrimary} ${busyId === p.id ? 'opacity-50 cursor-not-allowed' : ''}`}>
+                      <Check className="w-4 h-4" />Adopt
+                    </button>
+                    <button onClick={() => decide(p, 'reject')} disabled={busyId != null} className={`${btnGhost} ${busyId === p.id ? 'opacity-50 cursor-not-allowed' : ''}`}>
+                      <X className="w-4 h-4" />Reject
+                    </button>
+                  </div>
+                )}
+                {p.hypothesis_id && <p className="text-slate-600 mt-1 num">Ledger hypothesis: {p.hypothesis_id}</p>}
+              </div>
+            );
+          })}
+        </div>
+      )}
     </section>
   );
 }
@@ -493,6 +735,7 @@ export default function ResearchPage({ notify }) {
 
       <EvidenceReviewCard notify={notify} />
       <AgenticLayerCard notify={notify} />
+      <StrategistProposalsCard notify={notify} />
 
       {sleeves.length > 0 && (
         <section aria-label="Shadow sleeves" className="grid gap-3 sm:grid-cols-2">

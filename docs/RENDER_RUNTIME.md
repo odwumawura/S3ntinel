@@ -124,7 +124,12 @@ previously deferred item (owner word pending).
    copy ships in the dashboard bundle — this is an owner shared
    secret, not per-user auth (accounts are the F2 design track,
    `docs/ACCOUNTS_AND_SHARING_DESIGN.md`).
-2. Optional: `MAJORS_TICK_INTERVAL_SECONDS` (default 1800 is the old
+2. Optional LLM-role kill switches: `S3NTINEL_DISABLE_ROLES`
+   (comma list, e.g. `reviewer,reflector,strategist,reporter`)
+   makes those roles abstain entirely — same as the mock path,
+   nothing logged/enforced. The deterministic core (sizing,
+   stops, execution, reflection math) has no switch by design.
+3. Optional: `MAJORS_TICK_INTERVAL_SECONDS` (default 1800 is the old
    cadence; shorter values tick more often — 1h candles make <15min
    mostly redundant), `KEEPALIVE_INTERVAL_MINUTES` (default 10).
 3. Never set `S3NTINEL_SETUP_PAGE` on Render (setup-page flag).

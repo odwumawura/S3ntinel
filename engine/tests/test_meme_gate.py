@@ -130,6 +130,48 @@ class TestGatePhases(unittest.TestCase):
         self.assertEqual(report["counters"]["closes_with_pnl"], 1)
         self.assertEqual(report["expectancy"]["total_pnl_usd"], 1.0)
 
+    def test_season_stamped_open_never_starts_epoch(self):
+        # Hardening (reproduce-first): the journal auto-stamps
+        # season=true during a Training Season, dashboard opens
+        # included. Excluded-lane rows must not start the clock or
+        # credit gate days (the counting window already excludes
+        # them; the epoch search must match).
+        season_open = _token_open(20)
+        season_open["season"] = True
+        entries = [season_open, _token_open(10)]  # real epoch 10d ago
+        report = build_meme_gate_report(entries, now=NOW)
+        self.assertEqual(report["days_since_epoch"], 10.0)
+        self.assertEqual(report["counters"]["paper_trades_opened"], 1)
+        # Season-only history: clock never started at all.
+        report2 = build_meme_gate_report([season_open], now=NOW)
+        self.assertEqual(report2["phase"], "NOT_STARTED")
+        self.assertIsNone(report2["epoch"])
+
+    def test_approval_granted_before_open_satisfies_checklist(self):
+        # Real flow: MEME_APPROVAL_GRANTED precedes the token open
+        # (pre-epoch by minutes). One complete flow must satisfy the
+        # checklist item — the counted open proves grant+consume.
+        entries = [
+            _entry("MEME_APPROVAL_GRANTED", 3.002),
+            _token_open(3),
+        ]
+        report = build_meme_gate_report(entries, now=NOW)
+        self.assertTrue(report["checklist"]["approval_flow_exercised"])
+        self.assertEqual(report["counters"]["paper_trades_opened"], 1)
+
+    def test_nonfinite_pnl_never_counts(self):
+        # Strict journal discipline: inf/nan PnL rows are corrupt,
+        # excluded from expectancy like missing PnL — never counted
+        # toward the 50 or allowed to fake positive expectancy.
+        entries = [_token_open(10)]
+        entries += [_exit(1, float("inf")) for _ in range(50)]
+        entries += [_exit(1, float("nan")) for _ in range(5)]
+        report = build_meme_gate_report(entries, now=NOW)
+        self.assertEqual(report["counters"]["closes_with_pnl"], 0)
+        self.assertEqual(report["counters"]["closes_without_pnl"], 55)
+        self.assertFalse(report["criteria"]["expectancy_ok"])
+        self.assertFalse(report["checklist"]["exit_pnl_recorded"])
+
     def test_unparseable_timestamps_excluded_not_fatal(self):
         entries = [_token_open(10), {"timestamp": "not-a-date", "event": "MOONBAG_EXITED", "data": {"net_profit_usd": 5.0}}]
         report = build_meme_gate_report(entries, now=NOW)

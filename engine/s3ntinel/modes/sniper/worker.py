@@ -233,8 +233,40 @@ def _telegram_ok(dispatcher, text: str, keyboard: dict) -> bool:
         return False
 
 
+_WASH_JOURNALED: set[str] = set()
+
+
+def _journal_wash_flag(gem) -> None:
+    """F1 wash incidence -> durable journal evidence, once per token
+    per process (a restart may re-journal a token once; the evidence
+    section counts distinct tokens primarily). Without this the
+    wash flag lived only on transient scan reports and its evidence
+    section could never score. Fail-soft via the caller."""
+    if getattr(gem, "wash_suspect", None) is not True:
+        return
+    address = str(getattr(gem, "address", "") or "")
+    if not address or address in _WASH_JOURNALED:
+        return
+    from s3ntinel.execution.journal import ExecutionJournal
+    ExecutionJournal().log("WASH_SUSPECT", {
+        "address": address,
+        "symbol": getattr(gem, "symbol", None),
+        "wash_suspect": True,
+        "volume_liq_ratio_24h": getattr(gem, "volume_liq_ratio_24h", None),
+        "buys_1h": getattr(gem, "buys_1h", None),
+        "sells_1h": getattr(gem, "sells_1h", None),
+        "volume_24h_usd": getattr(gem, "volume_24h_usd", None),
+        "liquidity_usd": getattr(gem, "liquidity_usd", None),
+    })
+    _WASH_JOURNALED.add(address)
+
+
 def _persist_audit(neon, gem, execution_mode: str) -> bool:
     """Persist the audit row to Neon when configured (checked, audit B2)."""
+    try:
+        _journal_wash_flag(gem)
+    except Exception:
+        pass  # journaling wash evidence must never break auditing
     if neon is None or not getattr(neon, "is_configured", False):
         return True
     return bool(neon.record_token_audit(
@@ -1269,6 +1301,39 @@ def run_continuous_meme_worker(
                         print(f"[worker sync] journal archived {_jsynced} new row(s) to Neon.")
                 except Exception as jsync_err:
                     print(f"[worker sync error] journal: {type(jsync_err).__name__}: {jsync_err}")
+                # Reporter daily digest (§12): journaled once per
+                # UTC day from the sync cycle (deduped by journal
+                # scan, so restarts within a day never re-post).
+                _dentries = None  # tasks block must not NameError if the read fails
+                try:
+                    from s3ntinel.brain.digest import journal_daily_digest
+                    from s3ntinel.brain.provider import get_llm_provider
+                    from s3ntinel.modes.sniper.gate import read_journal_entries
+                    _dentries, _dcorrupt = read_journal_entries()
+                    _digest = journal_daily_digest(_dentries, get_llm_provider())
+                    if _digest.get("journaled"):
+                        print(f"[worker] daily digest journaled for {_digest.get('date')}.")
+                except Exception as digest_err:
+                    print(f"[worker sync error] daily digest: {type(digest_err).__name__}: {digest_err}")
+                # Sidecar agent tasks (§12 #7): ensure today's
+                # Strategist mining is queued, then run due jobs
+                # (bounded, persisted, audited per transition).
+                # Jobs need journal facts: skip execution (still
+                # enqueue today's mining) when the read failed,
+                # rather than running roles over an empty journal.
+                try:
+                    from s3ntinel.brain.tasks import (
+                        ensure_daily_strategist,
+                        run_due_tasks,
+                    )
+                    ensure_daily_strategist()
+                    _ran = (run_due_tasks(_dentries, get_llm_provider())
+                            if _dentries is not None else [])
+                    if _ran:
+                        print("[worker] agent tasks executed: " + ", ".join(
+                            f"{j.get('kind')}:{j.get('status')}" for j in _ran) + ".")
+                except Exception as task_err:
+                    print(f"[worker sync error] agent tasks: {type(task_err).__name__}: {task_err}")
                 next_sync_at = now_epoch + sync_interval
 
             # Hunt safe tokens scoring <= 25 risk (>= 75% Safety)

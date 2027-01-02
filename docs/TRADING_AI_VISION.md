@@ -2150,3 +2150,69 @@ fetch evidence-review (pattern-consistent; server journal reads
 are EOF tail-reads); CORS `*` remains safe because the token gate
 is now actually enforced; `/health` stays public by design (no
 secrets in payload) as Render's health check requires it.
+
+### Build-all batch: the full §12 remainder, UI-live (2027-01-01)
+
+Owner directive after the #72 smoke test: "build and harden all."
+Every item below shipped with tests AND a dashboard surface (the
+anti-half-baked rule from the PR #72 grievance) — nothing in this
+batch is API-only decoration. Live trading remains locked;
+nothing here enlarges LLM authority (numbers code-written,
+narration advisory, Mock abstains, enforcement owner-gated).
+
+- **Wash-suspect journaling (#1 evidence):** the worker journals
+  `WASH_SUSPECT` once per token per process; the evidence-review
+  wash section aggregates distinct flagged tokens. Still
+  `INSUFFICIENT_EVIDENCE` verdict — journaling is incidence, not
+  enforcement.
+- **Calibration scorecard (#6):** `brain/calibration.py` pairs
+  symbol-carrying APPROVE BRAIN_REVIEW rows FIFO with later
+  closes; buckets + gap; scored only at ≥30 paired outcomes.
+  UI tile in the Agentic panel.
+- **Cited case memory (#2):** `execution/case_memory.py` —
+  similar setups with outcomes, cited by `symbol@closed_at`;
+  reflection postmortems carry a "Similar past" line; queryable
+  at `/api/agentic/cases`.
+- **Safety boundary (#10):** `brain/safety.py` — untrusted-text
+  sanitisation (delimiter-forgery + role-marker stripping;
+  payload survives as delimited DATA by design) wired into the
+  Reviewer bundle, plus `S3NTINEL_DISABLE_ROLES` per-role kill
+  switches (reviewer/reflector/reporter/strategist abstain).
+- **Typed tool registry (#3):** `brain/tools.py` — host-run
+  tools (journal_stats, reflection_summary, case_memory,
+  calibration, shadow_evaluation) with validated envelopes;
+  catalog in the S0 inventory + panel.
+- **Strategist miner (#4):** `brain/strategist.py` — LLM
+  proposes ≤3 hypotheses/run over typed facts; numbers pinned
+  via the S4 validators; detector coerced to the known registry;
+  deduped; stored `proposed`. Owner adopt → ledger hypothesis
+  (actor-stamped), reject → dropped. Nothing self-applies.
+  Panel card with Adopt/Reject.
+- **Sidecar task queue (#7):** `brain/tasks.py` — durable jobs
+  (strategist_mine, daily_digest) executed by the worker sync
+  cycle, never inline in handlers/ticks; idempotent enqueue;
+  crash-stuck `running` resets with attempts cap; every
+  transition persisted. Daily strategist mining auto-queued.
+  Queue tile + `/api/agentic/tasks` GET/POST.
+- **Reporter daily digest:** `brain/digest.py` — deterministic
+  A2 numbers + pinned S4 narration, one `DAILY_DIGEST` journal
+  row per UTC day (dedupe by journal scan), worker-triggered.
+  Digest tile in the Agentic panel.
+- **S2 advisory display:** `/api/status` joins the latest
+  validator-sound shadow verdict onto the pending Co-Pilot
+  signal, shown on Copilot cards labelled display-only/not
+  enforced. `S3NTINEL_S2_ADVISORY=0` opts out. Enforcement
+  remains S3 evidence/owner-gated; no gate reads the field.
+- **Wider meme perception (#1):** presence fields from the same
+  DexScreener payload (social-link count, website, image,
+  boost, labels) + activity acceleration — evidence only,
+  proven never scored (risk_score identical with/without).
+  Link URLs counted, never fetched. Mention-velocity and
+  creator-history need new sources: probe-gated, not wired.
+- **Eval harness/S5 (#9):** `brain/evalharness.py` — per-role
+  scorecard (existing evaluators unified) with evidence-floor
+  gates + named blockers, and a labelled replay set
+  (BRAIN_REVIEW→close cases). "Promotable" = floor met,
+  advisory only. Scorecard block in the Agentic panel.
+  Stated limit: bundles aren't journaled, so prompts can't be
+  re-run offline yet.

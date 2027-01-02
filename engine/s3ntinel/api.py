@@ -226,6 +226,76 @@ def _mode_echo() -> dict:
     }
 
 
+def _s2_advisory_enabled() -> bool:
+    """S2 advisory display (§12): shadow Reviewer verdicts shown on
+    Co-Pilot cards. Display only -- enforcement stays S3-gated and
+    nothing reads this to allow/block/size. Default ON
+    (owner-directed build-all, 2027-01-01); opt out with
+    S3NTINEL_S2_ADVISORY=0."""
+    return str(os.getenv("S3NTINEL_S2_ADVISORY", "1")).strip() != "0"
+
+
+def _pending_signal_since(pending: dict) -> float:
+    """Lower-bound epoch for the shadow join, parsed from the
+    pending signal id (SIG-YYYYMMDD-HHMM, UTC) minus tolerance.
+    Falls back to 24h ago when the id is unparseable."""
+    m = re.match(r"SIG-(\d{8})-(\d{4})", str(pending.get("id") or ""))
+    if m:
+        try:
+            dt = datetime.strptime(
+                m.group(1) + m.group(2), "%Y%m%d%H%M").replace(
+                tzinfo=timezone.utc)
+            return dt.timestamp() - 300
+        except Exception:
+            pass
+    return datetime.now(timezone.utc).timestamp() - 86400
+
+
+def _shadow_review_for_pending(pending: dict) -> dict | None:
+    """Latest validator-sound REVIEWER_SHADOW row for the pending
+    symbol at/after the signal's creation (S2 advisory join)."""
+    symbol = str(pending.get("symbol") or "")
+    if not symbol:
+        return None
+    from s3ntinel.modes.sniper.gate import read_journal_entries
+    entries, _corrupt = read_journal_entries(max_lines=2000)
+    since = _pending_signal_since(pending)
+    best: dict | None = None
+    best_ts: float | None = None
+    for e in entries:
+        if not isinstance(e, dict) or e.get("event") != "REVIEWER_SHADOW":
+            continue
+        data = e.get("data") or {}
+        if not isinstance(data, dict):
+            continue
+        if str(data.get("symbol") or "") != symbol:
+            continue
+        if data.get("validator_ok") is not True:
+            continue
+        if str(data.get("reviewer_decision") or "").upper() not in ("APPROVE", "VETO"):
+            continue
+        try:
+            ts = datetime.fromisoformat(
+                str(e.get("timestamp") or "").replace("Z", "+00:00")).timestamp()
+        except Exception:
+            continue
+        if ts < since:
+            continue
+        if best_ts is None or ts >= best_ts:
+            best, best_ts = data, ts
+    if best is None:
+        return None
+    return {
+        "decision": str(best.get("reviewer_decision") or "").upper(),
+        "confidence": best.get("reviewer_confidence"),
+        "rationale": str(best.get("reviewer_rationale") or "")[:200],
+        "regime": best.get("regime"),
+        "provider": best.get("provider"),
+        "validator_ok": True,
+        "advisory": True,
+    }
+
+
 def get_engine_state() -> dict:
     if STATE_FILE.exists():
         try:
@@ -722,6 +792,21 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                 payload["majors_tick"] = get_tick_status()
             except Exception:
                 payload["majors_tick"] = {"available": False}
+            # S2 advisory (§12): attach the shadow Reviewer's verdict
+            # to the pending signal for display. Advisory only --
+            # never persisted into state, never read by any gate.
+            if isinstance(payload.get("pending_signal"), dict) \
+                    and _s2_advisory_enabled():
+                try:
+                    _shadow = _shadow_review_for_pending(
+                        payload["pending_signal"])
+                except Exception:
+                    _shadow = None
+                if _shadow:
+                    payload["pending_signal"] = {
+                        **payload["pending_signal"],
+                        "shadow_review": _shadow,
+                    }
             try:
                 # Live listing-watch block (the dashboard's Listing
                 # page + Copilot briefing read it from THIS payload).
@@ -889,6 +974,135 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                 self.wfile.write(json.dumps({
                     "available": True,
                     "inventory": build_inventory(),
+                    **_mode_echo(),
+                }).encode("utf-8"))
+            except Exception as e:
+                self._set_headers(200)
+                self.wfile.write(json.dumps(
+                    {"available": False, "error_type": type(e).__name__}).encode("utf-8"))
+
+        elif self.path == "/api/agentic/calibration":
+            # Fused-brain calibration scorecard (§12 #6): stated
+            # confidence vs realised outcomes over BRAIN_REVIEW rows.
+            # Fail-soft envelope like the inventory.
+            try:
+                from s3ntinel.brain.calibration import build_calibration
+                from s3ntinel.modes.sniper.gate import read_journal_entries
+                _entries, _corrupt = read_journal_entries()
+                self._set_headers(200)
+                self.wfile.write(json.dumps({
+                    "available": True,
+                    "calibration": build_calibration(_entries),
+                    **_mode_echo(),
+                }).encode("utf-8"))
+            except Exception as e:
+                self._set_headers(200)
+                self.wfile.write(json.dumps(
+                    {"available": False, "error_type": type(e).__name__}).encode("utf-8"))
+
+        elif self.path == "/api/agentic/strategist/proposals":
+            # Strategist proposals for owner adopt/reject (§12 #4).
+            # Fail-soft envelope like the other agentic reads.
+            try:
+                from s3ntinel.brain.strategist import list_proposals
+                self._set_headers(200)
+                self.wfile.write(json.dumps({
+                    "available": True,
+                    "proposals": list_proposals(),
+                    **_mode_echo(),
+                }).encode("utf-8"))
+            except Exception as e:
+                self._set_headers(200)
+                self.wfile.write(json.dumps(
+                    {"available": False, "error_type": type(e).__name__}).encode("utf-8"))
+
+        elif urlparse(self.path).path == "/api/agentic/cases":
+            # Cited case memory (§12 #2): similar past setups and
+            # their outcomes, queryable by symbol/side/exit/outcome.
+            # Fail-soft envelope like the other agentic reads.
+            try:
+                from s3ntinel.execution.case_memory import find_similar_cases
+                from s3ntinel.modes.sniper.gate import read_journal_entries
+                _qs = parse_qs(urlparse(self.path).query)
+                def _one(key):
+                    vals = _qs.get(key) or []
+                    return vals[0] if vals else None
+                try:
+                    _limit = int(_one("limit") or 5)
+                except (TypeError, ValueError):
+                    _limit = 5
+                _entries, _corrupt = read_journal_entries()
+                self._set_headers(200)
+                self.wfile.write(json.dumps({
+                    "available": True,
+                    "cases": find_similar_cases(
+                        _entries, symbol=_one("symbol"), side=_one("side"),
+                        exit_reason=_one("exit_reason"),
+                        outcome=_one("outcome"),
+                        limit=max(0, min(20, _limit))),
+                    **_mode_echo(),
+                }).encode("utf-8"))
+            except Exception as e:
+                self._set_headers(200)
+                self.wfile.write(json.dumps(
+                    {"available": False, "error_type": type(e).__name__}).encode("utf-8"))
+
+        elif self.path == "/api/agentic/digest":
+            # Latest Reporter daily digest (journaled DAILY_DIGEST
+            # row; §12). Fail-soft envelope like other agentic reads.
+            try:
+                from s3ntinel.brain.digest import latest_digest
+                from s3ntinel.modes.sniper.gate import read_journal_entries
+                _entries, _corrupt = read_journal_entries()
+                self._set_headers(200)
+                self.wfile.write(json.dumps({
+                    "available": True,
+                    "digest": latest_digest(_entries),
+                    **_mode_echo(),
+                }).encode("utf-8"))
+            except Exception as e:
+                self._set_headers(200)
+                self.wfile.write(json.dumps(
+                    {"available": False, "error_type": type(e).__name__}).encode("utf-8"))
+
+        elif self.path == "/api/agentic/tasks":
+            # Sidecar agent task queue (§12 #7): durable job records
+            # (the audit trail). Fail-soft envelope like other reads.
+            try:
+                from s3ntinel.brain.tasks import list_jobs
+                self._set_headers(200)
+                self.wfile.write(json.dumps({
+                    "available": True,
+                    "tasks": list_jobs(),
+                    **_mode_echo(),
+                }).encode("utf-8"))
+            except Exception as e:
+                self._set_headers(200)
+                self.wfile.write(json.dumps(
+                    {"available": False, "error_type": type(e).__name__}).encode("utf-8"))
+
+        elif self.path == "/api/agentic/eval":
+            # Eval harness scorecard (S5, §12 #9): per-role evidence
+            # gates + replay-set summary. Advisory reporting only --
+            # promotable never auto-promotes. Fail-soft envelope.
+            try:
+                from s3ntinel.brain.evalharness import build_eval_scorecard
+                from s3ntinel.modes.sniper.gate import read_journal_entries
+                _entries, _corrupt = read_journal_entries()
+                try:
+                    from s3ntinel.brain.strategist import list_proposals
+                    _proposals = list_proposals()
+                except Exception:
+                    _proposals = None
+                try:
+                    from s3ntinel.brain.tasks import list_jobs
+                    _tasks = list_jobs()
+                except Exception:
+                    _tasks = None
+                self._set_headers(200)
+                self.wfile.write(json.dumps({
+                    "available": True,
+                    "eval": build_eval_scorecard(_entries, _proposals, _tasks),
                     **_mode_echo(),
                 }).encode("utf-8"))
             except Exception as e:
@@ -1927,6 +2141,65 @@ class S3ntinelAPIHandler(BaseHTTPRequestHandler):
                     return
                 self._set_headers(200)
                 self.wfile.write(json.dumps({"status": "success", "hypothesis": _hyp, **_mode_echo()}).encode("utf-8"))
+
+        elif self.path == "/api/agentic/strategist/transition":
+            # Strategist proposal decision (§12 #4): adopt creates
+            # the ledger hypothesis (actor-stamped); reject drops
+            # it. Nothing self-applies -- the owner decides here.
+            _length = _clamped_content_length(self.headers)
+            try:
+                _body = json.loads(self.rfile.read(_length).decode("utf-8")) if _length > 0 else {}
+            except Exception:
+                self._set_headers(400)
+                self.wfile.write(json.dumps({"status": "error", "error": "invalid_json", **_mode_echo()}).encode("utf-8"))
+                return
+            if not isinstance(_body, dict):
+                _body = {}
+            with _STATE_MUTATION_LOCK:
+                try:
+                    from s3ntinel.brain.strategist import transition_proposal
+                    _proposal = transition_proposal(
+                        str(_body.get("id") or ""), str(_body.get("action") or ""))
+                except ValueError as ve:
+                    self._set_headers(409)
+                    self.wfile.write(json.dumps({"status": "error", "error": str(ve), **_mode_echo()}).encode("utf-8"))
+                    return
+                except Exception as e:
+                    self._set_headers(500)
+                    self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+                    return
+                self._set_headers(200)
+                self.wfile.write(json.dumps({"status": "success", "proposal": _proposal, **_mode_echo()}).encode("utf-8"))
+
+        elif self.path == "/api/agentic/tasks":
+            # Enqueue a sidecar agent job (§12 #7). The worker runs
+            # it on its sync cycle; enqueue itself never executes
+            # LLM work inline. Refusals are 409 machine reasons.
+            _length = _clamped_content_length(self.headers)
+            try:
+                _body = json.loads(self.rfile.read(_length).decode("utf-8")) if _length > 0 else {}
+            except Exception:
+                self._set_headers(400)
+                self.wfile.write(json.dumps({"status": "error", "error": "invalid_json", **_mode_echo()}).encode("utf-8"))
+                return
+            if not isinstance(_body, dict):
+                _body = {}
+            try:
+                from s3ntinel.brain.tasks import enqueue as _enqueue_task
+                _job = _enqueue_task(
+                    str(_body.get("kind") or ""),
+                    payload=_body.get("payload"),
+                    dedupe_key=_body.get("dedupe_key"))
+            except ValueError as ve:
+                self._set_headers(409)
+                self.wfile.write(json.dumps({"status": "error", "error": str(ve), **_mode_echo()}).encode("utf-8"))
+                return
+            except Exception as e:
+                self._set_headers(500)
+                self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+                return
+            self._set_headers(200)
+            self.wfile.write(json.dumps({"status": "success", "task": _job, **_mode_echo()}).encode("utf-8"))
 
         elif self.path == "/api/copilot/instruct":
             # Phase B1 two-way Copilot (TRADING_AI_VISION §1): human-
