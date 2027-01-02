@@ -22,10 +22,15 @@ M3 haircut accounting). Earlier journal history (e.g. the Dec-2026
 manual test entries with pre-haircut accounting) never starts or feeds
 the gate — counting it would flatter expectancy with stale accounting.
 The epoch derivation is printed in every report (`epoch_source`).
+Excluded-lane rows (season/shadow/futures stamps — the journal
+auto-stamps season on every row during a Training Season) neither
+start the epoch nor count in the window: one exclusion rule for
+both, so excluded time can never credit gate days.
 """
 from __future__ import annotations
 
 import json
+import math
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -53,7 +58,8 @@ def _parse_ts(value: Any) -> float | None:
     if isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
-        return float(value)
+        f = float(value)
+        return f if math.isfinite(f) else None
     if isinstance(value, str) and value:
         try:
             return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
@@ -63,7 +69,10 @@ def _parse_ts(value: Any) -> float | None:
 
 
 def _is_number(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    # Finite only (strict journal discipline): an inf/nan PnL from a
+    # corrupt row must never enter expectancy or flatter the gate.
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and math.isfinite(float(value)))
 
 
 def _mean(xs: list[float]) -> float:
@@ -87,8 +96,15 @@ def build_meme_gate_report(entries: list[dict[str, Any]], *, now: float | None =
         stamped.append((ts, entry))
     stamped.sort(key=lambda item: item[0])
 
+    # Epoch rows obey the SAME exclusions as the counting window
+    # below: the journal auto-stamps season=true on every row during
+    # a Training Season (including dashboard opens), and excluded-lane
+    # evidence must neither start the clock nor credit gate days.
     epoch_ts: float | None = None
     for ts, entry in stamped:
+        if entry.get("season") or entry.get("shadow_sleeve") \
+                or entry.get("futures_paper"):
+            continue
         if entry.get("event") == "MOONBAG_SNIPE_OPENED":
             if (entry.get("data") or {}).get("approval_source") == "USER_APPROVAL_TOKEN":
                 epoch_ts = ts
@@ -169,7 +185,11 @@ def build_meme_gate_report(entries: list[dict[str, Any]], *, now: float | None =
     gate_days = max(0.0, days_since_epoch - SHAKEDOWN_DAYS) if shakedown_complete else 0.0
 
     checklist = {
-        "approval_flow_exercised": approvals >= 1 and opens >= 1,
+        # A counted open is itself proof of the full flow: execute
+        # burns a single-use token minted by MEME_APPROVAL_GRANTED,
+        # which is journaled BEFORE the open (pre-epoch) and so is
+        # outside the counting window by construction.
+        "approval_flow_exercised": opens >= 1,
         "moonbag_2x_sale_fired": half_sales >= 1,
         "exit_management_exercised": len(exits) >= 1,
         # Every recorded exit carries a numeric PnL (fails if any close
