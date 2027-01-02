@@ -257,19 +257,45 @@ def probe_venue(venue: str, timeout: float = 10.0) -> dict[str, Any]:
 
 
 _DELIST_WORDS = ("delist", "will remove", "ceasing", "suspend trading", "discontinue")
-_LIST_WORDS = ("will list", "to list", "listing", "lists ", "now available", "will be listed")
+# Kind is decided on the TITLE (plus short venue metadata in excerpt,
+# e.g. Bitget's annType strings). The previous implementation matched
+# words like "now available"/"listing" anywhere in title+excerpt —
+# help-article bodies contain those words constantly, so OKX support
+# articles ("How to use Spot DCA bots…") classified as listings and
+# flooded the journal (owner screenshot, 2027-01-02). Title-only list
+# patterns keep real announcements ("will list", "listing of X",
+# "now available for trading") while prose can't flip a title.
+_LIST_TITLE_RE = re.compile(
+    r"\b(will\s+list|to\s+list|listing|lists|listed|will\s+be\s+listed)\b"
+    r"|\bnow\s+available\s+for\s+trading\b", re.IGNORECASE)
+# Tutorial/help titles are never listing announcements, whatever
+# words the body contains.
+_HELP_TITLE_RE = re.compile(
+    r"^\s*how\b|\bhow\s+to\b|\btutorial\b|\bbeginner'?s\s+guide\b", re.IGNORECASE)
+
+
+def _short_meta(excerpt: str) -> str:
+    """Venue metadata strings (Bitget annType/annSubType) are short;
+    article-body excerpts are long prose. Only short excerpts count
+    as metadata for kind routing."""
+    text = str(excerpt or "")
+    return text.lower() if len(text) <= 80 else ""
 
 
 def classify_kind(title: str, excerpt: str = "") -> str:
     """list | delist | other — copy-trading notices first (they are
-    enablements for already-listed tokens, not listings), then delist
-    (safety bias), then list."""
-    text = f"{title} {excerpt}".lower()
-    if "copy trade" in text or "copy_trading" in text:
+    enablements for already-listed tokens, not listings), then the
+    tutorial/help guard, then delist (safety bias), then list.
+    Decisions use the title plus short venue metadata only."""
+    title_l = str(title or "").lower()
+    meta = _short_meta(excerpt)
+    if "copy trade" in title_l or "copy_trading" in title_l or "copy_trading" in meta:
         return "other"
-    if any(w in text for w in _DELIST_WORDS):
+    if _HELP_TITLE_RE.search(title_l):
+        return "other"
+    if any(w in title_l for w in _DELIST_WORDS) or "delist" in meta:
         return "delist"
-    if any(w in text for w in _LIST_WORDS):
+    if _LIST_TITLE_RE.search(title_l):
         return "list"
     return "other"
 

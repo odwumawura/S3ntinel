@@ -103,8 +103,17 @@ const EVENT_LABELS = {
   LEARNING_TOGGLED: 'Learning lab toggled',
 };
 
-export const eventLabel = (e) =>
-  EVENT_LABELS[e] || cap(String(e || '').replace(/_/g, ' ').toLowerCase());
+export const eventLabel = (e, data) => {
+  // Kind-aware for listing detections: historical journal rows include
+  // "other" announcements (help articles) journaled before the watcher
+  // gated journaling to list/delist — label them honestly, never as
+  // "new listing".
+  if (e === 'LISTING_CANDIDATE_DETECTED') {
+    if (data?.kind === 'delist') return 'Delisting announcement detected';
+    if (data?.kind === 'other') return 'Announcement (not a listing)';
+  }
+  return EVENT_LABELS[e] || cap(String(e || '').replace(/_/g, ' ').toLowerCase());
+};
 
 export const EVENT_GROUPS = {
   Decisions: ['SIGNAL_DISMISSED', 'SIGNAL_EXPIRED', 'AUTO_EXEC_REFUSED_MODE',

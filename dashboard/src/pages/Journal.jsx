@@ -223,7 +223,7 @@ export default function JournalPage({ U, lastSync, now, onRefresh, refreshAll, n
 
   function exportMd() {
     const lines = (U.journal || []).map(j =>
-      `- ${dateTimeOf(j.timestamp)} [${eventGroup(j.event)}] ${eventLabel(j.event)}${rowDetail(j) ? ` — ${rowDetail(j)}` : ''} (${j.event})`);
+      `- ${dateTimeOf(j.timestamp)} [${eventGroup(j.event)}] ${eventLabel(j.event, j.data)}${rowDetail(j) ? ` — ${rowDetail(j)}` : ''} (${j.event})`);
     const md = `# S3ntinel journal — exported ${new Date(now).toUTCString()}\n\n` +
       (hist
         ? `Closed trades (all modes): ${hist.total_trades} · Total PnL (all modes): ${signedMoney(hist.total_net_pnl_usd)} · Expectancy/trade (majors): ${s.closed_trades ? signedMoney(s.expectancy_usd) : '—'}\n\n`
@@ -367,7 +367,7 @@ export default function JournalPage({ U, lastSync, now, onRefresh, refreshAll, n
                 <span className="text-xs text-slate-500 num w-10 shrink-0 pt-0.5">{timeOfDay(j.timestamp)}</span>
                 <span className={`text-[10px] font-extrabold uppercase tracking-wider w-16 shrink-0 pt-0.5 ${TAG_CLS[grp]}`}>{grp}</span>
                 <span className="flex-1 min-w-0 text-sm text-slate-200 leading-relaxed">
-                  {eventLabel(j.event)}
+                  {eventLabel(j.event, j.data)}
                   {detail && <span className="text-slate-400 num"> · {detail}</span>}
                 </span>
               </div>

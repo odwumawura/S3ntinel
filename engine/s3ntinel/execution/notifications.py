@@ -92,8 +92,15 @@ def _approval_granted(d: dict):
 
 
 def _listing_detected(d: dict):
+    # Kind-aware (hardening 2027-01-02): rows journaled before the
+    # watcher gated journaling to list/delist kinds include "other"
+    # announcements (help articles) that must not render as listings.
+    kind = str(d.get("kind") or "list").lower()
+    if kind == "other":
+        return None
     sym = d.get("symbol") or "candidate"
-    return (f"New listing detected — {sym}",
+    verb = "Delisting detected" if kind == "delist" else "New listing detected"
+    return (f"{verb} — {sym}",
             f"{str(d.get('venue', '?')).capitalize()}: {str(d.get('title', ''))[:90]}",
             "listing")
 
@@ -209,7 +216,10 @@ def build_notifications(entries: list, read_ids: set, limit: int = 30) -> list[d
         builder = BUILDERS.get(entry.get("event") or "")
         if builder is None:
             continue
-        title, body, page = builder(entry.get("data") or {})
+        built = builder(entry.get("data") or {})
+        if built is None:
+            continue  # builder opted out (e.g. non-listing "other" rows)
+        title, body, page = built
         nid = notification_id(entry, idx)
         out.append({
             "id": nid,
