@@ -851,6 +851,17 @@ each still needs its own probe/gate before influencing signals):
 10. **Safety boundary.** Prompt-injection defence for untrusted
     news/social text (data, never instructions), fail-closed
     fallbacks per role, per-role kill switches, BYOK secrets law.
+11. **Listing paper-state durability (added 2027-01-02, PR #75
+    hardening).** PaperTracker positions (`listing_paper.json`) and
+    the candidate log live on ephemeral disk; deploys reset listing
+    paper state/report even though enter/exit/detect rows are
+    journaled (and the journal is Neon-restored). Build: rebuild
+    tracker positions by replaying `LISTING_PAPER_ENTERED` /
+    `LISTING_EXITED` / `LISTING_DETECTED` journal rows when the
+    state file is missing/empty (idempotent, fail-closed on
+    conflict), and consider Neon-backed candidate-log restore.
+    PR #75's journal-seeded seen-set stops re-detection bursts;
+    position continuity across deploys still needs this slice.
 
 Explicitly not goals: LLM position sizing or execution, rules
 changing without owner adoption (§2.10), or autonomy granted on
@@ -2216,3 +2227,23 @@ narration advisory, Mock abstains, enforcement owner-gated).
   advisory only. Scorecard block in the Agentic panel.
   Stated limit: bundles aren't journaled, so prompts can't be
   re-run offline yet.
+
+### Listing watcher crying-wolf fix (2027-01-02, PR #75)
+
+Owner screenshot: Journal flooded at the 00:18 deploy minute with
+"New listing announcement detected" for OKX help articles ("How to
+use Spot DCA bots on OKX", "How Deposit Bonuses work…"). Three
+compounding defects, each reproduced before fixing: (1) the
+classifier matched article-body prose ("now available", "listing")
+— all 11 screenshot titles probed as `list` with a help-body
+excerpt, `other` by title; kind is now decided on the title plus
+short venue metadata, with a tutorial-title guard. (2) Every unseen
+announcement was journaled as a listing detection regardless of
+kind — journal/notifications now fire only for `list`/`delist`;
+`other` stays in the candidate log, historical flood rows are
+suppressed honestly by the notification builder and relabelled in
+the Journal UI. (3) The seen-set lived only in the ephemeral
+candidate log, so every deploy re-detected the whole feed page —
+the watcher now seeds seen ids from the journal (Neon-restored).
+Recorded as backlog #11: listing paper positions are still
+ephemeral across deploys and need journal-replay recovery.

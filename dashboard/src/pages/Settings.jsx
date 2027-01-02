@@ -59,7 +59,7 @@ export default function SettingsPage({ U, mode, setModeRequest, toggleTypesReque
       setTokenMsg({ ok: false, text: 'Nothing to save — paste the token first. (Your saved device token is untouched.)' });
       return;
     }
-    const clean = setStoredApiToken(tokenInput);
+    setStoredApiToken(tokenInput);
     setTokenInput('');
     setTokenEpoch((n) => n + 1);
     setTokenBusy(true);

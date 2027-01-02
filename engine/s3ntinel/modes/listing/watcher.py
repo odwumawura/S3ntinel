@@ -211,6 +211,33 @@ def _audit_gate(report: Any, min_liquidity: float) -> tuple[bool, list[str]]:
     return (not reasons), reasons
 
 
+# Cache for journal-seeded seen ids: read once per process (the
+# journal tail-read is bounded but the watcher polls every ~30s).
+_JOURNAL_SEED_CACHE: set[str] | None = None
+
+
+def _journal_seen_ids() -> set[str]:
+    """Candidate ids already journaled as detections in a previous
+    process lifetime. The journal is the durable store (synced to
+    Neon, restored on deploy); the candidate log is not."""
+    global _JOURNAL_SEED_CACHE
+    if _JOURNAL_SEED_CACHE is not None:
+        return set(_JOURNAL_SEED_CACHE)
+    found: set[str] = set()
+    try:
+        from s3ntinel.modes.sniper.gate import read_journal_entries
+        entries, _corrupt = read_journal_entries()
+        for e in entries:
+            if isinstance(e, dict) and e.get("event") == "LISTING_CANDIDATE_DETECTED":
+                cid = (e.get("data") or {}).get("candidate_id")
+                if cid:
+                    found.add(str(cid))
+    except Exception:
+        found = set()  # seeding is best-effort; log seen still applies
+    _JOURNAL_SEED_CACHE = set(found)
+    return found
+
+
 def run_cycle(
     announce_fetch: Callable[..., Any] | None = None,
     pair_fetch: Callable[..., Any] | None = None,
@@ -222,6 +249,7 @@ def run_cycle(
     price_fetch: Callable[..., Any] | None = None,
     listed_fetch: Callable[..., Any] | None = None,
     kill_switch_active: bool | None = None,
+    seed_from_journal: bool = False,
 ) -> dict[str, Any]:
     """One shadow pass over all configured venues. Fail-closed per venue
     and per candidate; returns a counts summary (never raises)."""
@@ -241,6 +269,12 @@ def run_cycle(
     if _STATUS["started_at"] is None:
         _STATUS["started_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     seen = log.seen_ids()
+    if seed_from_journal:
+        # Durability: the candidate log file is ephemeral on Render
+        # (only the journal is restored from Neon), so a redeploy used
+        # to re-detect the whole feed page as "new" in one burst.
+        # Seed from journaled detections (cached once per process).
+        seen |= _journal_seen_ids()
     now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     now_epoch = time.time()
 
@@ -340,7 +374,14 @@ def run_cycle(
                 "contract": contract,
             }
             log.append({**base, "event": "DETECTED"})
-            journal_obj.log("LISTING_CANDIDATE_DETECTED", base)
+            # Journal (and therefore notifications/Journal UI) only
+            # for genuine listing-lane kinds. "other" announcements
+            # (help articles, maintenance, copy-trading enablements)
+            # stay in the candidate log — journaling them rendered as
+            # "New listing announcement detected" and flooded the
+            # Journal (owner screenshot, 2027-01-02).
+            if kind in ("list", "delist"):
+                journal_obj.log("LISTING_CANDIDATE_DETECTED", base)
             summary["detected"] += 1
 
             if kind != "list":
@@ -442,7 +483,7 @@ def run_listing_watch_loop(poll_interval_seconds: int | None = None,
     cycles = 0
     while True:
         try:
-            run_cycle()
+            run_cycle(seed_from_journal=True)
         except Exception as e:  # counts/type only, mirroring setup-page logging
             print(f"[listing-watch] cycle error ({type(e).__name__}); continuing")
         cycles += 1

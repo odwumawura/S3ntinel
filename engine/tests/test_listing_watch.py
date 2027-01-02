@@ -87,6 +87,29 @@ class TestParsers(unittest.TestCase):
         self.assertEqual(classify_kind("Binance Will Delist XYZ Token"), "delist")
         self.assertEqual(classify_kind("Scheduled System Maintenance"), "other")
 
+    def test_classify_help_articles_are_other(self):
+        # Owner screenshot (2027-01-02): OKX support/help articles were
+        # classified "list" because body prose contains "now available"
+        # / "listing". Kind must be decided on the title (+ short venue
+        # metadata), never article-body words.
+        help_body = ("This feature is now available. Learn how listing "
+                     "works and how lists are curated.")
+        for title in (
+            "How to take part in OKX's Season of Giving campaign",
+            "OKX to support ZIL crypto migration",
+            "How Deposit Bonuses work: from deposit to payout",
+            "How to use Spot DCA bots on OKX",
+            "How to use Recurring Buy Bots on OKX",
+            "How to start your crypto journey on OKX in Europe",
+            "How to buy your first Bitcoin on OKX in Europe",
+        ):
+            self.assertEqual(classify_kind(title, help_body), "other", title)
+            self.assertEqual(classify_kind(title), "other", title)
+        # Real announcements still classify by title.
+        self.assertEqual(classify_kind("OKX Will List FOO (FOO/USDT)", help_body), "list")
+        self.assertEqual(classify_kind("FOO/USDT Now Available for Trading"), "list")
+        self.assertEqual(classify_kind("Binance to delist ABC", help_body), "delist")
+
     def test_extract_symbol(self):
         self.assertEqual(extract_symbol("Binance Will List Bonk (BONK)"), "Bonk")
         self.assertEqual(extract_symbol("New listing: FOO/USDT pair"), "FOO")
@@ -219,6 +242,53 @@ class TestShadowCycle(unittest.TestCase):
         self.assertEqual(summary["ignored_kind"], 1)
         self.assertEqual([r["event"] for r in self.log.records()], ["DETECTED", "IGNORED_KIND"])
 
+    def test_other_kind_never_journaled(self):
+        # Hardening: "other" announcements (help articles) stay in the
+        # candidate log only — journaling them rendered in the Journal
+        # UI as "New listing announcement detected" (owner screenshot).
+        anns = [Announcement("okx", "help1", "How to use Spot DCA bots on OKX",
+                             excerpt="This feature is now available. Learn how listing works.")]
+        summary = run_cycle(
+            announce_fetch=lambda v: (anns, "https://example.test/x"),
+            pair_fetch=lambda q: (_ for _ in ()).throw(AssertionError("pair fetch called")),
+            audit=lambda m: _report(),
+            log=self.log, journal_obj=self.journal,
+            config={**self.cfg, "venues": ["okx"]})
+        self.assertEqual(summary["detected"], 1)
+        self.assertEqual(summary["ignored_kind"], 1)
+        self.assertEqual(self.journal.events, [])
+        self.assertEqual([r["event"] for r in self.log.records()],
+                         ["DETECTED", "IGNORED_KIND"])
+
+    def test_delist_is_journaled(self):
+        anns = [Announcement("binance", "d2", "Binance Will Delist Old (OLD)")]
+        run_cycle(
+            announce_fetch=lambda v: (anns, "https://example.test/x"),
+            pair_fetch=lambda q: (_ for _ in ()).throw(AssertionError("pair fetch called")),
+            audit=lambda m: _report(),
+            log=self.log, journal_obj=self.journal, config=self.cfg)
+        kinds = [d.get("kind") for e, d in self.journal.events
+                 if e == "LISTING_CANDIDATE_DETECTED"]
+        self.assertEqual(kinds, ["delist"])
+
+    def test_journal_seed_suppresses_restart_redetection(self):
+        # After a redeploy the candidate log is empty (ephemeral disk)
+        # but the journal is restored from Neon: ids already journaled
+        # in a previous lifetime must not be re-detected/re-journaled.
+        from s3ntinel.modes.listing import watcher as _watcher
+        anns = [Announcement("binance", "abc123", "Binance Will List Bonk (BONK)")]
+        with _mock.patch.object(_watcher, "_journal_seen_ids",
+                                return_value={"binance:abc123"}):
+            summary = run_cycle(
+                announce_fetch=lambda v: (anns, "https://example.test/x"),
+                pair_fetch=lambda q: [_pair("BONK", BONK_MINT, 800_000)],
+                audit=lambda m: _report(),
+                log=self.log, journal_obj=self.journal, config=self.cfg,
+                seed_from_journal=True)
+        self.assertEqual(summary["detected"], 0)
+        self.assertEqual(self.journal.events, [])
+        self.assertEqual(self.log.records(), [])
+
     def test_venue_failure_is_visible_and_writes_nothing(self):
         def bad_fetch(venue):
             raise RuntimeError("endpoint unverified")
@@ -294,6 +364,31 @@ class TestBitgetParser(unittest.TestCase):
         self.assertEqual(len(anns), 3)
         self.assertEqual(endpoint, _ann_mod.VENUE_ENDPOINTS["bitget"][1]["url"])
         self.assertEqual(mock_http.call_count, 2)
+
+class TestListingNotifications(unittest.TestCase):
+    def test_other_kind_rows_never_render_as_listing(self):
+        # Historical flood rows (kind=other help articles) already in
+        # the journal must not surface as "New listing detected".
+        from s3ntinel.execution.notifications import build_notifications
+
+        def row(kind, title):
+            return {"timestamp": "2027-01-02T00:18:00Z",
+                    "event": "LISTING_CANDIDATE_DETECTED",
+                    "data": {"kind": kind, "venue": "okx", "title": title,
+                             "symbol": "FOO", "candidate_id": f"okx:{title[:4]}"}}
+
+        entries = [
+            row("other", "How to use Spot DCA bots on OKX"),
+            row("list", "OKX Will List FOO (FOO/USDT)"),
+            row("delist", "OKX Will Delist BAR (BAR/USDT)"),
+        ]
+        notes = build_notifications(entries, set())
+        titles = [n["title"] for n in notes]
+        self.assertEqual(len(notes), 2)
+        self.assertTrue(any(t.startswith("New listing detected") for t in titles))
+        self.assertTrue(any(t.startswith("Delisting detected") for t in titles))
+        self.assertFalse(any("DCA" in t for t in titles))
+
 
 class TestCandidateLogHardening(unittest.TestCase):
     def test_records_tolerate_invalid_utf8(self):
