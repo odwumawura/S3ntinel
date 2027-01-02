@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import {
-  ArrowUpRight, Bot, Check, Database, Flame, Gauge, RefreshCw,
+  ArrowUpRight, Bot, Check, Database, Flame, Gauge, KeyRound, RefreshCw,
   Sparkles, TrendingUp, UserCheck, X,
 } from 'lucide-react';
-import { api, errText } from '../api';
+import { api, apiTokenSource, clearStoredApiToken, errText, setStoredApiToken, storedApiToken } from '../api';
 import { ago } from '../utils/format';
 import { ErrorNote, Toggle, btnGhost, card, chip, title } from '../components/ui';
 
@@ -46,6 +46,41 @@ export default function SettingsPage({ U, mode, setModeRequest, toggleTypesReque
   const [savedPresets, setSavedPresets] = useState(() => loadJson('s3ntinel.riskPresets', []));
   const [feed, setFeed] = useState({ phase: 'idle', data: null, error: null });
   const [season, setSeason] = useState({ phase: 'idle', data: null, error: null, busy: false });
+  /* Engine access token (F1): pasted once, kept in this browser's
+     localStorage only, tested against the engine on save. The full
+     value is never kept in state after saving — only a masked hint. */
+  const [tokenInput, setTokenInput] = useState('');
+  const [tokenBusy, setTokenBusy] = useState(false);
+  const [tokenMsg, setTokenMsg] = useState(null); // { ok: bool, text }
+  const [tokenEpoch, setTokenEpoch] = useState(0); // bump to re-read stored token
+
+  async function saveToken() {
+    if (!tokenInput.trim()) {
+      setTokenMsg({ ok: false, text: 'Nothing to save — paste the token first. (Your saved device token is untouched.)' });
+      return;
+    }
+    const clean = setStoredApiToken(tokenInput);
+    setTokenInput('');
+    setTokenEpoch((n) => n + 1);
+    setTokenBusy(true);
+    try {
+      await api.systemHealth();
+      setTokenMsg({ ok: true, text: 'Connected — the engine accepted this token.' });
+      refreshAll();
+    } catch (e) {
+      setTokenMsg({ ok: false, text: `Saved on this device, but the test failed: ${errText(e, 'engine unreachable or token refused.')} Fix the token or clear it below.` });
+    } finally {
+      setTokenBusy(false);
+    }
+  }
+
+  function clearToken() {
+    clearStoredApiToken();
+    setTokenInput('');
+    setTokenEpoch((n) => n + 1);
+    setTokenMsg({ ok: true, text: 'Device token cleared. ' + (apiTokenSource() === 'build' ? 'Falling back to the build-provided token.' : 'No token is being sent now.') });
+    refreshAll();
+  }
 
   const loadSeason = async () => {
     try {
@@ -145,7 +180,13 @@ export default function SettingsPage({ U, mode, setModeRequest, toggleTypesReque
     ['AI provider key', presence.llm_api_key],
     ['Telegram alerts', presence.telegram],
     ['Listing watcher switch', presence.listing_watch_enabled],
+    ['Engine API token (server-side)', presence.api_token_configured],
   ];
+
+  // Re-read on tokenEpoch bumps (save/clear) so the status chip and
+  // masked hint always reflect storage, never the (cleared) input.
+  const deviceToken = tokenEpoch >= 0 ? storedApiToken() : '';
+  const tokenSource = deviceToken ? 'device' : apiTokenSource();
 
   return (
     <div className="space-y-6 max-w-6xl mx-auto">
@@ -164,6 +205,63 @@ export default function SettingsPage({ U, mode, setModeRequest, toggleTypesReque
           Engine unreachable — changes are paused. The values below are the last ones the engine reported.
         </p>
       )}
+
+      <section className={card} aria-label="Engine access token">
+        <h2 className={title}><KeyRound className="w-4 h-4 inline-block mr-1.5 -mt-0.5 text-cyan-300" /> Engine access token</h2>
+        <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+          The engine requires a shared secret on every request (F1). Paste the exact value of the
+          engine's <code>S3NTINEL_API_TOKEN</code> env var (Render dashboard → your service → Environment).
+          It's stored only in this browser's localStorage on this device — never sent anywhere except
+          as a header to your engine — and tested immediately. Rotating the token later means pasting
+          the new value here; no redeploy.
+        </p>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <span className={`${chip} ${deviceToken ? 'border-emerald-700 text-emerald-300' : tokenSource === 'build' ? 'border-amber-700 text-amber-300' : 'border-rose-800 text-rose-300'}`}>
+            {deviceToken
+              ? `Saved on this device · ••••${deviceToken.slice(-4)}`
+              : tokenSource === 'build'
+                ? 'Build-provided token in use (legacy)'
+                : 'No token on this device'}
+          </span>
+          <span className="text-[11px] text-slate-500">
+            Engine expects a token: {presence.api_token_configured ? <b className="text-emerald-300">yes — token required</b> : <b className="text-slate-300">unknown/unset</b>}
+          </span>
+        </div>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <input
+            type="password"
+            value={tokenInput}
+            onChange={(e) => setTokenInput(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') saveToken(); }}
+            placeholder="Paste engine API token"
+            autoComplete="off"
+            aria-label="Engine API token"
+            className="flex-1 min-w-[220px] rounded-xl bg-slate-950 border border-slate-700 px-3.5 min-h-[48px] text-sm num text-white outline-none focus:border-cyan-500"
+          />
+          <button type="button" onClick={saveToken} disabled={tokenBusy || !tokenInput.trim()}
+            className="min-h-[48px] px-5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-sm font-extrabold disabled:opacity-50 disabled:cursor-not-allowed">
+            {tokenBusy ? 'Testing…' : 'Save & test'}
+          </button>
+          {deviceToken && (
+            <button type="button" onClick={clearToken} disabled={tokenBusy}
+              className={`${btnGhost} min-h-[48px] disabled:opacity-50`}>
+              Clear device token
+            </button>
+          )}
+        </div>
+        {tokenMsg && (
+          <p role={tokenMsg.ok ? 'status' : 'alert'}
+            className={`mt-2.5 text-xs leading-relaxed rounded-xl border px-3 py-2.5 ${tokenMsg.ok ? 'border-emerald-800 bg-emerald-950/40 text-emerald-200' : 'border-rose-800 bg-rose-950/40 text-rose-200'}`}>
+            {tokenMsg.text}
+          </p>
+        )}
+        <p className="mt-2 text-[11px] text-slate-600 leading-relaxed">
+          Honest edges: anyone with access to this unlocked browser/device can read the stored token —
+          treat the device like any other credential holder. The legacy build-time token (Vercel env)
+          still works as a fallback when no device token is saved; once every device has its own,
+          the Vercel env var can be removed so the secret no longer ships in public JS.
+        </p>
+      </section>
 
       <section className={card}>
         <h2 className={title}>\uD83C\uDF31 Training Season</h2>

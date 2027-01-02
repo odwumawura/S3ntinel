@@ -104,9 +104,13 @@ previously deferred item (owner word pending).
    **F1 API token (required since PR #63):** generate a long random
    secret locally — `openssl rand -hex 32` (or
    `python3 -c "import secrets; print(secrets.token_hex(32))"`) —
-   and set the *same* value as `S3NTINEL_API_TOKEN` here and
-   `VITE_S3NTINEL_API_TOKEN` on Vercel, then redeploy both (Render
-   restart picks up env; Vercel bakes `VITE_*` at build time). Unset
+   set it as `S3NTINEL_API_TOKEN` here (Render restart picks up env),
+   then paste the same value into the dashboard's Settings →
+   Engine access token on each device (device-local storage, tested
+   against the engine on save; rotations need no redeploy). Legacy
+   fallback: `VITE_S3NTINEL_API_TOKEN` on Vercel still works when a
+   device has no saved token, but it bakes the secret into public
+   JS — remove it once every device carries its own. Unset
    ⇒ the engine refuses non-loopback `/api/*` calls (401, fail
    closed); loopback/local dev needs neither (for local dev
    *unset* the variable entirely — a set-but-blank token fails
